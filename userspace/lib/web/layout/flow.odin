@@ -67,7 +67,8 @@ is_apart :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	// That of the body is for the window. https://www.w3.org/TR/css-overflow-3/#overflow-propagation
 	is_cut := s.word[.Overflow_X] != .Visible || s.word[.Overflow_Y] != .Visible
 	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body) ||
-		s.word[.Display] == .Flow_Root || b.floats || b.out || b.has_legend || contains(l, b) != .None
+		s.word[.Display] == .Flow_Root || b.floats || b.out || b.has_legend || contains(l, b) != .None || s.word[.Column_Span] == .All && l.span > 0 ||
+		s.rare != 0 && b.kind == .Block && (css.has_columns(l.c, s) || css.rare_of(l.c, s).keeps & {.Layout, .Paint} != {})
 }
 
 // Lays out a box whose width is `w`, or is to be found in `around`, as if it was the only one. Its place is not set.
@@ -145,7 +146,12 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	}
 	around_clamp := l.clamp
 	l.clamp = {left = int(style(l, box).clamp) if b.kind == .Block else 0}
+	span := l.span
+	strip, wide := strip_open(l, box, f.width, inside)
+	l.span = f.width if strip != 0 else 0
+	f.width = wide
 	children_lay(l, box, &f, 0, f.width, inside, true)
+	l.span = span
 	commit(l, &f)
 	bottom := f.y
 	for one in l.floats[f.floats:l.float_count] { // https://www.w3.org/TR/CSS22/visudet.html#root-height
@@ -156,6 +162,10 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		bottom = min(bottom, clamp_end(l, box))
 	}
 	l.clamp = around_clamp
+	if strip != 0 {
+		strip_note(l, box)
+		bottom = strip_break(l, strip, 0, 0)
+	}
 	if contains(l, b) == .Both {
 		bottom = 0
 	}
@@ -204,7 +214,11 @@ children_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, w, inside
 			f.y = k.y + k.h
 			baseline_take(b, k)
 		} else {
-			block_lay(l, child, f, x, w, inside)
+			if l.span > 0 && style(l, child).word[.Column_Span] == .All {
+				block_lay(l, child, f, 0, l.span, inside)
+			} else {
+				block_lay(l, child, f, x, w, inside)
+			}
 			k.x += b.pad[.Left] - x
 			baseline_take(b, k)
 		}
@@ -693,6 +707,7 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	}
 	parent := &l.boxes[b.parent]
 	static := Rect{px + b.x, py + b.y, 0, 0}
+	static.x, static.y = place_out(l, b.parent, holder, static.x, static.y)
 	word := [2]css.Word{.Start, .Start} // how it stands in there
 	back := false // and that begins at the right
 	if parent.kind == .Grid || parent.kind == .Flex {
@@ -722,6 +737,7 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	}
 	b.flexed, b.base, b.least, b.most = area.x, area.y, area.w, area.h // for insets_of
 	b.placing, b.placed = false, true
+	out_break(l, box, holder)
 }
 
 @(private = "file")

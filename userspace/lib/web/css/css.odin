@@ -20,8 +20,9 @@ Containment 3, for @container, of August 2022 https://www.w3.org/TR/css-contain-
 Lists and Counters 3, of November 2020        https://www.w3.org/TR/css-lists-3/
 Animations 1, of March 2023        https://www.w3.org/TR/css-animations-1/
 Anchor Positioning 1, without position-area and @position-try   https://drafts.csswg.org/css-anchor-position-1/
+Multi-column Layout 1, Fragmentation 3        https://www.w3.org/TR/css-multicol-1/ https://www.w3.org/TR/css-break-3/
 
-The parts that pages made of text need. Left out: movement, filters, columns, fonts from the network,
+The parts that pages made of text need. Left out: movement, filters, fonts from the network,
 @scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
 stood there before it counts.
 */
@@ -88,6 +89,7 @@ Words :: enum u8 {
 	Scrollbar_Width,
 	Writing_Mode, // for the axes of subgrids alone: text is never vertical here
 	Direction, Unicode_Bidi, // see lib:web/layout/order.odin
+	Break_Before, Break_After, Break_Inside, Box_Decoration_Break, Column_Fill, Column_Span, // see lib:web/layout/columns.odin
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
@@ -113,7 +115,8 @@ Others :: enum u8 {
 	Line_Clamp,
 	Text_Shadow,
 	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
-	Columns_Width, Columns_Count, // only noted: see columns_read
+	Columns_Width, Columns_Count, Orphans, Widows, Rule_Style, Rule_Width, Rule_Color, // see lib:web/layout/columns.odin
+	Contain,
 }
 
 // All of them in one row
@@ -199,6 +202,7 @@ Style :: struct {
 	z_auto:      bool,
 	quotes:      u8, // its place in Sheets.quotes, or 0
 	clamp:       u8, // the lines that it shows, or 0 for all
+	orphans, widows: u8, // so many lines stay together before and behind a break
 	letter:      u8, // how much further on the style of its ::first-letter is, or 0
 	picture:     Span, // all layers of the background, for grounds_of
 	shadowed:    bool,
@@ -229,15 +233,20 @@ Rare :: struct {
 	ratio_auto: b32, // a picture keeps its own, if it has one
 	flex_lines: u32, // flex-line-count, or 0 if that was not asked for
 	outline:    Outline,
+	rule:       Outline, // the line between two columns, without an offset
+	column_width: f32, // how wide a column wants to be at least, or 0
+	column_count: u16, // or 0
 	container_name: Span, // see container.odin
 	container:  u16, // its place in Sheets.containers, or 0
 	contains:   Contain,
-	columns_by: bit_set[Columns_By; u8], // see columns_read
+	keeps:      Keeps,
 }
 
-// What gives a box columns
-Columns_By :: enum u8 {
-	Width, Count,
+// What of a box has nothing to do with what is around it. https://www.w3.org/TR/css-contain-2/#contain-property
+Keeps :: bit_set[Keep; u8]
+
+Keep :: enum u8 {
+	Width, Height, Layout, Style, Paint,
 }
 
 // A line around a box that takes no room. https://www.w3.org/TR/css-ui-4/#outline-props

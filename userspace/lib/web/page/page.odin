@@ -103,6 +103,9 @@ Memory :: struct {
 	columns:   [128 << 10]f32,
 	waiting:   [4096]u32,
 	frames:    [FRAMES_MOST]layout.Frame,
+	strips:    [512]layout.Strip,
+	slices:    [8192]layout.Slice,
+	views:     [8192]layout.View,
 	seen:      [FRAMES_MOST]Seen,
 	group:     [2][GROUP_PIXELS]u32,
 	corners:   [CORNER_PIXELS]u32,
@@ -145,6 +148,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 	l.measure, l.metrics, l.picture_size, l.values = measure, metrics, picture_size, values
 	l.boxes, l.items, l.frags, l.outs, l.floats = p.boxes[:], p.items[:], p.frags[:], p.outs[:], p.floats[:]
 	l.columns, l.waiting, l.frames, l.texts = p.columns[:], p.waiting[:], p.frames[:], p.shown[:]
+	l.strips, l.slices, l.views = p.strips[:], p.slices[:], p.views[:]
 	return true
 }
 

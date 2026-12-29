@@ -173,6 +173,9 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 	case .Control: control_paint(p, into, r, s, o.node)
 	case .Marker: marker_paint(p, into, r, s, o, x, area.x)
 	case .Bars: bars_paint(p, into, r, o.inner)
+	case .Rule: // https://www.w3.org/TR/css-multicol-1/#column-gaps-and-rules
+		line := css.rare_of(&p.c, s).rule
+		side_paint(into, r, .Left, max(r.w, 1), line.style, ink_of(line.color, line.style, .Left))
 	case .Outline: // https://www.w3.org/TR/css-ui-4/#outline-props
 		line := css.rare_of(&p.c, s).outline
 		w := max(int(line.width + 0.5), 1)

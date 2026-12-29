@@ -26,6 +26,8 @@ Late :: struct {
 	order: i32, // twice the z-index, or FLOAT
 	frame: u16,
 	x, y:  f32, // of the parent
+	view:  u16, // as in Layout
+	whole: bool,
 }
 
 @(private)
@@ -60,7 +62,10 @@ area_add :: #force_inline proc "contextless" (a: ^Area, b: Area) {
 group_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, one: Late, now: bool) {
 	around := l.group
 	l.group = {level = min(around.level, 254) + 1, from = -1, front = AREA_NONE, whole = AREA_NONE}
+	view, is_whole := l.view, l.whole
+	l.view, l.whole = one.view, one.whole
 	box_show(l, sh, one.box, one.x, one.y, one.frame, now)
+	l.view, l.whole = view, is_whole
 	if l.group.mixed {
 		grounds_first(l, l.group.from, l.group.level)
 	}
@@ -255,7 +260,9 @@ frame_add :: proc "contextless" (l: ^Layout, frame: Frame) -> u16 {
 // Shows a box and what is in it. This calls itself for each level of the page, so all that takes room is in others.
 @(private)
 box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u32, x, y: f32, frame: u16, now: bool) {
-	place := Late{box = box, frame = frame, x = x, y = y}
+	place := Late{box = box, frame = frame, x = x, y = y, view = l.view, whole = l.whole}
+	view, whole := l.view, l.whole
+	defer l.view, l.whole = view, whole
 	own, ok := box_begin(l, sh, &place, now)
 	if now {
 		sh.back = l.out_count
@@ -271,7 +278,7 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 	if b.kind == .Lines {
 		for i in 0 ..< b.frag_count {
 			if inner := frag_show(l, b.frag_first + i, &place); inner != 0 {
-				group_show(l, sh, {box = inner, x = place.x, y = place.y, frame = place.frame}, false)
+				group_show(l, sh, {box = inner, x = place.x, y = place.y, frame = place.frame, view = l.view, whole = l.whole}, false)
 			}
 		}
 		for number := b.item; number != 0; number = l.items[number].next {
@@ -281,15 +288,22 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 		}
 		return
 	}
-	for child := b.first; child != 0; child = l.boxes[child].next {
+	if b.strip != 0 {
+		columns_show(l, sh, box, &place, own)
+	}
+	for child := b.first; child != 0 && b.strip == 0; child = l.boxes[child].next {
 		if b.kind == .Flex || b.kind == .Grid { // https://www.w3.org/TR/css-flexbox-1/#painting
-			group_show(l, sh, {box = child, x = place.x, y = place.y, frame = place.frame}, false)
+			group_show(l, sh, {box = child, x = place.x, y = place.y, frame = place.frame, view = l.view, whole = l.whole}, false)
 		} else {
 			box_show(l, sh, child, place.x, place.y, place.frame, false)
 		}
 	}
 	if style(l, box).word[.Visibility] == .Visible {
-		outline_show(l, b.style, own, {place.x, place.y, b.w, b.h})
+		if l.view == 0 || l.whole {
+			outline_show(l, b.style, own, {place.x, place.y, b.w, b.h})
+		} else if v := &l.views[l.view]; is_viewed(v, place.y, b.h) {
+			outline_show(l, b.style, cut_frame(l, v, own, place.y, b.h, b.goes_out), {place.x, place.y, b.w, b.h})
+		}
 	}
 	if place.frame != own && l.frames[place.frame].kind == .Scroll {
 		bars_show(l, own, place.frame, b.pad[.Bottom])
@@ -322,6 +336,9 @@ bars_show :: #force_no_inline proc "contextless" (l: ^Layout, outer, frame: u16,
 @(private)
 frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place: ^Late) -> u32 {
 	frag := &l.frags[number]
+	if l.view != 0 && !l.whole && !in_view(&l.views[l.view], place.y + frag.top + frag.pushed) {
+		return 0
+	}
 	if frag.box != 0 {
 		return frag.box
 	}
@@ -358,16 +375,39 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		place.y += b.y
 		return place.frame, true
 	}
+	if s.word[.Column_Span] == .All && l.view != 0 && b.whole && !now && l.views[l.view].spanner != place.box && !l.whole {
+		return // it has a slice of its own
+	}
 	position := s.word[.Position]
 	is_cut := s.word[.Clip_Path] == .Hidden || s.word[.Clip] == .Hidden && (position == .Absolute || position == .Fixed)
 	if s.opacity < 0.05 || is_cut {
 		return
 	}
+	is_out := position == .Absolute || position == .Fixed
+	if is_out && l.view != 0 && !now { // what holds it can be around the columns
+		holder, _ := holder_of(l, place.box)
+		for l.view != 0 && box_within(l, l.strips[l.views[l.view].strip].box, holder) {
+			v := &l.views[l.view]
+			if !v.is_first && !l.whole {
+				return
+			}
+			place.x -= v.dx
+			place.y -= v.dy
+			l.view, l.whole = v.outer, false
+		}
+		place.view, place.whole = l.view, l.whole
+	}
+	if l.view != 0 && !l.whole && b.whole {
+		if !in_view(&l.views[l.view], place.y + b.y) {
+			return
+		}
+		l.whole, place.whole = true, true
+	}
 	is_moved := css.moves(l.c, s)
 	if !now && sh.count < len(sh.later) && b.kind != .Cell && b.kind != .Row {
 		is_late := position != .Static || is_moved || s.opacity < 1 || !s.z_auto && is_layered(l, place.box)
 		if is_late || b.floats {
-			if position == .Absolute || position == .Fixed { // nothing cuts it off between it and that box
+			if is_out { // nothing cuts it off between it and that box
 				holder, _ := holder_of(l, place.box)
 				place.frame = l.boxes[holder].frame if holder != 0 else 0
 			}
@@ -394,6 +434,15 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		place.y += dy
 	}
 	x, y := place.x, place.y
+	if l.view != 0 && !l.whole && y != py + b.y { // each part is moved by itself
+		moved := l.views[l.view]
+		moved.top += y - py - b.y
+		moved.bottom += y - py - b.y
+		moved.under += y - py - b.y
+		if made := view_add(l, moved); made != 0 {
+			l.view = made
+		}
+	}
 	frame := Frame{outer = place.frame, node = b.node, style = b.style, rect = {x, y, b.w, b.h}}
 	if position == .Fixed && place.frame == 0 { // else it is in one that is transformed
 		frame.kind = .Fixed
@@ -423,15 +472,22 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		}
 	}
 	own = place.frame
-	if b.w > 0 && b.h > 0 && b.node != l.d.html && b.node != l.d.body { // also if there is nothing of it to see
-		extent_note(l, own, {x, y, b.w, b.h})
+	cut, seen := own, true
+	if l.view != 0 && !l.whole {
+		seen = is_viewed(&l.views[l.view], y, b.h)
+		if seen {
+			cut = cut_frame(l, &l.views[l.view], own, y, b.h, b.goes_out)
+		}
 	}
-	if s.word[.Visibility] == .Visible {
+	if b.w > 0 && b.h > 0 && b.node != l.d.html && b.node != l.d.body && seen { // also if there is nothing of it to see
+		extent_note(l, cut, {x, y, b.w, b.h})
+	}
+	if s.word[.Visibility] == .Visible && seen {
 		is_row := b.kind == .Row || b.kind == .Group
 		if b.kind == .Cell {
-			cell_grounds(l, place.box, px, py, x, y, own)
+			cell_grounds(l, place.box, px, py, x, y, cut)
 		}
-		out := Out{kind = .Back, ends = {.Left, .Right}, frame = own, style = b.style, node = b.node, x = x, y = y + b.above, w = b.w, h = b.h - b.above - b.below}
+		out := Out{kind = .Back, ends = {.Left, .Right}, frame = cut, style = b.style, node = b.node, x = x, y = y + b.above, w = b.w, h = b.h - b.above - b.below}
 		if b.shared || is_row {
 			out.ends += {.Shared} if b.kind == .Cell else {.Bare}
 		}
@@ -444,6 +500,13 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		} else if (is_seen(s) || s.shadowed) && b.style != sh.owner || (b.style == sh.owner && border_seen(s)) {
 			ground := out
 			ground.ground = l.group.level if !css.is_text_ground(l.c, s) else 0 // that is only seen through the text behind it
+			if cut != own && s.word[.Box_Decoration_Break] == .Clone { // each part looks like a box
+				above, below := clones_around(l, place.box)
+				v := &l.views[l.view]
+				top := ground.y if v.is_first || ground.y > v.top else v.top + above
+				ground.h = (ground.y + ground.h if ground.y + ground.h <= v.bottom + NEAR else v.bottom - below) - top
+				ground.y, ground.frame = top, own
+			}
 			out_add(l, ground)
 		} else if b.node == l.d.html || b.node == l.d.body {
 			l.page_height = max(l.page_height, min(out.y + out.h, 1e6))
@@ -459,7 +522,9 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			return own, false
 		}
 		if s.word[.Display] == .List_Item && b.node != 0 && s.word[.List_Style_Type] != .None && !marker_is_text(s) {
-			marker_show(l, place.box, x, y, own)
+			if first := y + max(b.baseline, 0); l.view == 0 || l.whole || in_view(&l.views[l.view], first) || b.baseline < 0 {
+				marker_show(l, place.box, x, y, own)
+			}
 		}
 	}
 	// https://www.w3.org/TR/css-overflow-3/#overflow-control. That of the page itself is the one of the window.
@@ -471,6 +536,17 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	high := s.length[.Border_Top_Width].px
 	frame.kind = .Scroll if across_ == .Auto || across_ == .Scroll || down == .Auto || down == .Scroll else .Cut
 	frame.rect = {x + wide, y + high, max(b.w - wide - s.length[.Border_Right_Width].px, 0), max(b.h - high - s.length[.Border_Bottom_Width].px, 0)}
+	if l.view != 0 && !l.whole {
+		v := &l.views[l.view]
+		top, bottom := frame.y if v.is_first else max(frame.y, v.top), min(frame.y + frame.h, v.under if b.goes_out else v.bottom)
+		frame.y, frame.h = top, max(bottom - top, 0)
+	}
+	if frame.kind == .Cut && across_ == .Visible { // only `clip` leaves the other direction as it is
+		frame.x, frame.w = -1e6, 1.1e7
+	}
+	if frame.kind == .Cut && down == .Visible {
+		frame.y, frame.h = -1e6, 1.1e7
+	}
 	place.frame = frame_add(l, frame)
 	return own, true
 }

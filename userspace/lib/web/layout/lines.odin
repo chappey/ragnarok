@@ -861,6 +861,7 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 	}
 	baseline := line.y + line.ascent
 	for &frag in frags {
+		frag.top, frag.tall = line.y, height
 		// The spaces at the end are gone: https://www.w3.org/TR/css-text-3/#white-space-phase-2
 		if line.spaces > 0 && frag.kind == .Back && frag.w > 0 && frag.x + frag.w > line.gap {
 			if frag.x > line.gap {

@@ -220,8 +220,8 @@ is_acceptable :: proc "contextless" (a: ^Asking, box: u32) -> bool {
 	return last != 0 && (!l.boxes[last].out || last < a.box)
 }
 
-// Whether an acceptable anchor is in columns that the box which asks is not placed in. They are not laid out here, so it is
-// not where it should be.
+// Whether an acceptable anchor is in columns that the box which asks is not placed in. Its place is only known in the strip of
+// these columns here, which is not where it is seen.
 @(private = "file")
 is_in_columns :: proc "contextless" (a: ^Asking, box: u32) -> bool {
 	l := a.l

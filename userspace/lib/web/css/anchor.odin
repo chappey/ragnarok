@@ -9,9 +9,6 @@ Lengths that go by where another element is, or by how large it is. https://draf
 Only the layout knows that, and only for a box that is positioned. So a style has the length that comes out if there is no
 such element, and the text is kept in Rare.anchored, for the layout to work it out again with `anchors_apply`.
 
-There is no layout in columns, so where an anchor in a box with columns would be is not known. For what is placed from
-outside of that box it is as if there was no such anchor: `columns_read` notes which boxes those are.
-
 Left out: position-area, anchor-center, anchor-scope, and of position-try-fallbacks all but the flips across an axis: so
 flip-start and @position-try. Which one is taken is not decided again when something is scrolled.
 */
@@ -234,66 +231,10 @@ anchor_default :: proc "contextless" (c: ^Sheets, s: ^Style) -> string {
 	return text_of(c, r) if is_dashed(text_of(c, r)) else ""
 }
 
-// Notes that an element is to have columns. Nothing else is done about them, so for scripts and for @supports these
-// properties are none that are known here. False if it is another property, or no value of it, or one with a variable.
-// https://www.w3.org/TR/css-multicol-1/#columns
-@(private)
-columns_read :: proc "contextless" (c: ^Sheets, name: string, from, to: int) -> bool {
-	takes: bit_set[Columns_By]
-	switch {
-	case html.same(name, "columns"):      takes = {.Width, .Count}
-	case html.same(name, "column-width"): takes = {.Width}
-	case html.same(name, "column-count"): takes = {.Count}
-	case: return false
-	}
-	has: bit_set[Columns_By]
-	r := Reader{c, from, to}
-	count := 0
-	for {
-		t := next_solid(&r)
-		by := Columns_By.Width
-		#partial switch t.kind {
-		case .End:
-			if count == 0 || count > card(takes) {
-				return false
-			}
-			for one in takes {
-				put(c, of_other(.Columns_Width if one == .Width else .Columns_Count), {kind = .Number, number = 1 if one in has else 0})
-			}
-			return true
-		case .Ident:
-			#partial switch word_find(text_of(c, t.text)) {
-			case .Auto, .Initial, .Unset, .Revert, .Revert_Layer:
-			case: return false
-			}
-			count += 1
-			continue
-		case .Number:
-			if t.number < 1 {
-				return false
-			}
-			by = .Count
-		case .Dimension:
-			if t.number < 0 {
-				return false
-			}
-		case .Function:
-			if math_find(text_of(c, t.text)) == .None {
-				return false
-			}
-			block_skip(&r)
-		case: return false
-		}
-		if by not_in takes || by in has {
-			return false
-		}
-		has += {by}
-		count += 1
-	}
-}
-
+// https://www.w3.org/TR/css-multicol-1/#multi-column-container
 has_columns :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
-	return s.rare != 0 && rare_of(c, s).columns_by != {}
+	r := rare_of(c, s)
+	return r.column_width > 0 || r.column_count > 0
 }
 
 // https://drafts.csswg.org/css-anchor-position-1/#typedef-position-try-fallbacks-try-tactic

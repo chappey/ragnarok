@@ -34,7 +34,18 @@ box_of :: proc "contextless" (l: ^Layout, id: Id) -> (box: u32, steps: int) {
 // The border box in the coordinates of the layout, and the frame that it is in
 box_place :: proc "contextless" (l: ^Layout, box: u32) -> (r: Rect, frame: u16) {
 	r.w, r.h = l.boxes[box].w, l.boxes[box].h
+	held, holder := false, u32(0) // by a box around some columns: then these do not count
 	for at := box; at != 0; at = l.boxes[at].parent {
+		if held && at == holder {
+			held = false
+		}
+		if l.strip_count > 1 && at != box && l.boxes[at].strip != 0 && !held {
+			r = rect_out(l, l.boxes[at].strip, r)
+		}
+		if l.strip_count > 1 && l.boxes[at].out && !held {
+			holder, _ = holder_of(l, at)
+			held = true
+		}
 		b := &l.boxes[at]
 		r.x += b.x
 		r.y += b.y

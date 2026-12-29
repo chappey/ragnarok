@@ -11,10 +11,12 @@ Grid Layout 2, for subgrids        https://www.w3.org/TR/css-grid-2/
 Anchor Positioning 1, in part      https://drafts.csswg.org/css-anchor-position-1/
 Positioned Layout 3, Text 3        https://www.w3.org/TR/css-position-3/ https://www.w3.org/TR/css-text-3/
 Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
+Multi-column Layout 1              https://www.w3.org/TR/css-multicol-1/
+Fragmentation 3                    https://www.w3.org/TR/css-break-3/
 Overflow 3, Transforms 1           https://www.w3.org/TR/css-overflow-3/ https://www.w3.org/TR/css-transforms-1/
 
-Blocks with margins that collapse, floats, lines, tables, flex containers, grids and positioned boxes. Left out:
-columns, and justified text.
+Blocks with margins that collapse, floats, lines, tables, flex containers, grids, columns and positioned boxes. Left out:
+justified text.
 Text that runs both ways is in bidi.odin and order.odin: https://www.w3.org/TR/css-writing-modes-3/#text-direction
 What scrolls, stays in sight or is transformed is laid out as if it did not, and has a Frame that says so.
 
@@ -87,6 +89,11 @@ Box :: struct {
 	frame:   u16, // of what is in it
 	is_shown: bool, // `frame` is known
 	edges:   [css.Side]u8, // the widths of the borders that it shares, a half of which is in `pad`
+	strip:   u32, // in Layout.strips, if it has columns. See columns.odin for these five
+	whole:   bool, // in a column: it is not cut
+	goes_out: bool, // something in it is not cut, and goes out of the column
+	pushed:  f32, // how much of `y` is because of the cuts between columns
+	grown:   f32, // and of `h`
 }
 
 Item_Kind :: enum u8 {
@@ -127,6 +134,8 @@ Frag :: struct {
 	above: u32, // the inline element that it is of, or 0
 	x, y, w, h: f32, // y is the way up from the baseline until the line is done
 	ascent: f32,
+	top, tall: f32, // of the line, without what is because of the cuts between columns
+	pushed: f32, // how much of `y` is that
 	text:  string,
 }
 
@@ -148,6 +157,7 @@ Out_Kind :: enum u8 {
 	Marker, // of a list. Without text it is a disc, a circle or a square
 	Bars, // to see how far a box is scrolled
 	Outline, // around a box or a part of an inline element
+	Rule, // between two columns
 }
 
 // Something to draw, on the page
@@ -223,6 +233,9 @@ Layout :: struct {
 	columns:  []f32,
 	waiting:  []u32,
 	frames:   []Frame,
+	strips:   []Strip,
+	slices:   []Slice,
+	views:    []View,
 	texts:    []u8, // the text of the page as it is shown
 	width, height: f32, // of the window
 	// The result
@@ -248,6 +261,12 @@ Layout :: struct {
 	plan:     ^Plan, // of the grid around what is laid out, see grid.odin
 	anchors:  [ANCHORS_MOST]Anchor, // in the order of the page, see anchor.odin
 	anchor_count, anchor_depth: int,
+	strip_count, slice_count, view_count: int,
+	slice_free: u32, // the first of those that nobody has
+	span:     f32, // how wide a box gets that spans the columns around what is laid out, or 0 if there are none
+	view:     u16, // the column that is being shown, or 0
+	whole:    bool, // and what is shown is not cut by it
+	cut_last: u16, // the last frame of cut_frame, or 0
 }
 
 // Of a box that only shows so many lines: the last of those. https://www.w3.org/TR/css-overflow-4/#webkit-line-clamp
@@ -285,7 +304,7 @@ containers_tell :: proc "contextless" (l: ^Layout) -> (changed: bool) {
 		return
 	}
 	for &b in l.boxes[1:max(l.box_count, 1)] {
-		if type := contains(l, &b); type != .None {
+		if type := css.rare_of(l.c, &l.c.styles[b.style]).contains; type != .None && contains(l, &b) != .None {
 			w, h := max(b.w - across(b.pad), 0), max(b.h - upright(b.pad), 0)
 			changed |= css.container_size(l.c, css.rare_of(l.c, &l.c.styles[b.style]).container, w, h if type == .Both else 0)
 		}
@@ -297,7 +316,12 @@ containers_tell :: proc "contextless" (l: ^Layout) -> (changed: bool) {
 @(private)
 contains :: proc "contextless" (l: ^Layout, b: ^Box) -> css.Contain {
 	#partial switch b.kind {
-	case .Block, .Flex, .Grid: return css.rare_of(l.c, &l.c.styles[b.style]).contains if b.node != 0 else .None
+	case .Block, .Flex, .Grid:
+		if b.node == 0 || l.c.styles[b.style].rare == 0 {
+			return .None
+		}
+		r := css.rare_of(l.c, &l.c.styles[b.style])
+		return .Both if .Height in r.keeps else max(r.contains, .Width if .Width in r.keeps else .None)
 	}
 	return .None
 }
@@ -307,6 +331,8 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.box_count, l.item_count, l.frag_count, l.float_count, l.column_count = 1, 1, 1, 0, 0
 	l.waiting_count, l.frame_count, l.text_used, l.out_count = 0, 1, 0, 0
 	l.plan = nil
+	l.strip_count, l.slice_count, l.view_count, l.slice_free = 1, 1, 1, 0
+	l.span, l.view, l.whole, l.cut_last = 0, 0, false, 0
 	l.c.style_count = l.c.made_count
 	l.cut, l.laid, l.laid_most = false, 0, 0
 	l.frames[0] = {rect = {-1e7, -1e7, 2e7, 2e7}}
@@ -659,6 +685,9 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 				most = max(most, k.most + extra + (beside if k.kind == .Lines else 0))
 				beside = 0 if k.kind != .Lines else beside
 			}
+		}
+		if b.kind == .Block && css.has_columns(l.c, s) {
+			least, most = columns_widths(l, s, least, most)
 		}
 	case .Flex: // https://www.w3.org/TR/css-flexbox-1/#intrinsic-sizes
 		f := flex_new(l, box)

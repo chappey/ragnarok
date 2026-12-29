@@ -16,7 +16,7 @@ as they are in the sheet are given like that, and most shorthands are empty.
 CONSTANT := [?][2]string {
 	{"transition-duration", "0s"}, {"transition-delay", "0s"}, {"transition-property", "all"}, {"transition-timing-function", "ease"},
 	{"transition", "all"}, {"filter", "none"}, {"backdrop-filter", "none"},
-	{"will-change", "auto"}, {"perspective", "none"}, {"contain", "none"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
+	{"will-change", "auto"}, {"perspective", "none"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
 	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"}, {"tab-size", "8"},
 	{"animation-timing-function", "ease"}, {"font-variant", "normal"}, {"font-stretch", "100%"}, {"font-kerning", "auto"}, {"color-scheme", "normal"},
@@ -355,7 +355,38 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		} else {
 			number_put(t, f32(s.clamp))
 		}
-	case .Columns_Width, .Columns_Count: // they have no name here
+	case .Columns_Width:
+		if rare.column_width == 0 {
+			put(t, "auto")
+		} else {
+			pixels_put(t, rare.column_width)
+		}
+	case .Columns_Count:
+		if rare.column_count == 0 {
+			put(t, "auto")
+		} else {
+			number_put(t, f32(rare.column_count))
+		}
+	case .Orphans:    number_put(t, f32(s.orphans))
+	case .Widows:     number_put(t, f32(s.widows))
+	case .Rule_Style: put(t, word_names[rare.rule.style] if rare.rule.style != .None_Such else "none")
+	case .Rule_Width: pixels_put(t, rare.rule.width if rare.rule.style != .None_Such && rare.rule.style != .None && rare.rule.style != .Hidden else 0)
+	case .Rule_Color: color_put(t, rare.rule.color if rare.rule.style != .None_Such else s.color[.Color])
+	case .Contain:
+		names := [Keep]string{.Width = "inline-size", .Height = "", .Layout = "layout", .Style = "style", .Paint = "paint"}
+		switch rare.keeps {
+		case {}: put(t, "none")
+		case {.Width, .Height, .Layout, .Style, .Paint}: put(t, "strict")
+		case {.Layout, .Style, .Paint}: put(t, "content")
+		case:
+			from := t.count
+			for name, one in names {
+				if one in rare.keeps && one != .Height {
+					put(t, " " if t.count > from else "")
+					put(t, "size" if one == .Width && .Height in rare.keeps else name)
+				}
+			}
+		}
 	}
 }
 

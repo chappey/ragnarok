@@ -11,7 +11,7 @@ Short :: enum u8 {
 	Border_Spacing, Background, Background_Position, Font, List_Style, Flex, Flex_Flow, Gap, Overflow, Text_Decoration,
 	Vertical_Align, Place_Content, Place_Items, Place_Self, Grid, Grid_Template, Grid_Column, Grid_Row, Grid_Area, Mask, Container, Outline, All,
 	Inset_Block, Inset_Inline, Border_Block, Border_Inline, Border_Block_Width, Border_Inline_Width, Border_Block_Style, Border_Inline_Style,
-	Border_Block_Color, Border_Inline_Color, Animation,
+	Border_Block_Color, Border_Inline_Color, Animation, Columns, Column_Rule, Page_Break_Before, Page_Break_After, Page_Break_Inside,
 }
 
 @(private)
@@ -122,14 +122,28 @@ KNOWN := [?]Known {
 	{"border-top-width", Property(Lengths.Border_Top_Width), .None},
 	{"border-width", 0, .Border_Width},
 	{"bottom", Property(Lengths.Bottom), .None},
+	{"box-decoration-break", Property(P_WORDS + int(Words.Box_Decoration_Break)), .None},
 	{"box-shadow", Property(P_OTHERS + int(Others.Box_Shadow)), .None},
 	{"box-sizing", Property(P_WORDS + int(Words.Box_Sizing)), .None},
+	{"break-after", Property(P_WORDS + int(Words.Break_After)), .None},
+	{"break-before", Property(P_WORDS + int(Words.Break_Before)), .None},
+	{"break-inside", Property(P_WORDS + int(Words.Break_Inside)), .None},
 	{"caption-side", Property(P_WORDS + int(Words.Caption_Side)), .None},
 	{"clear", Property(P_WORDS + int(Words.Clear)), .None},
 	{"clip", Property(P_WORDS + int(Words.Clip)), .None},
 	{"clip-path", Property(P_WORDS + int(Words.Clip_Path)), .None},
 	{"color", Property(P_COLORS + int(Colors.Color)), .None},
+	{"column-count", Property(P_OTHERS + int(Others.Columns_Count)), .None},
+	{"column-fill", Property(P_WORDS + int(Words.Column_Fill)), .None},
 	{"column-gap", Property(Lengths.Column_Gap), .None},
+	{"column-rule", 0, .Column_Rule},
+	{"column-rule-color", Property(P_OTHERS + int(Others.Rule_Color)), .None},
+	{"column-rule-style", Property(P_OTHERS + int(Others.Rule_Style)), .None},
+	{"column-rule-width", Property(P_OTHERS + int(Others.Rule_Width)), .None},
+	{"column-span", Property(P_WORDS + int(Words.Column_Span)), .None},
+	{"column-width", Property(P_OTHERS + int(Others.Columns_Width)), .None},
+	{"columns", 0, .Columns},
+	{"contain", Property(P_OTHERS + int(Others.Contain)), .None},
 	{"container", 0, .Container},
 	{"container-name", Property(P_OTHERS + int(Others.Container_Name)), .None},
 	{"container-type", Property(P_OTHERS + int(Others.Container_Type)), .None},
@@ -221,6 +235,7 @@ KNOWN := [?]Known {
 	{"object-position", Property(P_OTHERS + int(Others.Object_Position)), .None},
 	{"opacity", Property(P_OTHERS + int(Others.Opacity)), .None},
 	{"order", Property(P_OTHERS + int(Others.Order)), .None},
+	{"orphans", Property(P_OTHERS + int(Others.Orphans)), .None},
 	{"outline", 0, .Outline},
 	{"outline-color", Property(P_OTHERS + int(Others.Outline_Color)), .None},
 	{"outline-offset", Property(P_OTHERS + int(Others.Outline_Offset)), .None},
@@ -241,6 +256,9 @@ KNOWN := [?]Known {
 	{"padding-left", Property(Lengths.Padding_Left), .None},
 	{"padding-right", Property(Lengths.Padding_Right), .None},
 	{"padding-top", Property(Lengths.Padding_Top), .None},
+	{"page-break-after", 0, .Page_Break_After},
+	{"page-break-before", 0, .Page_Break_Before},
+	{"page-break-inside", 0, .Page_Break_Inside},
 	{"place-content", 0, .Place_Content},
 	{"place-items", 0, .Place_Items},
 	{"place-self", 0, .Place_Self},
@@ -277,6 +295,7 @@ KNOWN := [?]Known {
 	{"vertical-align", 0, .Vertical_Align},
 	{"visibility", Property(P_WORDS + int(Words.Visibility)), .None},
 	{"white-space", Property(P_WORDS + int(Words.White_Space)), .None},
+	{"widows", Property(P_OTHERS + int(Others.Widows)), .None},
 	{"width", Property(Lengths.Width), .None},
 	{"word-break", Property(P_WORDS + int(Words.Word_Break)), .None},
 	{"word-spacing", Property(Lengths.Word_Spacing), .None},
@@ -400,6 +419,14 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		#partial switch w {
 		case .Normal, .Embed, .Isolate, .Bidi_Override, .Isolate_Override, .Plaintext: return true
 		}
+	case .Break_Before, .Break_After: // https://www.w3.org/TR/css-break-3/#break-between
+		#partial switch w {
+		case .Auto, .Avoid, .Avoid_Page, .Avoid_Column, .Avoid_Region, .Always, .All, .Page, .Left, .Right, .Recto, .Verso, .Column, .Region: return true
+		}
+	case .Break_Inside: return w == .Auto || w == .Avoid || w == .Avoid_Page || w == .Avoid_Column || w == .Avoid_Region
+	case .Box_Decoration_Break: return w == .Slice || w == .Clone
+	case .Column_Fill: return w == .Auto || w == .Balance || w == .Balance_All
+	case .Column_Span: return w == .None || w == .All
 	}
 	return false
 }

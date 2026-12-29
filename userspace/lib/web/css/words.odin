@@ -3,8 +3,8 @@ package css
 // All words that a property here can have as its value, in the order of their bytes.
 Word :: enum u8 {
 	None_Such,
-	Webkit_Box, Webkit_Inline_Box, Absolute, All, Always, Anywhere, Auto, Balance, Baseline, Bidi_Override, Blink, Block, Block_Axis, Bold, Bolder, Border_Box, Both, Bottom,
-	Break_All, Break_Spaces, Break_Word, Capitalize, Center, Circle, Clip, Close_Quote, Collapse, Column,
+	Webkit_Box, Webkit_Inline_Box, Absolute, All, Always, Anywhere, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Bidi_Override, Blink, Block, Block_Axis, Bold, Bolder, Border_Box, Both, Bottom,
+	Break_All, Break_Spaces, Break_Word, Capitalize, Center, Circle, Clip, Clone, Close_Quote, Collapse, Column,
 	Column_Dense, Column_Fill_Reverse, Column_Both_Reverse, Column_Track_Reverse, Column_Reverse, Contain, Content, Content_Box, Contents, Cover, Currentcolor, Dashed, Decimal,
 	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, Ellipsis, Embed, End, Fit_Content,
 	Fixed, Flex, Flex_End, Flex_Start, Flow_End, Flow_Root, Flow_Start,
@@ -12,12 +12,12 @@ Word :: enum u8 {
 	Inset, Inside, Invert, Isolate, Isolate_Override, Italic, Justify, Keep_All, Large, Larger, Left, Lighter, Line_Through, List_Item, Local,
 	Lower_Alpha, Lower_Greek, Lower_Latin, Lower_Roman, Lowercase, Ltr, Max_Content, Medium, Middle, Min_Content,
 	No_Close_Quote, No_Open_Quote, No_Repeat, None, Normal, Nowrap, Oblique, Open_Quote, Outset, Outside, Overline,
-	Padding_Box, Plaintext, Pre, Pre_Line, Pre_Wrap, Relative, Repeat, Repeat_X, Repeat_Y, Revert, Revert_Layer, Ridge, Right, Round, Row,
-	Row_Fill_Reverse, Row_Both_Reverse, Row_Track_Reverse, Row_Reverse, Rtl, Safe, Safe_Center, Safe_End, Safe_Flex_Start, Scroll, Self_End, Self_Start, Separate, Sideways_Lr, Sideways_Rl, Small, Small_Caps, Smaller, Solid, Space,
+	Padding_Box, Page, Plaintext, Pre, Pre_Line, Pre_Wrap, Recto, Region, Relative, Repeat, Repeat_X, Repeat_Y, Revert, Revert_Layer, Ridge, Right, Round, Row,
+	Row_Fill_Reverse, Row_Both_Reverse, Row_Track_Reverse, Row_Reverse, Rtl, Safe, Safe_Center, Safe_End, Safe_Flex_Start, Scroll, Self_End, Self_Start, Separate, Sideways_Lr, Sideways_Rl, Slice, Small, Small_Caps, Smaller, Solid, Space,
 	Space_Around, Space_Between, Space_Evenly, Square, Start, Static, Sticky, Stretch, Sub, Super, Table,
 	Table_Caption, Table_Cell, Table_Column, Table_Column_Group, Table_Footer_Group, Table_Header_Group, Table_Row,
 	Table_Row_Group, Text_Bottom, Text_Top, Thick, Thin, Top, Transparent, Underline, Unset, Upper_Alpha,
-	Upper_Latin, Upper_Roman, Uppercase, Vertical, Vertical_Lr, Vertical_Rl, Visible, Wavy, Wrap, Wrap_Reverse, Wrap_Reverse_Balance, X_Large, X_Small, Xx_Large, Xx_Small,
+	Upper_Latin, Upper_Roman, Uppercase, Verso, Vertical, Vertical_Lr, Vertical_Rl, Visible, Wavy, Wrap, Wrap_Reverse, Wrap_Reverse_Balance, X_Large, X_Small, Xx_Large, Xx_Small,
 	Xxx_Large,
 }
 
@@ -25,6 +25,8 @@ Word :: enum u8 {
 word_names := [Word]string {
 	.None_Such = "", .Webkit_Box = "-webkit-box", .Webkit_Inline_Box = "-webkit-inline-box",
 	.Absolute = "absolute", .All = "all", .Always = "always", .Anywhere = "anywhere", .Auto = "auto",
+	.Avoid = "avoid", .Avoid_Column = "avoid-column", .Avoid_Page = "avoid-page", .Avoid_Region = "avoid-region", .Balance_All = "balance-all",
+	.Clone = "clone", .Page = "page", .Recto = "recto", .Region = "region", .Slice = "slice", .Verso = "verso",
 	.Balance = "balance", .Baseline = "baseline", .Bidi_Override = "bidi-override", .Blink = "blink", .Block = "block", .Block_Axis = "block-axis", .Bold = "bold",
 	.Bolder = "bolder", .Border_Box = "border-box", .Both = "both", .Bottom = "bottom", .Break_All = "break-all",
 	.Break_Spaces = "break-spaces", .Break_Word = "break-word", .Capitalize = "capitalize", .Center = "center",

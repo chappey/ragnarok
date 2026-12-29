@@ -792,14 +792,27 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 			return false
 		}
 		outline_fits(c, p, &pieces[0], &d) or_return
+	case .Rule_Style, .Rule_Width, .Rule_Color:
+		if len(pieces) != 1 {
+			return false
+		}
+		rule_fits(p, &d) or_return
+	case .Columns_Width, .Columns_Count, .Orphans, .Widows:
+		if len(pieces) != 1 {
+			return false
+		}
+		columns_fit(p, &d) or_return
+	case .Contain:
+		keeps := keeps_read(c, pieces) or_return
+		d = {kind = .Number, number = f32(transmute(u8)keeps)}
 	case .Aspect_Ratio: return ratio_read(c, pieces)
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Columns_Width, .Columns_Count:
-		return false // see value_read, and columns_read for the last two
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks:
+		return false // see value_read
 	}
 	put(c, of_other(p), d)
 	return true
@@ -889,6 +902,83 @@ outline_fits :: proc "contextless" (c: ^Sheets, p: Others, piece: ^Piece, d: ^De
 		d^ = {kind = .Current}
 	}
 	return d.kind == .Color || d.kind == .Current
+}
+
+// https://www.w3.org/TR/css-multicol-1/#column-gaps-and-rules
+@(private)
+rule_fits :: proc "contextless" (p: Others, d: ^Decl) -> bool {
+	#partial switch p {
+	case .Rule_Style: return d.kind == .Word && word_fits(.Border_Top_Style, d.word)
+	case .Rule_Width: return length_fits(.Border_Top_Width, d)
+	}
+	return d.kind == .Color || d.kind == .Current
+}
+
+COLUMNS_MOST :: 1000 // our choice
+
+// https://www.w3.org/TR/css-multicol-1/#the-number-and-width-of-columns https://www.w3.org/TR/css-break-3/#widows-orphans
+@(private)
+columns_fit :: proc "contextless" (p: Others, d: ^Decl) -> bool {
+	#partial switch d.kind {
+	case .Word: return d.word == .Auto && (p == .Columns_Width || p == .Columns_Count)
+	case .Length: return p == .Columns_Width && (d.computed || d.number >= 0)
+	case .Number:
+		if p == .Columns_Width {
+			if d.number == 0 {
+				d.kind, d.unit = .Length, .Px
+			}
+			return d.number == 0
+		}
+		return d.computed || d.number >= 1 && d.number == f32(int(min(d.number, 1e6)))
+	}
+	return false
+}
+
+// https://www.w3.org/TR/css-multicol-1/#columns
+@(private)
+columns_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
+	auto := Decl{kind = .Word, word = .Auto}
+	width, count := auto, auto
+	if len(pieces) > 2 {
+		return false
+	}
+	for piece in pieces {
+		d := piece.d
+		switch {
+		case d.kind == .Word && d.word == .Auto:
+		case d.kind == .Number && !(d.number == 0 && !d.computed) && count == auto && columns_fit(.Columns_Count, &d): count = d
+		case width == auto && columns_fit(.Columns_Width, &d): width = d
+		case: return false
+		}
+	}
+	put(c, of_other(.Columns_Width), width)
+	put(c, of_other(.Columns_Count), count)
+	return true
+}
+
+// https://www.w3.org/TR/css-contain-2/#contain-property
+@(private)
+keeps_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (keeps: Keeps, ok: bool) {
+	for piece in pieces {
+		add: Keeps
+		alone := false
+		switch name := text_of(c, piece.name); {
+		case html.same(name, "none"):        alone = true
+		case html.same(name, "strict"):      add, alone = {.Width, .Height, .Layout, .Style, .Paint}, true
+		case html.same(name, "content"):     add, alone = {.Layout, .Style, .Paint}, true
+		case html.same(name, "size"):        add = {.Width, .Height}
+		case html.same(name, "inline-size"): add = {.Width}
+		case html.same(name, "layout"):      add = {.Layout}
+		case html.same(name, "style"):       add = {.Style}
+		case html.same(name, "paint"):       add = {.Paint}
+		case: return
+		}
+		if keeps & add != {} || alone && len(pieces) > 1 {
+			return
+		}
+		keeps += add
+	}
+	return keeps, true
 }
 
 RATIO_MOST :: 1e5 // our choice
@@ -1022,6 +1112,11 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Container:      return p == of_other(.Container_Type) || p == of_other(.Container_Name)
 	case .Place_Content:  return p == of_word(.Align_Content) || p == of_word(.Justify_Content)
 	case .Animation:      return animation_is(p)
+	case .Columns:        return p == of_other(.Columns_Width) || p == of_other(.Columns_Count)
+	case .Column_Rule:    return p >= of_other(.Rule_Style) && p <= of_other(.Rule_Color)
+	case .Page_Break_Before: return p == of_word(.Break_Before)
+	case .Page_Break_After:  return p == of_word(.Break_After)
+	case .Page_Break_Inside: return p == of_word(.Break_Inside)
 	}
 	return false
 }
@@ -1116,6 +1211,34 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 		put(c, of_other(.Outline_Style), style)
 		put(c, of_other(.Outline_Width), width)
 		put(c, of_other(.Outline_Color), color)
+	case .Columns: return columns_read(c, pieces)
+	case .Column_Rule:
+		width, style, color := Decl{kind = .Length, number = 3}, Decl{kind = .Word, word = .None}, Decl{kind = .Current}
+		for piece in pieces {
+			d := piece.d
+			switch {
+			case rule_fits(.Rule_Style, &d): style = d
+			case rule_fits(.Rule_Width, &d): width = d
+			case rule_fits(.Rule_Color, &d): color = d
+			case: return false
+			}
+		}
+		put(c, of_other(.Rule_Style), style)
+		put(c, of_other(.Rule_Width), width)
+		put(c, of_other(.Rule_Color), color)
+	case .Page_Break_Before, .Page_Break_After, .Page_Break_Inside: // https://www.w3.org/TR/css-break-3/#page-break-properties
+		d := pieces[0].d
+		#partial switch d.word {
+		case .Auto, .Avoid:
+		case .Left, .Right, .Always:
+			if short == .Page_Break_Inside {
+				return false
+			}
+			d.word = .Page if d.word == .Always else d.word
+		case: return false
+		}
+		put(c, of_word(.Break_Before if short == .Page_Break_Before else .Break_After if short == .Page_Break_After else .Break_Inside), d)
+		return n == 1 && d.kind == .Word
 	case .Font: return font_read(c, pieces)
 	case .List_Style: // https://www.w3.org/TR/css-lists-3/#list-style-property
 		type, position := Word.Disc, Word.Outside

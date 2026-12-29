@@ -935,7 +935,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 		flows := !is_custom && is_flow_name(text_of(c, name))
 		if is_custom {
 			decl_add(c, {kind = .Custom, span = name, more = span(from, to), color = name_hash(text_of(c, name))})
-		} else if !columns_read(c, text_of(c, name), from, to) {
+		} else {
 			property, short, known := property_find(text_of(c, name))
 			if !known || from >= to {
 				continue
