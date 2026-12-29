@@ -19,8 +19,7 @@ Act :: enum u8 {
 	Caret, // the bytes from `from` to `to` are picked, if it has the keyboard
 	Focus, // it has the keyboard, or with the node 0 none has
 	Press, // what a click does here, once the script is over
-	Send, // a form, then too, without asking the page
-	Ask_Send, // the same as by its button `other`, if that is not 0
+	Send, // a form, or that of this button by it, then too. The page was asked
 	Reset, // a form
 	Report, // it says `text` to the user, as what this holds is not right
 }
@@ -50,8 +49,13 @@ holds :: proc "contextless" (d: ^Dom, id: Id) -> (text: string, is_on: bool) {
 	}
 	_, is_on = attr_of(d, id, "checked")
 	has: bool
-	if text, has = typed_text(d, id); !has {
+	if text, has = typed_text(d, id); has {
+		return
+	}
+	if html.control_of(doc(d), id) != .Area {
 		text, _ = attr_of(d, id, "value")
+	} else if v, ok := text_in(d, id, only_own = true); ok { // https://html.spec.whatwg.org/multipage/form-elements.html#the-textarea-element
+		text, _ = js.string_utf8(&d.vm, js.as_string(v))
 	}
 	return
 }
@@ -67,11 +71,29 @@ sends :: proc "contextless" (user_ptr: rawptr, id: Id) -> (value: string, ok: bo
 
 /*
 What scripts have done to a control if there is no program that keeps them: its text, in UTF-8 or UNDEFINED if they have set none,
-and the bytes that are picked. Only controls with a text of any kind have this. A number, a date or a color has to be one,
+the bytes that are picked, and from which end. Only controls with a text of any kind have this. A number, a date or a color has to be one,
 and nobody checks that here, so those hold what their attribute says.
 */
 @(private = "file")
-T_TEXT, T_FROM, T_TO :: 0, 1, 2
+T_TEXT, T_FROM, T_TO, T_WAY :: 0, 1, 2, 3
+
+// What is picked in a control: bytes of its text, and the end that moves if the user goes on
+@(private = "file")
+Picked :: struct {
+	from, to: int,
+	way:      Way,
+}
+
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#selection-direction
+@(private = "file")
+Way :: enum i32 {
+	None,
+	Forward,
+	Backward,
+}
+
+@(private = "file", rodata)
+WAY_NAMES := [Way]string{.None = "none", .Forward = "forward", .Backward = "backward"}
 
 @(private = "file")
 typed_find :: proc "contextless" (d: ^Dom, id: Id) -> ^js.Array {
@@ -93,13 +115,13 @@ typed_text :: proc "contextless" (d: ^Dom, id: Id) -> (text: string, has: bool) 
 }
 
 @(private = "file")
-typed_put :: proc "contextless" (d: ^Dom, id: Id, text: Value, from, to: int) -> bool {
+typed_put :: proc "contextless" (d: ^Dom, id: Id, text: Value, p: Picked) -> bool {
 	vm := &d.vm
 	if d.typed == js.UNDEFINED {
 		d.typed = js.hidden_name(vm) or_return
 	}
 	element := js.keep(vm, wrap(d, id) or_return)
-	list := js.array_of(vm, text, js.int_value(i32(from)), js.int_value(i32(to)))
+	list := js.array_of(vm, text, js.int_value(i32(p.from)), js.int_value(i32(p.to)), js.int_value(i32(p.way)))
 	(list != nil) or_return
 	js.keep(vm, js.object_value(list))
 	h, _ := js.as_host(element)
@@ -155,41 +177,64 @@ typed_set :: proc "contextless" (d: ^Dom, id: Id, text: string) -> bool {
 		count += 1
 	}
 	b.length = type_of(b.length)(count)
-	return typed_put(d, id, js.object_value(b), count, count)
+	picked := Picked{from = count, to = count}
+	if before, _ := holds(d, id); before == string(b.bytes[:count]) { // Only another text moves what is picked.
+		picked = picked_in(d, id, before)
+	}
+	return typed_put(d, id, js.object_value(b), picked)
 }
 
-// The bytes that are picked in a control, or its end
+// What is picked in a control that holds `text`. (Limit: a program does not say which way.)
 @(private = "file")
-caret_of :: proc "contextless" (d: ^Dom, id: Id, text: string) -> (from, to: int) {
-	from, to = len(text), len(text)
+picked_in :: proc "contextless" (d: ^Dom, id: Id, text: string) -> (p: Picked) {
 	if d.hooks.caret != nil {
-		if a, b, has := d.hooks.caret(d.hooks.user_ptr, id); has {
-			return a, b
+		has: bool
+		if p.from, p.to, has = d.hooks.caret(d.hooks.user_ptr, id); !has {
+			p.from, p.to = len(text), len(text)
 		}
 	} else if t := typed_find(d, id); t != nil {
-		return int(js.as_int(t.items[T_FROM])), int(js.as_int(t.items[T_TO]))
+		p = {int(js.as_int(t.items[T_FROM])), int(js.as_int(t.items[T_TO])), Way(js.as_int(t.items[T_WAY]))}
 	}
+	p.to = clamp(p.to, 0, len(text))
+	p.from = clamp(p.from, 0, p.to)
 	return
 }
 
+// Picks something, and says so once the script is over if it is not what was picked `before`.
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#set-the-selection-range
 @(private = "file")
-caret_set :: proc "contextless" (d: ^Dom, id: Id, from, to: int) -> bool {
+picked_set :: proc "contextless" (d: ^Dom, id: Id, before, p: Picked) -> bool {
 	if d.hooks.act != nil {
-		act(d, id, {act = .Caret, from = from, to = to})
+		act(d, id, {act = .Caret, from = p.from, to = p.to})
+	} else {
+		t := typed_find(d, id)
+		typed_put(d, id, t.items[T_TEXT] if t != nil else js.UNDEFINED, p) or_return
+	}
+	if text, _ := holds(d, id); picked_in(d, id, text) == before {
 		return true
 	}
-	if !takes_text(d, id) {
-		return true
+	tell :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		target, _ := js.as_host(args[0])
+		type := text_value(vm, "select") or_return
+		e := event_make(d, .Event, type, {.Ready, .Trusted, .Bubbles}) or_return
+		_ = dispatch(d, target, e) or_return
+		return js.UNDEFINED, true
 	}
-	t := typed_find(d, id)
-	return typed_put(d, id, t.items[T_TEXT] if t != nil else js.UNDEFINED, from, to)
+	return later_once(d, id, tell)
 }
 
 // A control has become another one. https://html.spec.whatwg.org/multipage/input.html#input-type-change
 @(private)
 typed_note :: proc "contextless" (d: ^Dom, id: Id) {
 	text, has := typed_text(d, id)
-	if !has && typed_find(d, id) == nil || takes_text(d, id) {
+	if !has && typed_find(d, id) == nil {
+		return
+	}
+	if takes_text(d, id) {
+		if has {
+			typed_set(d, id, text)
+		}
 		return
 	}
 	js.hidden_set(&d.vm, d.wrappers[id], d.typed, js.UNDEFINED)
@@ -218,7 +263,7 @@ typed_reset :: proc "contextless" (d: ^Dom, form: Id) {
 		}
 		spend(d, doc(d).node_count)
 		if html.form_of(doc(d), Id(i)) == form {
-			js.hidden_set(&d.vm, h, d.typed, js.UNDEFINED)
+			typed_find(d, Id(i)).items[T_TEXT] = js.UNDEFINED
 		}
 	}
 }
@@ -227,7 +272,7 @@ typed_reset :: proc "contextless" (d: ^Dom, form: Id) {
 
 @(private)
 Control_Get :: enum i32 {
-	Value, Checked, Start, End, Form, Labels, Label_Control, Label_Form, Type, Select_Value, Select_Index, Select_Length, Option_Value, Option_Selected, Option_Index, Option_Label,
+	Value, Checked, Start, End, Way, Form, Labels, Label_Control, Label_Form, Type, Select_Value, Select_Index, Select_Length, Option_Value, Option_Selected, Option_Index, Option_Label,
 }
 
 @(private)
@@ -245,13 +290,16 @@ control_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		}
 		return text_value(vm, text)
 	case .Checked: return js.bool_value(is_checked(d, id)), true
-	case .Start, .End:
+	case .Start, .End, .Way:
 		if !has_caret(d, id) {
 			return js.NULL, true
 		}
 		text, _ := holds(d, id)
-		from, to := caret_of(d, id, text)
-		return js.int_value(i32(units_in(text[:clamp(from if what == .Start else to, 0, len(text))]))), true
+		p := picked_in(d, id, text)
+		if what == .Way {
+			return text_value(vm, WAY_NAMES[p.way])
+		}
+		return js.int_value(i32(units_in(text[:p.from if what == .Start else p.to]))), true
 	case .Form:
 		spend(d, doc(d).node_count)
 		form := html.form_of(doc(d), id)
@@ -325,15 +373,24 @@ control_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			return js.UNDEFINED, attr_from(d, id, "value", js.string_value(s))
 		}
 	case .Checked: act(d, id, {act = .On if js.to_boolean(v) else .Off})
-	case .Start, .End:
-		at := js.to_int32(vm, v) or_return
-		text, _ := holds(d, id)
-		from, to := caret_of(d, id, text)
-		place := byte_of(text, int(at))
-		if what == .Start {
-			return js.UNDEFINED, caret_set(d, id, place, max(place, to))
+	case .Start, .End, .Way:
+		at: i32
+		way: Way
+		if what == .Way {
+			way = way_in(vm, v) or_return
+		} else {
+			at = js.to_int32(vm, v) or_return
 		}
-		return js.UNDEFINED, caret_set(d, id, min(place, from), place)
+		caret_check(d, id) or_return
+		text, _ := holds(d, id)
+		before := picked_in(d, id, text)
+		p := before
+		#partial switch place := byte_of(text, int(u32(at))); what {
+		case .Start: p.from, p.to = place, max(place, p.to)
+		case .End:   p.from, p.to = min(place, p.from), place
+		case .Way:   p.way = way
+		}
+		return js.UNDEFINED, picked_set(d, id, before, p)
 	case .Select_Value:
 		wanted := js.to_string(vm, v) or_return
 		js.keep(vm, js.string_value(wanted))
@@ -394,12 +451,27 @@ is_checked :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	return has_attr(d, id, "checked")
 }
 
-@(private)
+// Whether scripts may know what is picked in it. https://html.spec.whatwg.org/multipage/input.html#do-not-apply
+@(private = "file")
 has_caret :: proc "contextless" (d: ^Dom, id: Id) -> bool {
-	#partial switch html.control_of(doc(d), id) {
-	case .Text, .Password, .Area: return true
+	type, _ := attr_of(d, id, "type")
+	return takes_text(d, id) && (doc(d).nodes[id].tag == .Textarea || !html.same(type, "email"))
+}
+
+@(private = "file")
+caret_check :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	return has_caret(d, id) || throw_dom(d, .Invalid_State, "Nothing can be picked in this control")
+}
+
+@(private = "file")
+way_in :: proc "contextless" (vm: ^VM, v: Value) -> (way: Way, ok: bool) {
+	s := js.to_string(vm, v) or_return
+	buffer: [32]u8
+	if js.string_bytes(s) <= len(buffer) {
+		text := js.string_text(s, buffer[:])
+		way = .Forward if text == "forward" else .Backward if text == "backward" else .None
 	}
-	return false
+	return way, true
 }
 
 // The byte at which that many units of UTF-16 end
@@ -420,8 +492,11 @@ byte_of :: proc "contextless" (text: string, units: int) -> int {
 @(private)
 control_select :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_element(vm, this) or_return
+	if !takes_text(d, id) {
+		return js.UNDEFINED, true
+	}
 	text, _ := holds(d, id)
-	return js.UNDEFINED, caret_set(d, id, 0, len(text))
+	return js.UNDEFINED, picked_set(d, id, picked_in(d, id, text), {to = len(text)})
 }
 
 @(private)
@@ -429,12 +504,81 @@ control_select_range :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 	d, id := this_element(vm, this) or_return
 	from := js.to_int32(vm, js.arg(args, 0)) or_return
 	to := js.to_int32(vm, js.arg(args, 1)) or_return
-	if !has_caret(d, id) {
-		return js.UNDEFINED, throw_dom(d, .Invalid_State, "This control holds no text")
+	way: Way
+	if v := js.arg(args, 2); v != js.UNDEFINED {
+		way = way_in(vm, v) or_return
 	}
+	caret_check(d, id) or_return
 	text, _ := holds(d, id)
-	end := byte_of(text, int(to))
-	return js.UNDEFINED, caret_set(d, id, min(byte_of(text, int(from)), end), end)
+	end := byte_of(text, int(u32(to)))
+	return js.UNDEFINED, picked_set(d, id, picked_in(d, id, text), {min(byte_of(text, int(u32(from))), end), end, way})
+}
+
+// Puts a text in place of what is picked, or of a part: `setRangeText(text, start, end, mode)`.
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-textarea/input-setrangetext
+@(private)
+control_set_range :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 1) or_return
+	d, id := this_element(vm, this) or_return
+	s := js.to_string(vm, args[0]) or_return
+	js.keep(vm, js.string_value(s))
+	Mode :: enum {
+		Preserve,
+		Select,
+		Start,
+		End,
+	}
+	mode: Mode
+	places: [2]i32
+	if len(args) > 1 {
+		need(vm, args, 3) or_return
+		places = {js.to_int32(vm, args[1]) or_return, js.to_int32(vm, args[2]) or_return}
+		if v := js.arg(args, 3); v != js.UNDEFINED {
+			called := js.to_string(vm, v) or_return
+			buffer: [32]u8
+			switch js.string_text(called, buffer[:]) if js.string_bytes(called) <= len(buffer) else "" {
+			case "preserve":
+			case "select": mode = .Select
+			case "start":  mode = .Start
+			case "end":    mode = .End
+			case:          return js.UNDEFINED, js.throw_type(vm, "Argument 4 is none of select, start, end and preserve")
+			}
+		}
+	}
+	caret_check(d, id) or_return
+	new := js.string_utf8(vm, s) or_return
+	text, _ := holds(d, id)
+	before := picked_in(d, id, text)
+	from, to := before.from, before.to
+	if len(args) > 1 {
+		if u32(places[0]) > u32(places[1]) {
+			return js.UNDEFINED, throw_dom(d, .Index_Size, "The start is behind the end")
+		}
+		from, to = byte_of(text, int(u32(places[0]))), byte_of(text, int(u32(places[1])))
+	}
+	b := js.vm_new_buffer(vm, len(text) - (to - from) + len(new)) or_return
+	js.keep(vm, js.object_value(b))
+	bytes := b.bytes[:b.length]
+	copy(bytes, text[:from])
+	copy(bytes[from:], new)
+	copy(bytes[from + len(new):], text[to:])
+	whole := string(bytes)
+	if d.hooks.act != nil {
+		act(d, id, {act = .Text, text = whole})
+	} else {
+		typed_set(d, id, whole) or_return
+	}
+	end := from + len(new)
+	p: Picked
+	switch mode {
+	case .Select: p = {from = from, to = end}
+	case .Start:  p = {from = from, to = from}
+	case .End:    p = {from = end, to = end}
+	case .Preserve: // what was picked, as far as it is still there
+		p.from = before.from + end - to if before.from > to else min(before.from, from)
+		p.to = before.to + end - to if before.to > to else end if before.to > from else before.to
+	}
+	return js.UNDEFINED, picked_set(d, id, before, p)
 }
 
 // -- Select and option --
@@ -606,23 +750,70 @@ form_request_submit :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 			return js.UNDEFINED, throw_dom(d, .Not_Found, "The button is of another form")
 		}
 	}
-	act(d, id, {act = .Ask_Send, other = by})
-	return js.UNDEFINED, true
+	return js.UNDEFINED, form_ask_send(d, id, by)
+}
+
+/*
+Sends a form for a script, by a button or 0, if what it holds is right and nobody cancels it. All of that is over when the script
+goes on, but for the way to another page. One that is just being asked about is not sent a second time.
+https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm
+*/
+@(private = "file")
+form_ask_send :: proc "contextless" (d: ^Dom, form, by: Id) -> bool {
+	vm, doc := &d.vm, doc(d)
+	for one := d.sending; one != nil; one = one.before {
+		if one.id == form {
+			return true
+		}
+	}
+	if !is_shown(d, form) { // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#cannot-navigate
+		return true
+	}
+	own := Held{form, d.sending}
+	d.sending = &own
+	defer d.sending = own.before
+	target := wrap(d, form) or_return
+	button := wrap(d, by) or_return
+	js.keep(vm, target)
+	js.keep(vm, button)
+	if !has_attr(d, form, "novalidate") && (by == 0 || !has_attr(d, by, "formnovalidate")) {
+		if !(form_check(d, form, true) or_return) {
+			return true
+		}
+	}
+	type := text_value(vm, "submit") or_return
+	e := event_make(d, .Submit_Event, type, {.Ready, .Trusted, .Bubbles, .Cancelable}) or_return
+	field_put(e, .Submit_Event, "submitter", button)
+	h, _ := js.as_host(target)
+	if !(dispatch(d, h, e) or_return) || !is_shown(d, form) {
+		return true
+	}
+	if !(form_into_frame(d, form, by) or_return) {
+		act(d, by if by != 0 && html.form_of(doc, by) == form else form, {act = .Send})
+	}
+	return true
 }
 
 @(private)
 form_reset :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_element(vm, this) or_return
-	h, _ := js.as_host(this)
-	type := text_value(vm, "reset") or_return
+	return js.UNDEFINED, form_ask_reset(d, id)
+}
+
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-form-reset
+@(private = "file")
+form_ask_reset :: proc "contextless" (d: ^Dom, form: Id) -> bool {
+	target := wrap(d, form) or_return
+	js.keep(&d.vm, target)
+	h, _ := js.as_host(target)
+	type := text_value(&d.vm, "reset") or_return
 	e := event_make(d, .Event, type, {.Ready, .Trusted, .Bubbles, .Cancelable}) or_return
 	if dispatch(d, h, e) or_return {
-		id, _ = node_in(d, this)
-		act(d, id, {act = .Reset})
-		typed_reset(d, id)
-		fields_reset(d, id)
+		act(d, form, {act = .Reset})
+		typed_reset(d, form)
+		fields_reset(d, form)
 	}
-	return js.UNDEFINED, true
+	return true
 }
 
 @(private)
@@ -759,7 +950,11 @@ acts_for :: proc "contextless" (d: ^Dom, id: Id) -> Id {
 			if has_attr(d, at, "href") {
 				return at
 			}
-		case .Label, .Summary: return at
+		case .Label: return at
+		case .Summary:
+			if details_of(d, at) != 0 {
+				return at
+			}
 		}
 	}
 	return 0
@@ -767,7 +962,8 @@ acts_for :: proc "contextless" (d: ^Dom, id: Id) -> Id {
 
 /*
 Dispatches a click that a script makes, with what follows. A checkbox has its new state while the listeners run, and gets the
-old one back if one of them cancels it; frameworks look at it there. All else waits until the script is over.
+old one back if one of them cancels it; frameworks look at it there. A form is asked and a <details> opens at once. All else waits
+until the script is over.
 */
 @(private)
 click :: proc "contextless" (d: ^Dom, target: ^js.Host, id: Id, e: ^js.Host) -> (is_fine: bool, ok: bool) {
@@ -782,7 +978,27 @@ click :: proc "contextless" (d: ^Dom, target: ^js.Host, id: Id, e: ^js.Host) -> 
 		}
 		return is_fine, true
 	}
-	if which == 0 || d.hooks.act == nil || kind != .None && html.is_disabled(doc, which) {
+	if which == 0 || kind != .None && html.is_disabled(doc, which) {
+		return dispatch(d, target, e)
+	}
+	if doc.nodes[which].tag == .Summary || kind == .Submit || kind == .Image || kind == .Reset {
+		js.keep(&d.vm, wrap(d, which) or_return)
+		is_fine = dispatch(d, target, e) or_return
+		if !is_fine {
+			return false, true
+		}
+		if kind == .None {
+			details := details_of(d, which)
+			return true, details == 0 || details_turn(d, details)
+		}
+		spend(d, doc.node_count)
+		form := html.form_of(doc, which)
+		if form == 0 || html.control_of(doc, which) != kind || html.is_disabled(doc, which) {
+			return true, true
+		}
+		return true, form_ask_reset(d, form) if kind == .Reset else form_ask_send(d, form, which)
+	}
+	if d.hooks.act == nil {
 		return dispatch(d, target, e)
 	}
 	whose := html.ref_of(doc, which)

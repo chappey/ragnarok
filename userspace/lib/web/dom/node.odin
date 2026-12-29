@@ -318,6 +318,9 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id, notes := true) {
 				d.frames_due = load_of(d, id).has_frame
 			}
 		}
+		if d.has_groups {
+			details_placed(d, id)
+		}
 	}
 	is_there := is_in_page(d, parent)
 	d.version += 1

@@ -107,6 +107,8 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 		frame_attr_note(d, id)
 	} else if tag == .Input && name == "type" {
 		typed_note(d, id)
+	} else if tag == .Details && (name == "open" || name == "name") {
+		details_note(d, id, name, had)
 	}
 }
 
@@ -845,6 +847,9 @@ markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String, shadows := 
 			}
 			doc.bytes = bytes
 			if fragment != 0 {
+				for at := fragment; at != 0; at = following_deep(doc, at, fragment) {
+					details_came(d, at)
+				}
 				return fragment, true
 			}
 		}

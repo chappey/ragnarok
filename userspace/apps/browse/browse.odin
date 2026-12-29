@@ -679,9 +679,11 @@ node_press :: proc "contextless" (node: html.Id, new_tab: bool, front := false) 
 			control_click(control)
 		}
 	case .Summary:
-		was, _ := html.attr(&g_page.d, n.parent, "open")
-		html.attr_flip(&g_page.d, n.parent, "open")
-		g_states_due |= page.attr_changed(g_page, n.parent, "open", was)
+		if !told_details(n.parent) {
+			was, _ := html.attr(&g_page.d, n.parent, "open")
+			html.attr_flip(&g_page.d, n.parent, "open")
+			g_states_due |= page.attr_changed(g_page, n.parent, "open", was)
+		}
 	case:          control_press(node)
 	}
 	g_view_due = true

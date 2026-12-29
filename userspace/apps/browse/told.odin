@@ -22,8 +22,7 @@ News :: enum u8 {
 	Blur,
 	Focus,
 	Press, // what a script has clicked is to do what a click does
-	Send, // and a form is to be sent,
-	Ask_Send, // or that or its button, and scripts are asked
+	Send, // and a form is to be sent, of which scripts have heard
 	Scroll,
 	Resize,
 	Moved,
@@ -107,9 +106,9 @@ told_send :: proc "contextless" () -> bool {
 		if node := node_acts(id); node != 0 {
 			node_press(node, false)
 		}
-	case .Send, .Ask_Send:
+	case .Send:
 		is_form := g_page.d.nodes[id].tag == .Form
-		form_send(id if is_form else html.form_of(&g_page.d, id), 0 if is_form else id, asks = one.what == .Ask_Send)
+		form_send(id if is_form else html.form_of(&g_page.d, id), 0 if is_form else id, asks = false)
 	case .Input, .Change: dom.event_send(g_scripts.dom, id, names[one.what], {.Bubbles})
 	case .Scroll: dom.event_send(g_scripts.dom, id, names[one.what], {.Bubbles} if id == html.ROOT else {})
 	case:                          dom.event_send(g_scripts.dom, id, names[one.what], {})
@@ -249,6 +248,16 @@ told_check :: proc "contextless" (form, by: ^html.Id) -> (is_fine, asked: bool) 
 	form^ = html.find(d, refs[0])
 	by^ = html.find(d, refs[1]) if refs[1] != {} else 0
 	return is_fine && form^ != 0, true
+}
+
+// Opens or closes a <details>. False if no script runs here that could hear of it.
+told_details :: proc "contextless" (node: html.Id) -> bool {
+	if !is_on() {
+		return false
+	}
+	run_begin()
+	dom.details_send(g_scripts.dom, node)
+	return true
 }
 
 // Follows a link whose address is a script. False if it is none, or if no script runs here.

@@ -790,7 +790,6 @@ control_act :: proc "contextless" (_: rawptr, node: html.Id, a: dom.Action) {
 	case .Focus:    focus_set(node, quiet = true)
 	case .Press:    tell_control(node, {.Press})
 	case .Send:     tell_control(node, {.Send})
-	case .Ask_Send: tell_control(a.other if a.other != 0 else node, {.Ask_Send})
 	case .Reset:    form_reset(node)
 	case .Report:   flaw_show(node, a.text)
 	}

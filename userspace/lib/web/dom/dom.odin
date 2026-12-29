@@ -148,6 +148,7 @@ Timer :: struct {
 	order:  u32,
 	depth:  u32, // how many timers led to it
 	frame:  bool, // of requestAnimationFrame
+	about:  html.Ref, // the element that it tells of something of which once is enough, or {}
 }
 
 // Objects that are the same one each time while a script has them, such as `classList`
@@ -274,6 +275,8 @@ Dom :: struct {
 	ended_at:  [200]u8, // and where that was, as `address:line:column`
 	ended_at_count: int,
 	held:      ^Held,
+	sending:   ^Held, // forms that scripts are just asked about
+	has_groups: bool, // some <details> has or had a name
 	whole:     [6 * url.BYTES_MOST]u8, // where `resolve` works
 	origin_room: [url.BYTES_MOST]u8, // for the target of postMessage
 	marks:     ^js.Array, // of `performance`, or nil
@@ -394,6 +397,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.names, d.event, d.script, d.runner = nil, js.UNDEFINED, js.NULL, js.UNDEFINED
 	d.sheet_list, d.adopted, d.styled = js.UNDEFINED, js.UNDEFINED, {}
 	d.work, d.work_data, d.telling, d.held, d.ended, d.ended_at_count = nil, nil, false, nil, .None, 0
+	d.sending, d.has_groups = nil, false
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
 	d.timer_serial, d.timer_depth = 0, 0
 	d.marks, d.times, d.animations = nil, {}, nil

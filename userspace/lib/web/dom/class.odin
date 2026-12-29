@@ -848,6 +848,7 @@ INPUT_ROWS := [?]js.Accessor_Row {
 	{"checked", control_get, control_set, i32(Control_Get.Checked)}, {"form", control_get, nil, i32(Control_Get.Form)},
 	{"labels", control_get, nil, i32(Control_Get.Labels)},
 	{"selectionEnd", control_get, control_set, i32(Control_Get.End)}, {"selectionStart", control_get, control_set, i32(Control_Get.Start)},
+	{"selectionDirection", control_get, control_set, i32(Control_Get.Way)},
 	{"value", control_get, control_set, i32(Control_Get.Value)},
 }
 @(private)
@@ -855,12 +856,13 @@ AREA_ROWS := [?]js.Accessor_Row {
 	{"defaultValue", node_get, node_value_set, i32(Node_Get.Text)}, {"form", control_get, nil, i32(Control_Get.Form)},
 	{"labels", control_get, nil, i32(Control_Get.Labels)},
 	{"selectionEnd", control_get, control_set, i32(Control_Get.End)}, {"selectionStart", control_get, control_set, i32(Control_Get.Start)},
+	{"selectionDirection", control_get, control_set, i32(Control_Get.Way)},
 	{"type", control_get, nil, i32(Control_Get.Type)}, {"value", control_get, control_set, i32(Control_Get.Value)},
 }
 @(private)
 CARET_METHODS := [?]js.Method {
 	{"checkValidity", control_check_native, 0}, {"reportValidity", control_report_native, 0}, {"select", control_select, 0},
-	{"setCustomValidity", control_set_custom, 1}, {"setSelectionRange", control_select_range, 2},
+	{"setCustomValidity", control_set_custom, 1}, {"setSelectionRange", control_select_range, 2}, {"setRangeText", control_set_range, 1},
 }
 @(private)
 DATALIST_ROWS := [?]js.Accessor_Row{{"options", node_get_list, nil, i32(List.Options)}}

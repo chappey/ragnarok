@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package dom
 
+import "lib:web/html"
 import "lib:web/js"
 
 /*
@@ -29,6 +30,45 @@ later_by :: proc "contextless" (d: ^Dom, wait: f64, native: js.Native_Proc, args
 	d.timer_serial += 1
 	id = d.timer_serial
 	return id, timer_add(d, {callback = f, args = js.object_value(list), due = now(d) + wait, every = -1, id = id, order = id, depth = d.timer_depth + 1})
+}
+
+// The timer that `later_once` has made for this element, or nil, and whether there is room for another one. Half of the places
+// are left for the timers of scripts.
+@(private)
+later_find :: proc "contextless" (d: ^Dom, id: Id) -> (at: ^Timer, has_room: bool) {
+	ref := html.ref_of(doc(d), id)
+	spend(d, TIMERS_MOST / 8)
+	free := 0
+	for &t in d.timers {
+		if t.id != 0 && t.about == ref {
+			at = &t
+		}
+		free += int(t.id == 0)
+	}
+	return at, free > TIMERS_MOST / 2 || at != nil
+}
+
+// The same as `later` for an event of an element, whose wrapper is the first argument. In place of one that is still on its way,
+// and not at all if there are too many: that is no fault of the script, which may not even know of it.
+@(private)
+later_once :: proc "contextless" (d: ^Dom, id: Id, native: js.Native_Proc, args: ..Value) -> bool {
+	at, has_room := later_find(d, id)
+	if !has_room {
+		return true
+	}
+	if at != nil {
+		at^ = {}
+	}
+	values: [4]Value
+	values[0] = js.keep(&d.vm, wrap(d, id) or_return)
+	count := 1 + copy(values[1:], args)
+	serial, ok := later(d, native, ..values[:count])
+	for &t in d.timers {
+		if ok && t.id == serial {
+			t.about = html.ref_of(doc(d), id)
+		}
+	}
+	return ok
 }
 
 @(private)

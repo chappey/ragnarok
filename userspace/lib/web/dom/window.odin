@@ -880,7 +880,14 @@ with it, and this again. Scripts in the page itself run in here.
 */
 read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 	for {
+		from := doc(d).node_count
 		id := page.read_on(d.view)
+		as_native(d, proc "contextless" (d: ^Dom, data: rawptr) -> bool {
+			for at in (^int)(data)^ ..< doc(d).node_count {
+				details_came(d, Id(at))
+			}
+			return true
+		}, &from)
 		d.version += 1
 		d.pictures_due = true
 		d.sheets_due = true // a script in the middle of the page can ask for sizes
