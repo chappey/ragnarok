@@ -169,6 +169,26 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 		put(&t, word_names[s.word[Words(int(Words.Border_Top_Style) + side)]])
 		put(&t, " ")
 		color_put(&t, s.color[Colors(int(Colors.Border_Top_Color) + side)])
+	case .Line_Clamp, .Webkit_Line_Clamp:
+		if s.continues == .Normal && s.max_lines == 0 && s.dots == .None {
+			put(&t, "none")
+			break
+		}
+		if short == .Webkit_Line_Clamp {
+			if s.max_lines > 0 && !s.max_auto && s.dots == .Three && s.continues == .Legacy {
+				number_put(&t, f32(s.max_lines))
+			}
+			break
+		}
+		if s.continues != .Collapse && s.continues != .Legacy { // there is no way to say that
+			break
+		}
+		property_put(c, s, &t, of_other(.Max_Lines), w, h)
+		if s.dots != .Three {
+			put(&t, " ")
+			property_put(c, s, &t, of_other(.Block_Ellipsis), w, h)
+		}
+		put(&t, " -webkit-legacy" if s.continues == .Legacy else "")
 	case .Overflow: pair_put(c, s, &t, P_WORDS + int(Words.Overflow_X), P_WORDS + int(Words.Overflow_Y))
 	case .Gap:      pair_put(c, s, &t, int(Lengths.Row_Gap), int(Lengths.Column_Gap))
 	case .Text_Decoration: property_put(c, s, &t, Property(P_OTHERS + int(Others.Decoration)), w, h)
@@ -350,12 +370,29 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Animation_Count:     put(t, "1")
 	case .Animation_Direction: put(t, "normal")
 	case .Animation_Play:      put(t, "running")
-	case .Line_Clamp:
-		if s.clamp == 0 {
-			put(t, "none")
-		} else {
-			number_put(t, f32(s.clamp))
+	case .Max_Lines:
+		if s.max_lines > 0 {
+			number_put(t, f32(s.max_lines))
 		}
+		if s.max_auto || s.max_lines == 0 {
+			put(t, " auto" if s.max_lines > 0 else "auto")
+		}
+	case .Block_Ellipsis:
+		switch s.dots {
+		case .None:  put(t, "no-ellipsis")
+		case .Three: put(t, "ellipsis")
+		case .Text: // https://drafts.csswg.org/cssom/#serialize-a-string
+			put(t, "\"")
+			text := text_of(c, rare.block_ellipsis)
+			for i in 0 ..< len(text) {
+				put(t, "\\" if text[i] == '"' || text[i] == '\\' else "")
+				put(t, text[i:][:1])
+			}
+			put(t, "\"")
+		}
+	case .Continue:
+		names := [Continue]string{.Normal = "normal", .Discard = "discard", .Collapse = "collapse", .Legacy = "-webkit-legacy"}
+		put(t, names[s.continues])
 	case .Columns_Width:
 		if rare.column_width == 0 {
 			put(t, "auto")

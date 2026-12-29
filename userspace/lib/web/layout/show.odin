@@ -260,6 +260,10 @@ frame_add :: proc "contextless" (l: ^Layout, frame: Frame) -> u16 {
 // Shows a box and what is in it. This calls itself for each level of the page, so all that takes room is in others.
 @(private)
 box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u32, x, y: f32, frame: u16, now: bool) {
+	if l.boxes[box].hidden {
+		hidden_show(l, sh, box, box, x, y, frame)
+		return
+	}
 	place := Late{box = box, frame = frame, x = x, y = y, view = l.view, whole = l.whole}
 	view, whole := l.view, l.whole
 	defer l.view, l.whole = view, whole
@@ -282,7 +286,7 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 			}
 		}
 		for number := b.item; number != 0; number = l.items[number].next {
-			if item := &l.items[number]; item.kind == .Float || item.kind == .Out {
+			if item := &l.items[number]; item.kind == .Float || item.kind == .Out || item.kind == .Atom && l.boxes[item.box].hidden {
 				box_show(l, sh, item.box, place.x, place.y, place.frame, false)
 			}
 		}
@@ -429,8 +433,13 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		is_late := position != .Static || is_moved || s.opacity < 1 || !s.z_auto && is_layered(l, place.box)
 		if is_late || b.floats {
 			if is_out { // nothing cuts it off between it and that box
-				holder, _ := holder_of(l, place.box)
+				holder, item := holder_of(l, place.box)
+				if item != 0 && is_left_out(l, holder, item) {
+					return
+				}
 				place.frame = l.boxes[holder].frame if holder != 0 else 0
+			} else if b.floats {
+				place.frame = float_frame(l, place.box, place.y, place.frame)
 			}
 			place.order = FLOAT
 			if is_late {

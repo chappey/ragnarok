@@ -127,7 +127,7 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 
 @(private)
 sizes_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> Sizes {
-	return {s.size, c.root_size, line_of(s), s.near, s.color[.Color], nil, s.family, nil}
+	return {s.size, c.root_size, line_for(s), s.near, s.color[.Color], nil, s.family, nil}
 }
 
 // The boxes that the pictures behind an element begin at, and that they and its color end at: Border_Box, Padding_Box or

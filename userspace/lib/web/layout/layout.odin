@@ -96,6 +96,8 @@ Box :: struct {
 	repeats: f32, // the head of a table that stands in each column again: how far down the first row behind it is, or 0
 	raised:  f32, // it is shown so much further down than `y`, as a margin before it goes back over the begin of a column
 	span_least, span_most: f32, // the widths of what spans the columns in it, which are not multiplied by their count
+	hidden:  bool, // it is behind the last line that a box around it shows, see clamp.odin
+	stopped: bool, // Lines: so is some of what is in it
 	leaks:   bool, // there is a positioned box in it whose place goes by one around it, in the same strip
 	pushed:  f32, // how much of `y` is because of the cuts between columns
 	grown:   f32, // and of `h`
@@ -262,7 +264,7 @@ Layout :: struct {
 	last_found: u32, // the box that box_of found the last time
 	group:    Group, // that is being shown
 	letter:   u32, // the style of the element whose ::first-letter is in the next text, or 0
-	clamp:    Clamp, // of the box around what is laid out
+	clamp:    Clamp, // of the flow that is being laid out, see clamp.odin
 	plan:     ^Plan, // of the grid around what is laid out, see grid.odin
 	anchors:  [ANCHORS_MOST]Anchor, // in the order of the page, see anchor.odin
 	anchor_count, anchor_depth: int,
@@ -276,15 +278,6 @@ Layout :: struct {
 	cut_last: u16, // the last frame of cut_frame, or 0
 }
 
-// Of a box that only shows so many lines: the last of those. https://www.w3.org/TR/css-overflow-4/#webkit-line-clamp
-@(private)
-Clamp :: struct {
-	left:   int, // lines that it still shows
-	over:   bool, // there are more
-	lines:  u32, // the box that the line is in, or 0
-	first, dots: int, // its frags, the last of which is for the dots, or 0 if they are there
-	right, bottom: f32, // where it ends, from the corner of `lines`
-}
 
 DEPTH_MOST :: 140 // our choice, for the stack that meta/build/build.odin gives browse: boxes in boxes. What is deeper stands right in the last one
 

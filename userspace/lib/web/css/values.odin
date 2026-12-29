@@ -33,7 +33,8 @@ unit_find :: proc "contextless" (name: string) -> (Unit, bool) {
 // What relative lengths are relative to
 @(private)
 Sizes :: struct {
-	font, root, line: f32,
+	font, root: f32,
+	line:   f32, // or the size of the font whose lines are as it wants them, below 0
 	near: [2]u16, // Style.near
 	color:  u32, // what currentcolor is
 	origin: ^Source_Color, // what the names of its parts stand for in a calculation, if there is one
@@ -56,9 +57,17 @@ in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes)
 		if c.letters == nil {
 			return number * s.font / 2
 		}
-		high, wide := c.letters(c.user_ptr, s.family, s.font)
+		high, wide, _ := c.letters(c.user_ptr, s.family, s.font)
 		return number * (high if unit == .Ex else wide)
-	case .Lh:  return number * s.line
+	case .Lh:
+		if s.line >= 0 {
+			return number * s.line
+		}
+		if c.letters == nil {
+			return number * -s.line * 1.15
+		}
+		_, _, line := c.letters(c.user_ptr, s.family, -s.line)
+		return number * line
 	case .Vw:  return number * c.width / 100
 	case .Vh:  return number * c.height / 100
 	case .Vmin: return number * min(c.width, c.height) / 100
@@ -773,10 +782,34 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		if len(pieces) != 1 || d.kind != .Number || !d.computed && (d.number < 1 || d.number != f32(int(min(d.number, 1e6)))) {
 			return false
 		}
-	case .Line_Clamp:
-		if len(pieces) != 1 || d.kind != .Word && d.kind != .Number || d.kind == .Word && d.word != .None || d.kind == .Number && (d.number < 1 || d.number != f32(int(min(d.number, 1e6)))) {
+	case .Max_Lines: // [ <integer [1,inf]> || auto ], see https://drafts.csswg.org/css-overflow-4/#max-lines
+		clamps: Clamps
+		for &piece in pieces {
+			clamps_take(c, &clamps, &piece) or_return
+		}
+		if len(pieces) == 0 || clamps.dots != {} || clamps.is_legacy {
 			return false
 		}
+		d = clamps.lines
+	case .Block_Ellipsis:
+		clamps: Clamps
+		if len(pieces) != 1 || !clamps_take(c, &clamps, &pieces[0]) || clamps.dots == {} {
+			return false
+		}
+		d = clamps.dots
+	case .Continue:
+		if len(pieces) != 1 || d.kind != .Word {
+			return false
+		}
+		continues := Continue.Normal
+		switch name := text_of(c, pieces[0].name); {
+		case html.same(name, "normal"):
+		case html.same(name, "discard"):        continues = .Discard
+		case html.same(name, "collapse"):       continues = .Collapse
+		case html.same(name, "-webkit-legacy"): continues = .Legacy
+		case: return false
+		}
+		d = {kind = .Number, number = f32(continues)}
 	case .Decoration: // https://www.w3.org/TR/css-text-decor-3/#text-decoration-line-property
 		bits: bit_set[Decoration; u8]
 		known := false
@@ -836,6 +869,83 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		return false // see value_read
 	}
 	put(c, of_other(p), d)
+	return true
+}
+
+// The parts of `line-clamp`, which come in any order
+@(private)
+Clamps :: struct {
+	lines, dots: Decl,
+	is_legacy:   bool,
+}
+
+@(private)
+clamps_take :: proc "contextless" (c: ^Sheets, clamps: ^Clamps, piece: ^Piece) -> bool {
+	d := piece.d
+	if piece.comma || piece.slash {
+		return false
+	}
+	#partial switch d.kind {
+	case .Number:
+		if !d.computed && (d.number < 1 || d.number != f32(int(min(d.number, 1e6)))) || clamps.lines.number > 0 {
+			return false
+		}
+		clamps.lines.kind, clamps.lines.number = .Number, max(d.number, 1)
+		return true
+	case .Text:
+		if d.unit != .Q || clamps.dots != {} {
+			return false
+		}
+		clamps.dots = {kind = .Text, span = d.span}
+		return true
+	case .Word:
+		name := text_of(c, piece.name)
+		is_none := html.same(name, "no-ellipsis")
+		switch {
+		case d.word == .Auto && clamps.lines.word != .Auto:
+			clamps.lines.kind, clamps.lines.word = .Number, .Auto
+			return true
+		case (is_none || d.word == .Ellipsis) && clamps.dots == {}:
+			clamps.dots = {kind = .Number, number = 0 if is_none else 1}
+			return true
+		case html.same(name, "-webkit-legacy") && !clamps.is_legacy:
+			clamps.is_legacy = true
+			return true
+		}
+	}
+	return false
+}
+
+// https://drafts.csswg.org/css-overflow-4/#line-clamp and #webkit-line-clamp, which is only for a number of lines
+@(private)
+line_clamp_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, is_old: bool) -> bool {
+	clamps := Clamps{lines = {kind = .Number}}
+	continues := Continue.Normal
+	if len(pieces) != 1 || pieces[0].d.kind != .Word || pieces[0].d.word != .None {
+		if is_old && (len(pieces) != 1 || pieces[0].d.kind != .Number) {
+			return false
+		}
+		clamps.lines = {}
+		for &piece, i in pieces {
+			if clamps.is_legacy { // that comes last
+				return false
+			}
+			clamps_take(c, &clamps, &piece) or_return
+			if clamps.is_legacy && i == 0 {
+				return false
+			}
+		}
+		clamps.lines.kind = .Number
+		if clamps.dots == {} {
+			clamps.dots = {kind = .Number, number = 1}
+		}
+		continues = .Legacy if clamps.is_legacy || is_old else .Collapse
+	} else {
+		clamps.dots = {kind = .Number}
+	}
+	put(c, of_other(.Max_Lines), clamps.lines)
+	put(c, of_other(.Block_Ellipsis), clamps.dots)
+	put(c, of_other(.Continue), {kind = .Number, number = f32(continues)})
 	return true
 }
 
@@ -1142,6 +1252,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Container:      return p == of_other(.Container_Type) || p == of_other(.Container_Name)
 	case .Place_Content:  return p == of_word(.Align_Content) || p == of_word(.Justify_Content)
 	case .Animation:      return animation_is(p)
+	case .Line_Clamp, .Webkit_Line_Clamp: return p >= of_other(.Max_Lines) && p <= of_other(.Continue)
 	case .Columns:        return p == of_other(.Columns_Width) || p == of_other(.Columns_Count) || p == of_other(.Columns_Height) || p == of_word(.Column_Wrap)
 	case .Column_Rule:    return p >= of_other(.Rule_Style) && p <= of_other(.Rule_Color)
 	case .Page_Break_Before: return p == of_word(.Break_Before)
@@ -1242,6 +1353,7 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 		put(c, of_other(.Outline_Width), width)
 		put(c, of_other(.Outline_Color), color)
 	case .Columns: return columns_read(c, pieces)
+	case .Line_Clamp, .Webkit_Line_Clamp: return line_clamp_read(c, pieces, short == .Webkit_Line_Clamp)
 	case .Column_Rule:
 		width, style, color := Decl{kind = .Length, number = 3}, Decl{kind = .Word, word = .None}, Decl{kind = .Current}
 		for piece in pieces {

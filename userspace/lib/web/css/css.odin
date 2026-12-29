@@ -112,7 +112,7 @@ Others :: enum u8 {
 	Outline_Style, Outline_Width, Outline_Offset, Outline_Color, // the style is worked out first
 	Quotes,
 	Animation_Name, Animation_Duration, Animation_Delay, Animation_Count, Animation_Direction, Animation_Fill, Animation_Play, // see animate.odin
-	Line_Clamp,
+	Max_Lines, Block_Ellipsis, Continue,
 	Text_Shadow,
 	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
 	Filter, // see move.odin
@@ -202,7 +202,11 @@ Style :: struct {
 	order, z:    i16,
 	z_auto:      bool,
 	quotes:      u8, // its place in Sheets.quotes, or 0
-	clamp:       u8, // the lines that it shows, or 0 for all
+	max_lines:   u8, // for `clamps`: the lines that it shows, or 0 if only its height says so
+	max_auto:    bool, // both do
+	dots:        Dots, // at the end of the last of those
+	continues:   Continue, // as the page says it
+	clamps:      bool, // what is behind some line or box in it is not shown. Worked out from the others
 	orphans, widows: u8, // so many lines stay together before and behind a break
 	letter:      u8, // how much further on the style of its ::first-letter is, or 0
 	picture:     Span, // all layers of the background, for grounds_of
@@ -216,7 +220,27 @@ Style :: struct {
 	near:        [2]u16, // the containers around it whose width and whose height is known, or 0
 }
 
+// What shows that there is more. https://drafts.csswg.org/css-overflow-4/#block-ellipsis
+Dots :: enum u8 {
+	None,
+	Three,
+	Text, // Rare.block_ellipsis
+}
+
+// What becomes of what a box has no room for. https://drafts.csswg.org/css-overflow-4/#continue
+Continue :: enum u8 {
+	Normal,
+	Discard,
+	Collapse,
+	Legacy, // as Collapse, but only in a -webkit-box
+}
+
 LINE_NORMAL :: f32(-1) // the height of a line is what the font wants
+
+// The gap between lines that Liberation asks for
+line_gap :: proc "contextless" (family: Family, size: f32) -> f32 {
+	return 0 if family == .Mono else size * 0.033
+}
 UNDER_AUTO  :: f32(-1e6) // a line under a text is where the font wants it
 
 // What few elements have. All of it is as in a sheet, and empty if that says nothing.
@@ -229,6 +253,7 @@ Rare :: struct {
 	shadow, fit, fit_at, ground_clip: Span, // see shine.odin
 	counter_reset, counter_increment, counter_set: Span, // see counters.odin
 	anchor_name, position_anchor, fallbacks: Span, // see anchor.odin
+	block_ellipsis: Span, // the text for Dots.Text
 	filter:     Span, // it changes nothing that is drawn: see holds_fixed
 	anchored:   [int(Lengths.Margin_Left) + 1]Span, // by Lengths: the texts of those that go by an anchor
 	ratio:      f32, // aspect-ratio: how wide it is for its height, or 0
@@ -370,8 +395,9 @@ Sheets :: struct {
 }
 
 Is_State :: #type proc "contextless" (user_ptr: rawptr, id: Id, state: State) -> bool
-// How high an x is and how wide a 0, in pixels, for the units ex and ch. https://www.w3.org/TR/css-values-4/#font-relative-lengths
-Letters :: #type proc "contextless" (user_ptr: rawptr, family: Family, size: f32) -> (high, wide: f32)
+// How high an x is, how wide a 0 and how high a line that is as the font wants it, in pixels, for the units ex, ch and lh.
+// https://www.w3.org/TR/css-values-4/#font-relative-lengths
+Letters :: #type proc "contextless" (user_ptr: rawptr, family: Family, size: f32) -> (high, wide, line: f32)
 QUOTES_MOST :: 32 // our choice
 
 Visited :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> bool

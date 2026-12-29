@@ -468,7 +468,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	s := &c.styles[made]
 	from := &c.styles[above]
 	// The size of the font first: other lengths can depend on it.
-	sizes := Sizes{from.size, c.root_size, line_of(from), s.near, from.color[.Color], nil, from.family, nil}
+	sizes := Sizes{from.size, c.root_size, line_for(from), s.near, from.color[.Color], nil, from.family, nil}
 	if id != 0 && id == c.d.html {
 		sizes.root = 16 * c.zoom
 	}
@@ -483,7 +483,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		sizes.root = s.size
 	}
 	apply(c, s, from, line_at, &sizes)
-	sizes.line = line_of(s)
+	sizes.line = line_for(s)
 	apply(c, s, from, color_at, &sizes)
 	sizes.color = s.color[.Color]
 	for p in Colors.Border_Top_Color ..= Colors.Border_Left_Color {
@@ -512,16 +512,16 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	// https://www.w3.org/TR/css-overflow-4/#webkit-line-clamp
 	if display := s.word[.Display]; display == .Webkit_Box || display == .Webkit_Inline_Box {
 		is_upright := s.word[.Box_Orient] == .Vertical || s.word[.Box_Orient] == .Block_Axis
-		if s.clamp > 0 && is_upright {
+		if s.continues != .Normal && is_upright {
+			s.clamps = true
 			s.word[.Display] = .Flow_Root if display == .Webkit_Box else .Inline_Block
 		} else {
 			s.word[.Display] = .Flex if display == .Webkit_Box else .Inline_Flex
 			s.word[.Flex_Direction] = .Column if is_upright else .Row
 			s.word[.Flex_Wrap] = .Nowrap // that is not for the older kind
-			s.clamp = 0
 		}
 	} else {
-		s.clamp = 0
+		s.clamps = s.continues == .Collapse || s.continues == .Discard
 	}
 	// https://www.w3.org/TR/css-display-3/#transformations
 	if s.word[.Float] != .None || s.word[.Position] == .Absolute || s.word[.Position] == .Fixed || (id != 0 && id == c.d.html) {
@@ -582,6 +582,12 @@ blockify :: proc "contextless" (s: ^Style) {
 // The height of a line, as far as a length needs it
 line_of :: proc "contextless" (s: ^Style) -> f32 {
 	return s.line if s.line_factor == 0 else s.line_factor * s.size if s.line_factor > 0 else s.size * 1.15
+}
+
+// The same for Sizes.line, where the font is only asked if a value needs it
+@(private)
+line_for :: proc "contextless" (s: ^Style) -> f32 {
+	return -s.size if s.line_factor == LINE_NORMAL else line_of(s)
 }
 
 @(private)
@@ -691,6 +697,7 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Anchor_Name:       return &r.anchor_name
 	case .Position_Anchor:   return &r.position_anchor
 	case .Position_Try_Fallbacks: return &r.fallbacks
+	case .Block_Ellipsis:    return &r.block_ellipsis
 	case .Filter:            return &r.filter
 	}
 	return &r.lines[int(p) - int(Others.Column_Start)]
@@ -827,7 +834,11 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Content:     s.content = from.content
 	case .Quotes:      s.quotes = from.quotes
 	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play: // see animate.odin
-	case .Line_Clamp:  s.clamp = from.clamp
+	case .Max_Lines:   s.max_lines, s.max_auto = from.max_lines, from.max_auto
+	case .Continue:    s.continues = from.continues
+	case .Block_Ellipsis:
+		s.dots = from.dots
+		rare_put(c, s, p, rare_of(c, from).block_ellipsis)
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color:
 		o := rare_of(c, from).outline if from.rare != 0 else {width = 3 * c.zoom, color = s.color[.Color]}
 		if s.rare == 0 && (p != .Outline_Style || o.style == .None) {
@@ -954,7 +965,11 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		rare_put(c, s, p, d.span)
 	case .Quotes: s.quotes = quotes_keep(c, d.span)
 	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play:
-	case .Line_Clamp: s.clamp = u8(clamp(d.number, 0, 255))
+	case .Max_Lines: s.max_lines, s.max_auto = u8(clamp(d.number, 0, 255)), d.word == .Auto && d.number > 0
+	case .Continue:  s.continues = Continue(clamp(int(d.number), 0, len(Continue) - 1))
+	case .Block_Ellipsis:
+		s.dots = .Text if d.kind == .Text else .Three if d.number > 0 else .None
+		rare_put(c, s, p, d.span)
 	case .Content:
 		s.content = d.span
 		if word := word_find(text_of(c, d.span)); word == .None || word == .Normal {

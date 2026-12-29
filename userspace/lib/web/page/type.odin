@@ -63,6 +63,13 @@ face_size :: #force_inline proc "contextless" (size: f32) -> i32 {
 	return i32(clamp(size + 0.5, 4, 200))
 }
 
+// How far a font goes up and down from a baseline, in whole pixels
+@(private)
+reach_of :: proc "contextless" (f: ^font.Font, size: i32) -> (ascent, descent: f32) {
+	m := font.metrics(f, size)
+	return f32(int(m.ascent + 32) / 64), f32(int(m.descent + 32) / 64)
+}
+
 @(private)
 face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
 	size := face_size(s.size)
@@ -88,8 +95,7 @@ face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
 	}
 	f := &t.faces[oldest]
 	f.family, f.strong, f.size, f.used, f.hinted = s.family, strong, size, t.clock, {}
-	m := font.metrics(font_of(t, f, s.family), size)
-	f.ascent, f.descent = f32(int(m.ascent + 32) / 64), f32(int(m.descent + 32) / 64)
+	f.ascent, f.descent = reach_of(font_of(t, f, s.family), size)
 	for &w in f.widths {
 		w = 0xFFFF
 	}

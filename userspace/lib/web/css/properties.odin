@@ -12,6 +12,7 @@ Short :: enum u8 {
 	Vertical_Align, Place_Content, Place_Items, Place_Self, Grid, Grid_Template, Grid_Column, Grid_Row, Grid_Area, Mask, Container, Outline, All,
 	Inset_Block, Inset_Inline, Border_Block, Border_Inline, Border_Block_Width, Border_Inline_Width, Border_Block_Style, Border_Inline_Style,
 	Border_Block_Color, Border_Inline_Color, Animation, Columns, Column_Rule, Page_Break_Before, Page_Break_After, Page_Break_Inside,
+	Line_Clamp, Webkit_Line_Clamp,
 }
 
 @(private)
@@ -35,7 +36,7 @@ KNOWN := [?]Known {
 	{"-webkit-animation-play-state", Property(P_OTHERS + int(Others.Animation_Play)), .None},
 	{"-webkit-background-clip", Property(P_OTHERS + int(Others.Background_Clip)), .None},
 	{"-webkit-box-orient", Property(P_WORDS + int(Words.Box_Orient)), .None},
-	{"-webkit-line-clamp", Property(P_OTHERS + int(Others.Line_Clamp)), .None},
+	{"-webkit-line-clamp", 0, .Webkit_Line_Clamp},
 	{"-webkit-mask", 0, .Mask},
 	{"-webkit-mask-image", Property(P_OTHERS + int(Others.Mask)), .None},
 	{"-webkit-mask-position", Property(P_OTHERS + int(Others.Mask_Position)), .None},
@@ -65,6 +66,7 @@ KNOWN := [?]Known {
 	{"background-position", 0, .Background_Position},
 	{"background-repeat", Property(P_WORDS + int(Words.Background_Repeat)), .None},
 	{"background-size", Property(P_OTHERS + int(Others.Background_Size)), .None},
+	{"block-ellipsis", Property(P_OTHERS + int(Others.Block_Ellipsis)), .None},
 	{"block-size", Property(Lengths.Height), .None},
 	{"border", 0, .Border},
 	{"border-block", 0, .Border_Block},
@@ -150,6 +152,7 @@ KNOWN := [?]Known {
 	{"container-name", Property(P_OTHERS + int(Others.Container_Name)), .None},
 	{"container-type", Property(P_OTHERS + int(Others.Container_Type)), .None},
 	{"content", Property(P_OTHERS + int(Others.Content)), .None},
+	{"continue", Property(P_OTHERS + int(Others.Continue)), .None},
 	{"counter-increment", Property(P_OTHERS + int(Others.Counter_Increment)), .None},
 	{"counter-reset", Property(P_OTHERS + int(Others.Counter_Reset)), .None},
 	{"counter-set", Property(P_OTHERS + int(Others.Counter_Set)), .None},
@@ -206,6 +209,7 @@ KNOWN := [?]Known {
 	{"justify-self", Property(P_WORDS + int(Words.Justify_Self)), .None},
 	{"left", Property(Lengths.Left), .None},
 	{"letter-spacing", Property(Lengths.Letter_Spacing), .None},
+	{"line-clamp", 0, .Line_Clamp},
 	{"line-height", Property(P_OTHERS + int(Others.Line_Height)), .None},
 	{"list-style", 0, .List_Style},
 	{"list-style-position", Property(P_WORDS + int(Words.List_Style_Position)), .None},
@@ -230,6 +234,7 @@ KNOWN := [?]Known {
 	{"max-block-size", Property(Lengths.Max_Height), .None},
 	{"max-height", Property(Lengths.Max_Height), .None},
 	{"max-inline-size", Property(Lengths.Max_Width), .None},
+	{"max-lines", Property(P_OTHERS + int(Others.Max_Lines)), .None},
 	{"max-width", Property(Lengths.Max_Width), .None},
 	{"min-block-size", Property(Lengths.Min_Height), .None},
 	{"min-height", Property(Lengths.Min_Height), .None},

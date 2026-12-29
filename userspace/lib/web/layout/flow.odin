@@ -71,10 +71,17 @@ is_own_flow :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	b := &l.boxes[box]
 	s := style(l, box)
 	// That of the body is for the window. https://www.w3.org/TR/css-overflow-3/#overflow-propagation
-	is_cut := s.word[.Overflow_X] != .Visible || s.word[.Overflow_Y] != .Visible
-	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body) ||
-		s.word[.Display] == .Flow_Root || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
+	is_cut := scrolls(s.word[.Overflow_X]) || scrolls(s.word[.Overflow_Y])
+	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body) || is_fieldset(l, box) ||
+		s.word[.Display] == .Flow_Root || s.clamps || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
 		s.rare != 0 && b.kind == .Block && (css.has_columns(l.c, s) || css.rare_of(l.c, s).keeps & {.Layout, .Paint} != {})
+}
+
+// https://html.spec.whatwg.org/multipage/rendering.html#the-fieldset-and-legend-elements
+@(private)
+is_fieldset :: #force_inline proc "contextless" (l: ^Layout, box: u32) -> bool {
+	node := l.boxes[box].node
+	return node != 0 && l.d.nodes[node].tag == .Fieldset
 }
 
 // Lays out a box whose width is `w`, or is to be found in `around`, as if it was the only one. Its place is not set.
@@ -82,6 +89,9 @@ is_own_flow :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1), h := f32(-1), height_around := f32(-1)) {
 	b := &l.boxes[box]
 	l.laid += 1
+	around_clamp := l.clamp
+	l.clamp = {}
+	defer l.clamp = around_clamp
 	edges_make(l, box, around)
 	w := w
 	if w < 0 {
@@ -150,24 +160,23 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	if b.node == l.d.html && b.node != 0 {
 		inside = l.height // https://www.w3.org/TR/CSS22/visudet.html#containing-block-details
 	}
-	around_clamp := l.clamp
-	l.clamp = {left = int(style(l, box).clamp) if b.kind == .Block else 0}
 	span := l.span
 	strip, wide := strip_open(l, box, f.width, inside)
 	l.span = f.width if strip != 0 else 0
 	f.width = wide
-	children_lay(l, box, &f, 0, f.width, inside, true)
+	clamped := is_clamped(l, box)
+	if clamped {
+		clamped_lay(l, box, &f, inside, height_around)
+	} else {
+		children_lay(l, box, &f, 0, f.width, inside, true)
+		commit(l, &f)
+	}
 	l.span = span
-	commit(l, &f)
 	bottom := f.y
 	for one in l.floats[f.floats:l.float_count] { // https://www.w3.org/TR/CSS22/visudet.html#root-height
-		bottom = max(bottom, one.y1)
+		bottom = max(bottom, one.y1) if !clamped else bottom // there they are cut off
 	}
 	l.float_count = f.floats
-	if l.clamp.over {
-		bottom = min(bottom, clamp_end(l, box))
-	}
-	l.clamp = around_clamp
 	if strip != 0 {
 		strip_note(l, box)
 		l.strips[strip].all = f.y
@@ -225,38 +234,28 @@ s_top :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
 children_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, w, inside: f32, alone := false) {
 	b := &l.boxes[box]
 	b.baseline, b.last_line = -1, -1
+	behind: Flow // of what comes after a clamp point
+	is_behind := false
 	for child := b.first; child != 0; child = l.boxes[child].next {
 		k := &l.boxes[child]
 		if b.has_legend && child == b.first {
 			continue
 		}
-		if k.out {
-			k.x, k.y = b.pad[.Left] + (w if from_right(style(l, box)) else 0), f.y + f.more + f.less
-			wait(l, child)
-		} else if k.floats {
-			lay_alone(l, child, w, height_around = inside)
-			float_place(l, child, f, x, w, f.y + f.more + f.less)
-			k.x += b.pad[.Left] - x
-		} else if k.kind == .Lines {
-			if !k.solid {
-				lines_lay(l, child, f, x, w, inside) // only floats and what is positioned
-				k.x, k.y, k.w, k.h = b.pad[.Left], f.y + f.more + f.less, w, 0
-				continue
+		k.hidden = false
+		if l.clamp.done && !k.out { // it gets a place, but nothing goes by that
+			if !is_behind {
+				behind, is_behind = f^, true
 			}
-			k.y = commit(l, f)
-			lines_lay(l, child, f, x, w, inside)
-			k.x = b.pad[.Left]
-			f.y = k.y + k.h
-			baseline_take(b, k)
-		} else {
-			k.spans = l.span > 0 && is_spanner(l, child)
-			if k.spans {
-				block_lay(l, child, f, 0, l.span, inside)
-			} else {
-				block_lay(l, child, f, x, w, inside)
-			}
-			k.x += b.pad[.Left] - x
-			baseline_take(b, k)
+			clamp_, floats, baseline, last_line := l.clamp, l.float_count, b.baseline, b.last_line
+			k.hidden = style(l, clamp_.root).continues != .Legacy || k.kind == .Lines || !is_own_flow(l, child) // the old way only counts and hides lines of its own flow
+			l.clamp = {}
+			child_lay(l, box, child, &behind, x, w, inside)
+			l.clamp, l.float_count, b.baseline, b.last_line = clamp_, floats, baseline, last_line
+			continue
+		}
+		child_lay(l, box, child, f, x, w, inside)
+		if l.clamp.root != 0 && !l.clamp.done && flow_next(l, child) == child && flow_next(l, k.next) != 0 {
+			clamp_point(l, f.y)
 		}
 	}
 	if alone { // the corner of the flow is that of its content
@@ -267,6 +266,39 @@ children_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, w, inside
 			b.baseline += b.pad[.Top]
 			b.last_line += b.pad[.Top]
 		}
+	}
+}
+
+@(private)
+child_lay :: proc "contextless" (l: ^Layout, box, child: u32, f: ^Flow, x, w, inside: f32) {
+	b, k := &l.boxes[box], &l.boxes[child]
+	if k.out {
+		k.x, k.y = b.pad[.Left] + (w if from_right(style(l, box)) else 0), f.y + f.more + f.less
+		wait(l, child)
+	} else if k.floats {
+		lay_alone(l, child, w, height_around = inside)
+		float_place(l, child, f, x, w, f.y + f.more + f.less)
+		k.x += b.pad[.Left] - x
+	} else if k.kind == .Lines {
+		if !k.solid {
+			lines_lay(l, child, f, x, w, inside) // only floats and what is positioned
+			k.x, k.y, k.w, k.h = b.pad[.Left], f.y + f.more + f.less, w, 0
+			return
+		}
+		k.y = commit(l, f)
+		lines_lay(l, child, f, x, w, inside)
+		k.x = b.pad[.Left]
+		f.y = k.y + k.h
+		baseline_take(b, k)
+	} else {
+		k.spans = l.span > 0 && is_spanner(l, child)
+		if k.spans {
+			block_lay(l, child, f, 0, l.span, inside)
+		} else {
+			block_lay(l, child, f, x, w, inside)
+		}
+		k.x += b.pad[.Left] - x
+		baseline_take(b, k)
 	}
 }
 
@@ -434,8 +466,12 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		b.h = known
 		f.y = top + b.h
 	} else if f.committed {
-		b.h = height_limit(l, box, f.y + b.pad[.Bottom] - top, height_around)
+		natural := f.y + b.pad[.Bottom] - top
+		b.h = height_limit(l, box, natural, height_around)
 		f.y = top + b.h
+		if b.h < natural { // the last margin is in what goes out of the box
+			f.more, f.less = 0, 0
+		}
 	} else {
 		b.h = 0
 	}

@@ -774,19 +774,22 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 			under += k.h + upright(k.margin)
 		}
 	}
+	rows := Rows{table = box}
+	row_count := 0
+	for row := row_next(l, &rows); row != 0; row = row_next(l, &rows) {
+		row_count += 1
+	}
+	if row_count == 0 { // https://www.w3.org/TR/css-tables-3/#total-vertical-border-spacing
+		g.space_y = 0
+	}
 	y += b.pad[.Top] + g.space_y
 	for i in 0 ..< COLUMNS_MOST {
 		col(&g, .Spanned, i)^ = 0
 	}
 	left := b.pad[.Left] + g.space_x
-	rows := Rows{table = box}
 	first_row, group := true, u32(0)
 	asked, _ := height_from(l, box, .Height, -1)
 	known := height_limit(l, box, asked, -1)
-	row_count := 0
-	for row := row_next(l, &rows); row != 0; row = row_next(l, &rows) {
-		row_count += 1
-	}
 	rows = {table = box}
 	for row := row_next(l, &rows); row != 0; row = row_next(l, &rows) {
 		r := &l.boxes[row]

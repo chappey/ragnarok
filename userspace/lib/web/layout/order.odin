@@ -8,7 +8,7 @@ Lines whose text runs both ways. https://www.w3.org/TR/css-writing-modes-3/#bidi
 Once the boxes are there, bidi_make finds the level of every text, and splits those in which it changes. The lines are
 then filled as if all of it ran from left to right, as where they are broken has nothing to do with that. line_order puts
 what is in a line in the order that it is seen in, and draws the inline elements around it anew. Lines in which nothing can
-run from right to left are left alone. Left out: the three dots at the end of a line that begins at the right.
+run from right to left are left alone. Left out: the dots of text-overflow at the end of a line that begins at the right.
 */
 
 // -- Which way it runs --
@@ -320,34 +320,38 @@ Opened :: struct {
 	edge, margin: f32, // at its right
 }
 
+// The spaces at the end of a line are gone: https://www.w3.org/TR/css-text-3/#white-space-phase-2
+@(private)
+blanks_leave :: proc "contextless" (l: ^Layout, line: ^Line, end: int) {
+	for i := end - 1; i >= line.first && line.spaces > 0; i -= 1 {
+		frag := &l.frags[i]
+		if frag.kind == .Back {
+			continue
+		}
+		if frag.kind == .Text && frag.x + frag.w > line.gap {
+			for frag.text != "" {
+				last := len(frag.text) - 1
+				for last > 0 && frag.text[last] & 0xC0 == 0x80 {
+					last -= 1
+				}
+				if frag.text[last] != ' ' && !is_all_unseen(frag.text[last:]) {
+					break
+				}
+				frag.text = frag.text[:last]
+			}
+			frag.w = max(line.gap - frag.x, 0)
+		}
+		break
+	}
+}
+
 // Puts the frags of a line in the order that they are seen in, and says where the last one is now, for the dots.
 // https://www.unicode.org/reports/tr9/tr9-51.html#Reordering_Resolved_Levels
 @(private)
 line_order :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, dots: int) -> int {
 	first, kept := line.first, l.frag_count
 	end := kept - 1 if dots != 0 else kept
-	if line.spaces > 0 { // those at the end are gone: https://www.w3.org/TR/css-text-3/#white-space-phase-2
-		for i := end - 1; i >= first; i -= 1 {
-			frag := &l.frags[i]
-			if frag.kind == .Back {
-				continue
-			}
-			if frag.kind == .Text && frag.x + frag.w > line.gap {
-				for frag.text != "" {
-					last := len(frag.text) - 1
-					for last > 0 && frag.text[last] & 0xC0 == 0x80 {
-						last -= 1
-					}
-					if frag.text[last] != ' ' && !is_all_unseen(frag.text[last:]) {
-						break
-					}
-					frag.text = frag.text[:last]
-				}
-				frag.w = max(line.gap - frag.x, 0)
-			}
-			break
-		}
-	}
+	blanks_leave(l, line, end)
 	// All but the elements that have something in them, which are put around that again
 	for i in first ..< end {
 		if frag := &l.frags[i]; frag.kind == .Back && i + 1 < end && is_within(l, owner_of(l, &l.frags[i + 1]), frag.above) {

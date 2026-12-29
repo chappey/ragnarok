@@ -486,7 +486,7 @@ is_whole :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 		return false
 	}
 	s := style(l, box)
-	return b.kind == .Picture || b.kind == .Control || scrolls(s.word[.Overflow_Y]) || s.clamp > 0 || contains(l, b) == .Both
+	return b.kind == .Picture || b.kind == .Control || scrolls(s.word[.Overflow_Y]) || contains(l, b) == .Both
 }
 
 @(private)
