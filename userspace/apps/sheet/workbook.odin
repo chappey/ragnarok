@@ -292,6 +292,9 @@ report_make :: proc "contextless" () {
 	g_report.count = 0
 	m := g_import
 	l := &m.losses
+	if m.extras[.Recovered] > 0 {
+		report_add("The file is damaged. This is what could be recovered, and parts may be missing.\n")
+	}
 	if l.renamed > 0 {
 		report_add("The sheet ", m.sheets[l.renamed_first].name, " is called ", sheet.tab_name(&g_sheet.tabs[l.renamed_first if m.is_whole else 0]), " here, as that name cannot be one")
 		if l.renamed > 1 {

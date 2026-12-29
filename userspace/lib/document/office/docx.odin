@@ -257,6 +257,7 @@ document_open :: proc "contextless" (d: ^Document, size: u64, read: zip.Read, us
 	d.style_keys_count, d.number_table, d.style_usual, d.rooms_usual = 0, {}, -1, {}
 	d.note_lengths = {}
 	file_open(d, size, read, user_ptr, memory, watch) or_return
+	d.extras[.Recovered] = int(d.is_recovered)
 	styles, lists: [bundle.PATH_MOST]u8
 	styles_path, lists_path: string
 	main := main_path(d)
@@ -276,12 +277,18 @@ document_open :: proc "contextless" (d: ^Document, size: u64, read: zip.Read, us
 	}
 	document_check(d) or_return
 	if styles_path != "" {
-		looks_read(d, styles_path) or_return
+		look_error(d, looks_read(d, styles_path)) or_return
 	}
 	if lists_path != "" {
-		lists_read(d, lists_path) or_return
+		look_error(d, lists_read(d, lists_path)) or_return
 	}
 	return .None
+}
+
+// The text of a recovered file is worth reading without its styles or numbers. `extras` says that parts may be gone.
+@(private = "file")
+look_error :: proc "contextless" (d: ^Document, error: Error) -> Error {
+	return .None if d.is_recovered && error == .Damaged else error
 }
 
 document_close :: proc "contextless" (d: ^Document) {

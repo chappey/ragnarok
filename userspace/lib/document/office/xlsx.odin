@@ -61,6 +61,7 @@ Extra :: enum u8 {
 	Hidden_Columns,
 	Rules, // that color cells by their value
 	Checks, // of what may be typed
+	Recovered, // the archive was damaged, and parts of it may be gone. 1 if so
 
 	// Of texts only
 	Changes, // that somebody was to look at. The text is as if all were taken
@@ -138,6 +139,7 @@ workbook_open :: proc "contextless" (w: ^Workbook, size: u64, read: zip.Read, us
 	w.strings, w.ends, w.strings_used, w.string_count, w.strings_path = nil, nil, 0, 0, ""
 	w.is_1904, w.computes_anew, w.wants_blank, w.open, w.extras = false, false, false, 0, {}
 	file_open(w, size, read, user_ptr, memory, watch) or_return
+	w.extras[.Recovered] = int(w.is_recovered)
 	main := main_path(w)
 	if strings.ends_fold(main, ".bin") {
 		return .Binary

@@ -590,13 +590,14 @@ losses_put :: proc "contextless" (d: ^Document) {
 			ui.phrase_add(&hidden, ", " if hidden.count > 0 else "", other.name)
 		}
 	}
-	if hidden.count == 0 && d.extras & {.Changes, .Equations, .Macros} == {} || b.is_cut {
+	if hidden.count == 0 && d.extras & {.Recovered, .Changes, .Equations, .Macros} == {} || b.is_cut {
 		return
 	}
 	b.next = {}
 	model.rule_put(b)
 	EMPHASIS :: model.Style{.Emphasis}
 	r := Reader{d = d, b = b}
+	text_put(&r, "The file is damaged. This is what could be recovered, and parts may be missing. " if .Recovered in d.extras else "", EMPHASIS)
 	text_put(&r, "Somebody has still to accept or reject changes in it. They are shown as if all were accepted. " if .Changes in d.extras else "", EMPHASIS)
 	text_put(&r, "Its equations are written in one line. " if .Equations in d.extras else "", EMPHASIS)
 	text_put(&r, "Its macros never run. " if .Macros in d.extras else "", EMPHASIS)

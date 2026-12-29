@@ -301,6 +301,7 @@ trouble_say :: proc "contextless" (note: ^ui.Phrase) {
 		ui.phrase_number(note, u64(b.damaged))
 		ui.phrase_add(note, ". ")
 	}
+	ui.phrase_add(note, "The file is damaged: parts may be missing. " if .Recovered in d.extras else "")
 	ui.phrase_add(note, "Its macros never run. " if .Macros in d.extras else "")
 	ui.phrase_add(note, "Its changes are shown as accepted. " if .Changes in d.extras else "")
 	is_first := true

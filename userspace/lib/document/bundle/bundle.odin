@@ -24,6 +24,7 @@ Package :: struct {
 	hashes:  [zip.ENTRIES_MOST]u32, // of the name of each entry
 	places:  [zip.ENTRIES_MOST]u32, // of each entry in the list
 	left:    int, // bytes that may still be unpacked, of all parts together. The caller sets it after `open`
+	is_recovered: bool, // its list was damaged, and parts of it may be gone
 }
 
 State :: enum u8 {
@@ -33,11 +34,16 @@ State :: enum u8 {
 	Cut, // there was no more room, or the taker had enough
 }
 
-// `list` is for the names of the parts: at least zip.ROOM_LEAST, and as long as the package is in use.
-open :: proc "contextless" (p: ^Package, size: u64, read: zip.Read, user_ptr: rawptr, list: []u8) -> zip.Error {
-	p.left = max(int)
+// `list` is for the names of the parts: at least zip.ROOM_LEAST, and as long as the package is in use. With `recovers`, a
+// package whose list is cut off or damaged gets a new one of what is still there: `is_recovered` says so, and any part may
+// be missing then.
+open :: proc "contextless" (p: ^Package, size: u64, read: zip.Read, user_ptr: rawptr, list: []u8, recovers := false) -> zip.Error {
+	p.left, p.is_recovered = max(int), false
 	if _, error := zip.open(&p.archive, size, read, user_ptr, list); error != .None {
-		return error
+		if !recovers || error != .Cut_Off && error != .List_Damaged || zip.recover(&p.archive, size, read, user_ptr, list) != .None || p.archive.entries == 0 {
+			return error
+		}
+		p.is_recovered = true
 	}
 	at := 0
 	for i in 0 ..< p.archive.entries {

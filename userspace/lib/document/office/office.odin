@@ -23,6 +23,7 @@ LOADED_BYTES  :: 6 << 20 // any other that is loaded as a whole
 WINDOW_BYTES  :: 1 << 20
 UNPACKED_MOST :: 256 << 20 // of all parts together, as a small archive can hold any amount of zeroes
 RELATIONS_MOST :: 1 << 15 // of one part. Those behind them lead nowhere
+RECOVERED_MOST :: 64 << 20 // a longer file without its list of parts is not searched for them, as no Watch is called then
 WATCH_BYTES   :: 256 << 10 // of the file between two calls of a Watch
 #assert(WINDOW_BYTES >= bundle.WINDOW_LEAST && LIST_BYTES >= zip.ROOM_LEAST)
 
@@ -129,7 +130,7 @@ file_open :: proc "contextless" (f: ^File, size: u64, read: zip.Read, user_ptr: 
 			return .Memory
 		}
 	}
-	if f.archive_error = bundle.open(&f.package_, size, read, user_ptr, f.list); f.archive_error != .None {
+	if f.archive_error = bundle.open(&f.package_, size, read, user_ptr, f.list, recovers = is_office(string(head[:])) && size <= RECOVERED_MOST); f.archive_error != .None {
 		return .Archive
 	}
 	f.left = UNPACKED_MOST

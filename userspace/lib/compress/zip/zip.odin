@@ -23,6 +23,7 @@ LOCAL_HEADER   :: 0x04034B50 // 4.3.7
 DESCRIPTOR     :: 0x08074B50 // 4.3.9
 CENTRAL_HEADER :: 0x02014B50 // 4.3.12
 END_OF_CENTRAL :: 0x06054B50 // 4.3.16
+DESCRIPTOR_BYTES :: 16
 LOCAL_BYTES    :: 30
 CENTRAL_BYTES  :: 46
 END_BYTES      :: 22
@@ -40,6 +41,8 @@ STORED   :: 0
 ENTRIES_MOST  :: 65534 // 65535 means that the number is in a Zip64 record. 4.4.21
 COMMENT_BYTES :: 65535 // the longest comment. 4.4.12
 ROOM_LEAST    :: END_BYTES + COMMENT_BYTES
+RECOVERED_NAME_MOST :: 1024 // our choice, as the next: a longer name is none when a directory is made anew
+LOOKS_MOST    :: 2 * ENTRIES_MOST // at what could be a header or a descriptor then
 UNITS_MOST    :: 255 // UTF-16 code units in one part of a path, the limit of FAT and exFAT
 CHUNK_BYTES   :: 16 * 1024 // our choice
 
@@ -207,6 +210,102 @@ open :: proc "contextless" (a: ^Archive, size: u64, read: Read, user_ptr: rawptr
 		return "", .List_Damaged
 	}
 	return "", .None
+}
+
+/*
+For an archive that `open` has refused, because its central directory is cut off or damaged: looks for the local headers in
+the whole file, 4.3.7, and makes a directory from them in `room`. What is listed went through the same checks, and
+entry_unpack still compares its length and CRC, but nobody can say what else was in the archive, so whoever shows any of it
+has to say that. `entries` is 0 if nothing was found. The file is read once from its start to its end, and only LOOKS_MOST
+times a little more, whatever is in it.
+*/
+recover :: proc "contextless" (a: ^Archive, size: u64, read: Read, user_ptr: rawptr, room: []u8) -> Error {
+	a.read, a.user_ptr, a.size, a.list, a.list_at, a.entries = read, user_ptr, size, nil, size, 0
+	used := 0 // bytes of the directory
+	row: []u8 // behind these, of a file whose sizes only its descriptor has. nil if none is waited for
+	data_at: u64
+	looks := 0
+	for at := u64(0); at + DESCRIPTOR_BYTES <= size; {
+		part := a.chunk[:min(size - at, CHUNK_BYTES)]
+		archive_read(a, at, part) or_return
+		next := at + u64(len(part) - 3) // a signature can lie across the end of the part
+		for i in 0 ..< len(part) - 3 {
+			if part[i] != 'P' || part[i + 1] != 'K' {
+				continue
+			}
+			found_at := at + u64(i)
+			sign := number_load(part[i:], 4)
+			if looks += int(sign == LOCAL_HEADER || sign == DESCRIPTOR); looks > LOOKS_MOST {
+				a.list, a.entries = nil, 0
+				return .List_Too_Long
+			}
+			switch sign {
+			case DESCRIPTOR:
+				header: [DESCRIPTOR_BYTES]u8
+				if row == nil || archive_read(a, found_at, header[:]) != .None || u64(number_load(header[8:], 4)) != found_at - data_at {
+					continue
+				}
+				copy(row[16:28], header[4:])
+			case LOCAL_HEADER:
+				header: [LOCAL_BYTES]u8
+				if found_at >= BYTES_MOST || archive_read(a, found_at, header[:]) != .None {
+					continue
+				}
+				name_size := int(number_load(header[26:], 2))
+				if name_size > RECOVERED_NAME_MOST {
+					row = nil
+					continue
+				}
+				if a.entries == ENTRIES_MOST || CENTRAL_BYTES + name_size > len(room) - used {
+					a.list, a.entries = nil, 0
+					return .List_Too_Long
+				}
+				row = room[used:][:CENTRAL_BYTES + name_size]
+				for &b in row[:CENTRAL_BYTES] {
+					b = 0
+				}
+				number_store(row[0:], CENTRAL_HEADER, 4)
+				copy(row[6:30], header[4:])
+				number_store(row[42:], u32(found_at), 4)
+				data_at = found_at + LOCAL_BYTES + u64(name_size) + u64(number_load(header[28:], 2))
+				if archive_read(a, found_at + LOCAL_BYTES, row[CENTRAL_BYTES:]) != .None || !row_check(a, room[:used + len(row)], used) {
+					row = nil
+					continue
+				}
+				if number_load(header[6:], 2) & DESCRIBED != 0 {
+					continue
+				}
+			case:
+				continue
+			}
+			// The row is whole now.
+			end := data_at + u64(number_load(row[20:], 4))
+			if end <= size && row_check(a, room[:used + len(row)], used) {
+				used += len(row)
+				a.entries += 1
+				// Its data can hold an archive too, whose files are not of this one. But a wrong size must not hide what follows.
+				after: [2]u8
+				if end == size || archive_read(a, end, after[:]) == .None && string(after[:]) == "PK" {
+					next = max(end, found_at + 1)
+					row = nil
+					break
+				}
+			}
+			row = nil
+		}
+		at = next
+	}
+	a.list = room[:used]
+	return .None
+}
+
+// Whether the row at that offset of a directory is one that entry_next takes
+@(private)
+row_check :: proc "contextless" (a: ^Archive, list: []u8, at: int) -> bool {
+	a.list = list
+	at := at
+	_, error := entry_next(a, &at)
+	return error == .None
 }
 
 // Reads the entry at offset `at` in Archive.list, and moves `at` to the next one. Start with 0, until `at` is the length of
