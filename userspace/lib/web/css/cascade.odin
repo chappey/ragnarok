@@ -702,6 +702,7 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Position_Try_Fallbacks: return &r.fallbacks
 	case .Block_Ellipsis:    return &r.block_ellipsis
 	case .Filter:            return &r.filter
+	case .Shape_Outside:     return &r.shape
 	}
 	return &r.lines[int(p) - int(Others.Column_Start)]
 }
@@ -775,6 +776,26 @@ ratio_put :: proc "contextless" (c: ^Sheets, s: ^Style, ratio: f32, auto: bool) 
 	}
 	if r, ok := rare_make(c, s); ok {
 		r.ratio, r.ratio_auto = ratio, b32(auto)
+	}
+}
+
+@(private)
+shape_margin_put :: proc "contextless" (c: ^Sheets, s: ^Style, margin: Len) {
+	if margin == {} && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.shape_margin = margin
+	}
+}
+
+@(private)
+shape_threshold_put :: proc "contextless" (c: ^Sheets, s: ^Style, threshold: f32) {
+	if threshold == 0 && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.shape_threshold = threshold
 	}
 }
 
@@ -897,6 +918,8 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 			}
 		}
 	case .Aspect_Ratio: ratio_put(c, s, rare_of(c, from).ratio, bool(rare_of(c, from).ratio_auto))
+	case .Shape_Margin: shape_margin_put(c, s, rare_of(c, from).shape_margin)
+	case .Shape_Threshold: shape_threshold_put(c, s, rare_of(c, from).shape_threshold)
 	case .Box_Shadow:
 		s.shadowed = from.shadowed
 		rare_put(c, s, p, rare_of(c, from).shadow)
@@ -907,7 +930,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter:
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Shape_Outside:
 		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
 	}
 }
@@ -980,6 +1003,8 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		known := d.kind == .Length
 		intrinsic_put(c, s, p, {max(in_pixels(c, d.number, d.unit, sizes), 0) if known else 0, b16(known), b16(d.color != 0)})
 	case .Aspect_Ratio: ratio_put(c, s, d.number, d.word == .Auto)
+	case .Shape_Margin: shape_margin_put(c, s, length_make(c, d, sizes))
+	case .Shape_Threshold: shape_threshold_put(c, s, d.number)
 	case .Box_Shadow:
 		s.shadowed = d.span.count > 0
 		rare_put(c, s, p, d.span)
@@ -990,7 +1015,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter:
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Shape_Outside:
 		rare_put(c, s, p, d.span)
 	case .Quotes: s.quotes = quotes_keep(c, d.span)
 	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play:

@@ -1,5 +1,6 @@
 package layout
 
+import "lib:math"
 import "lib:web/css"
 
 // Blocks one below the other, with floats. https://www.w3.org/TR/CSS22/visuren.html#normal-flow
@@ -512,13 +513,21 @@ is_centering :: proc "contextless" (l: ^Layout, id: Id) -> bool {
 
 // -- Floats: https://www.w3.org/TR/CSS22/visuren.html#floats --
 
-// The free space between the floats from y0 to y1, and where the first of them ends
+// The free space between the floats from y0 to y1, and where the first of them ends, or where its shape can be another one.
+// Only lines go by the shapes.
 @(private)
-beside :: proc "contextless" (l: ^Layout, f: ^Flow, y0, y1, x0, x1: f32) -> (left, right, until: f32) {
+beside :: proc "contextless" (l: ^Layout, f: ^Flow, y0, y1, x0, x1: f32, of_line := false) -> (left, right, until: f32) {
 	left, right, until = x0, x1, y0
 	for one in l.floats[f.floats:l.float_count] {
 		if one.y0 >= y1 || one.y1 <= y0 || one.y1 <= one.y0 {
 			continue
+		}
+		one := one
+		if of_line && one.shaped {
+			one.x0, one.x1 = shape_across(l, &one, y0, y1) or_continue
+			if y0 >= one.y0 {
+				one.y1 = min(one.y1, one.y0 + math.floor(y0 - one.y0) + 1) // one pixel after the other
+			}
 		}
 		if one.left {
 			if one.x1 <= left {
@@ -666,7 +675,9 @@ float_place :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, y:
 		l.cut = true
 		return
 	}
-	l.floats[l.float_count] = {is_left, box, at, at + w, y, y + h}
+	one := Float{left = is_left, box = box, x0 = at, x1 = at + w, y0 = y, y1 = y + h}
+	float_shape(l, &one, around)
+	l.floats[l.float_count] = one
 	l.float_count += 1
 }
 

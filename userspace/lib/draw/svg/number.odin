@@ -1,21 +1,21 @@
 package svg
 
 import "lib:draw"
+import "lib:draw/outline"
 import "lib:encoding/xml"
 import "lib:math"
 import "lib:strings"
 
 // Numbers, lengths, and what is made of them
 
+// How numbers and paths are written is known to that package, as CSS has them too.
 @(private)
-FAR :: 1e9 // our choice: no coordinate is further out
-
+FAR :: outline.FAR
 @(private)
-Reader :: struct {
-	text: string,
-	at:   int,
-	em:   f64, // how large the letters are, or 0 for 16 pixels
-}
+Reader :: outline.Reader
+gap_skip :: outline.gap_skip
+number_next :: outline.number_next
+path_read :: outline.path_read
 
 @(private)
 Length :: struct {
@@ -48,85 +48,6 @@ part_take :: proc "contextless" (text: ^string, sign: u8) -> (part: string) {
 @(private)
 same :: proc "contextless" (text, word: string) -> bool {
 	return strings.equal_fold(text, word)
-}
-
-// Spaces, and one comma
-@(private)
-gap_skip :: proc "contextless" (r: ^Reader) {
-	comma := false
-	for r.at < len(r.text) {
-		c := r.text[r.at]
-		if c == ',' && !comma {
-			comma = true
-		} else if !strings.is_space(c) {
-			return
-		}
-		r.at += 1
-	}
-}
-
-@(private)
-digit_at :: proc "contextless" (r: ^Reader, at: int) -> (digit: int, ok: bool) {
-	if at < len(r.text) && r.text[at] >= '0' && r.text[at] <= '9' {
-		return int(r.text[at] - '0'), true
-	}
-	return
-}
-
-// `number` of https://www.w3.org/TR/SVG2/paths.html#PathDataBNF, and the exponent that CSS allows as well. The next one may follow
-// without a space.
-@(private)
-number_next :: proc "contextless" (r: ^Reader) -> (value: f64, ok: bool) {
-	gap_skip(r)
-	at := r.at
-	negative := false
-	if at < len(r.text) && (r.text[at] == '+' || r.text[at] == '-') {
-		negative = r.text[at] == '-'
-		at += 1
-	}
-	digits, power := 0, 0
-	for digit in digit_at(r, at) {
-		value = value * 10 + f64(digit)
-		at += 1
-		digits += 1
-	}
-	if at < len(r.text) && r.text[at] == '.' {
-		at += 1
-		for digit in digit_at(r, at) {
-			if value < 1e15 { // more has no place in the number
-				value = value * 10 + f64(digit)
-				power -= 1
-			}
-			at += 1
-			digits += 1
-		}
-	}
-	if digits == 0 {
-		return 0, false
-	}
-	if at < len(r.text) && (r.text[at] == 'e' || r.text[at] == 'E') {
-		next := at + 1
-		down := false
-		if next < len(r.text) && (r.text[next] == '+' || r.text[next] == '-') {
-			down = r.text[next] == '-'
-			next += 1
-		}
-		if _, has := digit_at(r, next); has { // else it is a unit, such as em
-			exponent := 0
-			for digit in digit_at(r, next) {
-				exponent = min(exponent * 10 + digit, 1000)
-				next += 1
-			}
-			power += -exponent if down else exponent
-			at = next
-		}
-	}
-	r.at = at
-	if value != 0 {
-		value *= math.pow(f64(10), f64(clamp(power, -300, 300)))
-	}
-	value = min(value, FAR)
-	return -value if negative else value, true
 }
 
 // https://www.w3.org/TR/css-values-3/#absolute-lengths

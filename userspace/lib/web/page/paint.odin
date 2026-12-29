@@ -34,6 +34,7 @@ paint :: proc "contextless" (p: ^Page, to: draw.Surface, x, y: int) {
 	draw.fill(to, area, p.l.ground & 0xFFFFFF if p.has_page else 0xFFFFFF)
 	p.corner_count, p.in_group, p.text_ground, p.window = 0, false, {}, area
 	p.spread, p.shadows = 0, {}
+	shapes_ask(p)
 	if p.has_page && p.l.ground_style != 0 {
 		ground_picture(p, to, pixels_of(p.l.ground_at, {x, y}, {area.x, area.y}), &p.styles[p.l.ground_style])
 	}

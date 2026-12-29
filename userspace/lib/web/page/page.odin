@@ -66,6 +66,8 @@ Page :: struct {
 	gradient_sharp: bool, // it changes faster than the steps of the table, which is not used then
 	table_from, table_step: f32,
 	table:    [TABLE_MOST]u32,
+	shapes:   [SHAPES_MOST]css.Pick, // the pictures from files that are shapes of floats, for shapes_ask
+	shape_count: int,
 	places_due: bool, // an attribute changed that the layout reads
 	has_page: bool,
 }
@@ -100,6 +102,7 @@ Memory :: struct {
 	frags:     [FRAGS_MOST]layout.Frag,
 	outs:      [OUTS_MOST]layout.Out,
 	floats:    [2048]layout.Float,
+	edges:     [16 << 10]css.Edge,
 	columns:   [128 << 10]f32,
 	waiting:   [4096]u32,
 	frames:    [FRAMES_MOST]layout.Frame,
@@ -147,6 +150,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 	l.d, l.c, l.user_ptr = &p.d, &p.c, p
 	l.measure, l.metrics, l.picture_size, l.values = measure, metrics, picture_size, values
 	l.boxes, l.items, l.frags, l.outs, l.floats = p.boxes[:], p.items[:], p.frags[:], p.outs[:], p.floats[:]
+	l.edges, l.picture_edges = p.edges[:], picture_edges
 	l.columns, l.waiting, l.frames, l.texts = p.columns[:], p.waiting[:], p.frames[:], p.shown[:]
 	l.strips, l.slices, l.views = p.strips[:], p.slices[:], p.views[:]
 	return true
@@ -209,6 +213,7 @@ lay_again :: proc "contextless" (p: ^Page, top := Id(0)) {
 	if html.is_loose(&p.d) { // nothing is painted now, so there is room for its tables
 		html.compact(&p.d, ([^]u8)(&p.group)[:size_of(p.group)], nil if p.parser.over else &p.parser)
 	}
+	p.shape_count = 0
 	layout.page_lay(&p.l, top)
 	p.places_due = false
 	if p.parser.over { // or it can still name some

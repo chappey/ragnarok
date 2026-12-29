@@ -13,6 +13,7 @@ Positioned Layout 3, Text 3        https://www.w3.org/TR/css-position-3/ https:/
 Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
 Multi-column Layout 1              https://www.w3.org/TR/css-multicol-1/
 Fragmentation 3                    https://www.w3.org/TR/css-break-3/
+Shapes 1, for shape-outside        https://www.w3.org/TR/css-shapes-1/
 Overflow 3, Transforms 1           https://www.w3.org/TR/css-overflow-3/ https://www.w3.org/TR/css-transforms-1/
 
 Blocks with margins that collapse, floats, lines, tables, flex containers, grids, columns and positioned boxes. Left out:
@@ -218,6 +219,9 @@ Float :: struct {
 	left:   bool,
 	box:    u32,
 	x0, x1, y0, y1: f32, // with margins
+	shaped: bool, // lines go by these of Layout.edges, which are from the corner of that: see shape.odin
+	edge_first, edge_count: int,
+	reach:  f32, // how far around them
 }
 
 Measure :: #type proc "contextless" (user_ptr: rawptr, s: ^css.Style, text: string) -> f32
@@ -233,6 +237,7 @@ Layout :: struct {
 	measure:  Measure,
 	metrics:  Metrics,
 	picture_size: Picture_Size,
+	picture_edges: Picture_Edges,
 	values:   html.Value, // what the controls hold, or nil
 	user_ptr: rawptr,
 	boxes:    []Box,
@@ -240,6 +245,7 @@ Layout :: struct {
 	frags:    []Frag,
 	outs:     []Out,
 	floats:   []Float,
+	edges:    []css.Edge, // of the shapes of those
 	columns:  []f32,
 	waiting:  []u32,
 	frames:   []Frame,

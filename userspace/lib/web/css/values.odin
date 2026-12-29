@@ -398,6 +398,11 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		put(c, property, {kind = .Text, span = names})
 		return true
 	}
+	if short == .None && property == of_other(.Shape_Outside) {
+		shape := shape_read(c, from, to) or_return
+		put(c, property, {kind = .Text, span = span(from, to) if shape.kind != .None else {}})
+		return true
+	}
 	if short == .None && property == of_other(.Position_Try_Fallbacks) {
 		put(c, property, {kind = .Text, span = fallbacks_read(c, from, to) or_return})
 		return true
@@ -892,12 +897,21 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 			return false
 		}
 	case .Aspect_Ratio: return ratio_read(c, pieces)
+	case .Shape_Margin: // https://www.w3.org/TR/css-shapes-1/#shape-margin-property
+		if len(pieces) != 1 || d.kind == .Word || !length_fits(.Padding_Top, &d) {
+			return false
+		}
+	case .Shape_Threshold: // https://www.w3.org/TR/css-shapes-1/#shape-image-threshold-property
+		if len(pieces) != 1 || d.kind != .Number && d.kind != .Percent {
+			return false
+		}
+		d = {kind = .Number, number = clamp(d.number / (100 if d.kind == .Percent else 1), 0, 1)}
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter:
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Shape_Outside:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)

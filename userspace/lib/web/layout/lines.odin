@@ -647,7 +647,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 						continue loop
 					}
 					if !line.filled && room < around { // below the floats there is more room
-						_, _, until := beside(l, f, top + line.y, top + line.y + least_height, x, x + around)
+						_, _, until := beside(l, f, top + line.y, top + line.y + least_height, x, x + around, true)
 						if until > top + line.y {
 							line.y = until - top if until - top > line.y else line.y + 1 // it can round to nothing
 							kept := line.x
@@ -749,7 +749,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				room = line.right - line.left
 			}
 			for !line.filled && wide > room + 0.01 && room < around {
-				_, _, until := beside(l, f, top + line.y, top + line.y + tall, x, x + around)
+				_, _, until := beside(l, f, top + line.y, top + line.y + tall, x, x + around, true)
 				if until <= top + line.y {
 					break
 				}
@@ -931,7 +931,7 @@ atom_put :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, number: u32, 
 // The free space of a new line
 @(private)
 line_begin :: proc "contextless" (l: ^Layout, f: ^Flow, line: ^Line, x, around, top, least: f32) {
-	left, right, _ := beside(l, f, top + line.y, top + line.y + least, x, x + around)
+	left, right, _ := beside(l, f, top + line.y, top + line.y + least, x, x + around, true)
 	line.left, line.right = left - x, right - x
 }
 

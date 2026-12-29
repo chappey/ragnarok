@@ -8,6 +8,7 @@ From boxes to the list of what to draw, back to front. https://www.w3.org/TR/CSS
 
 In each stacking context: its own box, what has a negative z-index, all in the flow, floats, and then the positioned
 boxes by their z-index. Floats come after all lines and not before them, which looks the same, as they lie beside them.
+Only those with a shape can have lines on them, so these go below the lines of their group: see unders_show.
 Of what is in the flow, the backgrounds of all blocks go behind all text and pictures. That only shows where a block lies
 on others, so the list has the order of the page unless there is such a place.
 */
@@ -28,6 +29,7 @@ Late :: struct {
 	x, y:  f32, // of the parent
 	view:  u16, // as in Layout
 	whole: bool,
+	under: bool, // a float that lines can lie on
 }
 
 @(private)
@@ -64,21 +66,69 @@ group_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, one:
 	l.group = {level = min(around.level, 254) + 1, from = -1, front = AREA_NONE, whole = AREA_NONE}
 	view, is_whole := l.view, l.whole
 	l.view, l.whole = one.view, one.whole
+	first := sh.count
 	box_show(l, sh, one.box, one.x, one.y, one.frame, now)
-	l.view, l.whole = view, is_whole
-	if l.group.mixed {
+	if !unders_show(l, sh, first) && l.group.mixed {
 		grounds_first(l, l.group.from, l.group.level)
 	}
+	l.view, l.whole = view, is_whole
 	whole := l.group.whole
 	l.group = around
 	area_add(&l.group.front, whole)
 	area_add(&l.group.whole, whole)
 }
 
-// Moves the backgrounds of a group before the rest of it, which waits behind the end of the list for that. If there is no
-// room, all stays where it is.
+// Shows the floats with a shape that a group has, between the backgrounds of its blocks and all else in it. `first` is the
+// first one that waits since the group began. False if there are none, or no room: then they come after all lines, as others.
 @(private)
-grounds_first :: proc "contextless" (l: ^Layout, from: int, level: u8) {
+unders_show :: proc "contextless" (l: ^Layout, sh: ^Shower, first: int) -> bool {
+	back, bottom := sh.back, -1
+	for i := first; i < sh.count; i += 1 { // more of them can be found on the way
+		if !sh.later[i].under || sh.later[i].order == DONE {
+			continue
+		}
+		if bottom < 0 {
+			if l.group.from < 0 {
+				return false
+			}
+			bottom = grounds_first(l, l.group.from, l.group.level) or_return
+		}
+		next := sh.later[i]
+		sh.later[i].order = DONE
+		start, waits := l.out_count, sh.count
+		group_show(l, sh, next, true)
+		waits_turn(sh, i + 1, waits)
+		outs_move(l, start, bottom)
+		bottom += l.out_count - start
+	}
+	sh.back = back
+	return bottom >= 0
+}
+
+// What was found last, from `waits` on, comes before all from `at` on.
+@(private)
+waits_turn :: proc "contextless" (sh: ^Shower, at, waits: int) {
+	if sh.count > waits {
+		turn(sh.later[at:waits])
+		turn(sh.later[waits:sh.count])
+		turn(sh.later[at:sh.count])
+	}
+}
+
+// Moves what is in the list from `start` on to a place before it.
+@(private)
+outs_move :: proc "contextless" (l: ^Layout, start, to: int) {
+	if start > to {
+		turn(l.outs[to:start])
+		turn(l.outs[start:l.out_count])
+		turn(l.outs[to:l.out_count])
+	}
+}
+
+// Moves the backgrounds of a group before the rest of it, which waits behind the end of the list for that. Gives where they
+// end then. If there is no room, all stays where it is.
+@(private)
+grounds_first :: proc "contextless" (l: ^Layout, from: int, level: u8) -> (end: int, ok: bool) #optional_ok {
 	rest := l.outs[l.out_count:]
 	count := 0
 	for &out in l.outs[from:l.out_count] {
@@ -99,6 +149,7 @@ grounds_first :: proc "contextless" (l: ^Layout, from: int, level: u8) {
 		}
 	}
 	copy(l.outs[at:], rest[:count])
+	return at, true
 }
 
 @(private)
@@ -132,18 +183,10 @@ context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, on
 			sh.count = waits
 		} else {
 			group_show(l, sh, next, true)
-			if sh.count > waits { // those in it come right behind it
-				turn(sh.later[best + 1:waits])
-				turn(sh.later[waits:sh.count])
-				turn(sh.later[best + 1:sh.count])
-			}
+			waits_turn(sh, best + 1, waits) // those in it come right behind it
 		}
 		if next.order < FLOAT { // behind all others but the box itself, and before those that went there already
-			if start > back {
-				turn(l.outs[back:start])
-				turn(l.outs[start:l.out_count])
-				turn(l.outs[back:l.out_count])
-			}
+			outs_move(l, start, back)
 			back += l.out_count - start
 		}
 	}
@@ -445,6 +488,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 				place.frame = float_frame(l, place.box, place.y, place.frame)
 			}
 			place.order = FLOAT
+			place.under = !is_late && css.rare_of(l.c, s).shape.count > 0
 			if is_late {
 				place.order = 0 if s.z_auto || !is_layered(l, place.box) else 2 * i32(s.z)
 			}

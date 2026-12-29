@@ -21,6 +21,7 @@ Lists and Counters 3, of November 2020        https://www.w3.org/TR/css-lists-3/
 Animations 1, of March 2023        https://www.w3.org/TR/css-animations-1/
 Anchor Positioning 1, without position-area and @position-try   https://drafts.csswg.org/css-anchor-position-1/
 Multi-column Layout 1, Fragmentation 3        https://www.w3.org/TR/css-multicol-1/ https://www.w3.org/TR/css-break-3/
+Shapes 1, for shape-outside        https://www.w3.org/TR/css-shapes-1/
 
 The parts that pages made of text need. Left out: movement, filters, fonts from the network,
 @scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
@@ -119,6 +120,7 @@ Others :: enum u8 {
 	Filter, // see move.odin
 	Columns_Width, Columns_Count, Columns_Height, Orphans, Widows, Rule_Style, Rule_Width, Rule_Color, // see lib:web/layout/columns.odin
 	Contain, Content_Visibility, Intrinsic_Width, Intrinsic_Height,
+	Shape_Outside, Shape_Margin, Shape_Threshold, // see shape.odin
 }
 
 // All of them in one row
@@ -256,6 +258,7 @@ Rare :: struct {
 	anchor_name, position_anchor, fallbacks: Span, // see anchor.odin
 	block_ellipsis: Span, // the text for Dots.Text
 	filter:     Span, // it changes nothing that is drawn: see holds_fixed
+	shape:      Span, // shape-outside, for shape_of
 	anchored:   [int(Lengths.Margin_Left) + 1]Span, // by Lengths: the texts of those that go by an anchor
 	ratio:      f32, // aspect-ratio: how wide it is for its height, or 0
 	ratio_auto: b32, // a picture keeps its own, if it has one
@@ -271,6 +274,8 @@ Rare :: struct {
 	keeps:      Keeps, // as `contain` says it: see keeps_of
 	seen:       Seen, // content-visibility
 	intrinsic:  [2]Intrinsic, // width and height
+	shape_margin: Len, // how far around the shape its lines stay away
+	shape_threshold: f32, // how solid a pixel of its picture has to be more than, of 1
 }
 
 // What of a box has nothing to do with what is around it. https://www.w3.org/TR/css-contain-2/#contain-property
