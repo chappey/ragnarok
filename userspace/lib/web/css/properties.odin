@@ -196,13 +196,11 @@ KNOWN := [?]Known {
 	{"font-family", Property(P_OTHERS + int(Others.Font_Family)), .None},
 	{"font-kerning", Property(P_WORDS + int(Words.Font_Kerning)), .None},
 	{"font-size", Property(P_OTHERS + int(Others.Font_Size)), .None},
-	{"font-size-adjust", Property(P_OTHERS + int(Others.Size_Adjust)), .None},
 	{"font-style", Property(P_WORDS + int(Words.Font_Style)), .None},
 	{"font-synthesis", 0, .Font_Synthesis},
 	{"font-synthesis-position", Property(P_WORDS + int(Words.Synthesis_Position)), .None},
 	{"font-synthesis-small-caps", Property(P_WORDS + int(Words.Synthesis_Caps)), .None},
 	{"font-synthesis-style", Property(P_WORDS + int(Words.Synthesis_Style)), .None},
-	{"font-synthesis-weight", Property(P_WORDS + int(Words.Synthesis_Weight)), .None},
 	{"font-variant", 0, .Font_Variant},
 	{"font-variant-caps", Property(P_WORDS + int(Words.Font_Caps)), .None},
 	{"font-weight", Property(P_OTHERS + int(Others.Font_Weight)), .None},
@@ -523,7 +521,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		case .Normal, .Small_Caps, .All_Small_Caps, .Petite_Caps, .All_Petite_Caps, .Unicase, .Titling_Caps: return true
 		}
 	case .Font_Kerning: return w == .Auto || w == .None // `normal` would want it to be done
-	case .Synthesis_Weight, .Synthesis_Caps, .Synthesis_Position: return w == .Auto || w == .None
+	case .Synthesis_Caps, .Synthesis_Position: return w == .Auto || w == .None
 	case .Synthesis_Style: return w == .Auto || w == .None || w == .Oblique_Only
 	}
 	return false

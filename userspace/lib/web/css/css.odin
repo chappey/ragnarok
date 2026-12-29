@@ -23,7 +23,7 @@ Anchor Positioning 1, without position-area and @position-try   https://drafts.c
 Multi-column Layout 1, Fragmentation 3        https://www.w3.org/TR/css-multicol-1/ https://www.w3.org/TR/css-break-3/
 Shapes 1, for shape-outside        https://www.w3.org/TR/css-shapes-1/
 Viewport 1, for zoom               https://drafts.csswg.org/css-viewport/
-Fonts 4, without what a font has to have itself, as its small capitals and ligatures   https://www.w3.org/TR/css-fonts-4/
+Fonts 4, without font-size-adjust, font-synthesis-weight and what a font has to have itself, as its small capitals and ligatures   https://www.w3.org/TR/css-fonts-4/
 
 The parts that pages made of text need. Left out: movement, filters, fonts from the network,
 @scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
@@ -98,10 +98,10 @@ Words :: enum u8 {
 	Column_Rule_Break, Row_Rule_Break, Column_Rule_Seen, Row_Rule_Seen, Rule_Overlap, // see lib:web/layout/gaps.odin
 	Font_Caps, // font-variant-caps
 	Font_Kerning, // letters are never moved towards each other here
-	Synthesis_Weight, Synthesis_Style, Synthesis_Caps, Synthesis_Position, // none if a look that the font lacks is not made up
+	Synthesis_Style, Synthesis_Caps, Synthesis_Position, // none if a look that the font lacks is not made up
 }
 WORDS_INHERITED :: bit_set[Words; u128] {
-	.Font_Caps, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
+	.Font_Caps, .Font_Kerning, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
 }
@@ -134,7 +134,6 @@ Others :: enum u8 {
 	Contain, Content_Visibility, Intrinsic_Width, Intrinsic_Height,
 	Shape_Outside, Shape_Margin, Shape_Threshold, // see shape.odin
 	Zoom, // worked out before all others
-	Size_Adjust, // and this one right after the size and the family of the font
 }
 
 // All of them in one row
@@ -219,10 +218,7 @@ Style :: struct {
 	color:       [Colors]u32, // 0xAARRGGBB
 	word:        [Words]Word,
 	size:        f32, // of the font, in pixels
-	used:        f32, // the size that its letters are drawn in: another one with font-size-adjust
-	adjust:      f32, // how large some measure of a letter is to be for the size, or ADJUST_NONE
-	adjust_by:   Adjust, // which one
-	line:       f32, // the height of a line in pixels, if line_factor is 0
+	line:        f32, // the height of a line in pixels, if line_factor is 0
 	line_factor: f32, // that many times the size, or LINE_NORMAL
 	weight:      u16,
 	family:      Family,
@@ -280,17 +276,6 @@ line_gap :: proc "contextless" (family: Family, size: f32) -> f32 {
 	return 0 if family == .Mono else size * 0.033
 }
 UNDER_AUTO  :: f32(-1e6) // a line under a text is where the font wants it
-
-// What font-size-adjust can go by. https://www.w3.org/TR/css-fonts-5/#font-size-adjust-prop
-Adjust :: enum u8 {
-	Ex_Height,
-	Cap_Height,
-	Ch_Width,
-	Ic_Width,
-	Ic_Height,
-}
-
-ADJUST_NONE :: f32(-1)
 
 // What few elements have. All of it is as in a sheet, and empty if that says nothing.
 Rare :: struct {
@@ -458,7 +443,7 @@ Sheets :: struct {
 	animated:     proc "contextless" (user_ptr: rawptr, id: Id, index: int) -> string, // declarations from the animations that a script made for an element, each in its turn, and "" after the last
 	animated_user_ptr: rawptr,
 	root_font:    Root_Font,
-	steps:       int, // of selectors, for this element
+	steps:        int, // of selectors, for this element
 	all_steps:    int,
 	work:         int, // grows with all that is looked at for selectors, so that a caller can say what something cost
 	has_left:     int, // how much more :has() can look at
@@ -484,21 +469,19 @@ Sheets :: struct {
 Is_State :: #type proc "contextless" (user_ptr: rawptr, id: Id, state: State) -> bool
 Letters :: #type proc "contextless" (user_ptr: rawptr, family: Family, size: f32) -> Letter_Sizes
 
-// What the units ex, cap, ch, ic and lh are for a font, in pixels. https://www.w3.org/TR/css-values-4/#font-relative-lengths
+// What the units ex, cap, ch and lh are for a font, in pixels. https://www.w3.org/TR/css-values-4/#font-relative-lengths
 Letter_Sizes :: struct {
 	high:    f32, // of an x
 	capital: f32, // how high a capital letter is
 	wide:    f32, // of a 0
-	broad:   f32, // how wide a sign of East Asia is
 	line:    f32, // how high a line is that is as the font wants it
 }
 
-// The font of the root element, for the units rem, rex, rcap, rch, ric and rlh
+// The font of the root element, for the units rem, rex, rcap, rch and rlh
 @(private)
 Root_Font :: struct {
 	size:   f32,
 	zoom:   f32, // Style.zoom of that element
-	grow:   f32, // as Sizes.grow
 	line:   f32, // as Sizes.line
 	family: Family,
 }

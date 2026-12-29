@@ -327,13 +327,13 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 		if s.word[.Synthesis_Style] == .Oblique_Only { // there is no way to say that
 			break
 		}
-		for look, i in ([4]string{"weight", "style", "small-caps", "position"}) {
-			if s.word[Words(int(Words.Synthesis_Weight) + i)] == .Auto {
-				put(&t, " " if t.count > 0 else "")
+		put(&t, "weight") // that cannot be turned off
+		for look, i in ([3]string{"style", "small-caps", "position"}) {
+			if s.word[Words(int(Words.Synthesis_Style) + i)] == .Auto {
+				put(&t, " ")
 				put(&t, look)
 			}
 		}
-		put(&t, "none" if t.count == 0 else "")
 	case .Vertical_Align:
 		if s.word[.Vertical_Align] == .Baseline && s.length[.Vertical_Shift] != {} {
 			length_put(&t, s.length[.Vertical_Shift])
@@ -404,14 +404,6 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	switch Others(at - P_OTHERS) {
 	case .Font_Size:   pixels_put(t, s.size)
 	case .Font_Weight: number_put(t, f32(s.weight))
-	case .Size_Adjust:
-		if s.adjust < 0 {
-			put(t, "none")
-			break
-		}
-		names := [Adjust]string{.Ex_Height = "", .Cap_Height = "cap-height ", .Ch_Width = "ch-width ", .Ic_Width = "ic-width ", .Ic_Height = "ic-height "}
-		put(t, names[s.adjust_by])
-		number_put(t, s.adjust)
 	case .Font_Family:
 		switch s.family {
 		case .Sans, .Icons: put(t, "sans-serif")

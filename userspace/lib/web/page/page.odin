@@ -247,12 +247,9 @@ letters :: proc "contextless" (user_ptr: rawptr, family: css.Family, size: f32) 
 	m.line = ascent + descent + css.line_gap(family, size)
 	m.high = size * f32(f.x_height) / f32(f.units_per_em) if f.x_height > 0 else size / 2
 	m.capital = size * f32(f.cap_height if f.cap_height > 0 else f.ascent) / f32(f.units_per_em)
-	m.wide, m.broad = size / 2, size
+	m.wide = size / 2
 	if zero := font.glyph_find(f, '0'); zero != 0 {
 		m.wide = f32(font.advance(f, zero, face_size(size))) / 64
-	}
-	if water := font.glyph_find(f, '水'); water != 0 {
-		m.broad = f32(font.advance(f, water, face_size(size))) / 64
 	}
 	return
 }

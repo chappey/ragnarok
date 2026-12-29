@@ -75,7 +75,7 @@ reach_of :: proc "contextless" (f: ^font.Font, size: i32) -> (ascent, descent: f
 
 @(private)
 face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
-	return face_at(t, s.family, face_size(s.used), is_strong(s) && s.family in t.has_bold)
+	return face_at(t, s.family, face_size(s.size), is_strong(s) && s.family in t.has_bold)
 }
 
 // The one that was asked for last is never the next to make room.
@@ -110,10 +110,11 @@ face_at :: proc "contextless" (t: ^Type, family: css.Family, size: i32, strong: 
 	return f
 }
 
-// Whether letters are drawn twice, as there is no bold font for them. https://www.w3.org/TR/css-fonts-4/#font-synthesis-weight
+// Whether letters are drawn twice, as there is no bold font for them. A page cannot forbid it: font-synthesis-weight is not known here, as
+// bold text of a fixed width would look like all other.
 @(private)
 is_doubled :: #force_inline proc "contextless" (f: ^Face, s: ^css.Style) -> bool {
-	return is_strong(s) && !f.strong && s.word[.Synthesis_Weight] != .None
+	return is_strong(s) && !f.strong
 }
 
 // Whether they are made to lean: no font here does by itself. https://www.w3.org/TR/css-fonts-4/#font-synthesis-style
@@ -153,7 +154,7 @@ writing_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> (w: Writing) {
 	w.face, w.caps = face_of(t, s), s.word[.Font_Caps]
 	w.letter, w.space = gaps_of(w.face, s)
 	if w.caps != .Normal && w.caps != .Titling_Caps && s.word[.Synthesis_Caps] != .None {
-		w.capital = face_at(t, s.family, face_size(s.used * CAPITAL), w.face.strong)
+		w.capital = face_at(t, s.family, face_size(s.size * CAPITAL), w.face.strong)
 		w.capital_gap, _ = gaps_of(w.capital, s)
 	}
 	return
@@ -249,7 +250,7 @@ char_width :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> int {
 // A size of 0 is how some pages keep a text for those who hear it.
 @(private)
 is_hidden :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
-	return s.used < 0.5
+	return s.size < 0.5
 }
 
 // How wide a text is, in 1/64 of a pixel

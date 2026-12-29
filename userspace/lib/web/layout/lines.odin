@@ -846,7 +846,7 @@ half_leading :: proc "contextless" (l: ^Layout, s: ^css.Style) -> Reach {
 @(private)
 leading :: proc "contextless" (s: ^css.Style, ascent, descent: f32) -> Reach {
 	if s.line_factor == css.LINE_NORMAL {
-		return {ascent, descent + css.line_gap(s.family, s.used)}
+		return {ascent, descent + css.line_gap(s.family, s.size)}
 	}
 	spare := css.line_of(s) - ascent - descent
 	return {ascent + spare / 2, descent + spare / 2}

@@ -138,7 +138,7 @@ ascent_of :: proc "contextless" (p: ^Page, s: ^css.Style, size: f32) -> int {
 		return int(face_of(&p.type, s).ascent)
 	}
 	like := s^
-	like.used = size * s.used / s.size if s.size > 0 else size
+	like.size = size
 	return int(face_of(&p.type, &like).ascent)
 }
 
