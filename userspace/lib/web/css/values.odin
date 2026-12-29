@@ -619,7 +619,8 @@ length_fits :: proc "contextless" (p: Lengths, d: ^Decl) -> bool {
 			return d.word == .Auto || d.word == .Min_Content || d.word == .Max_Content || d.word == .Fit_Content || (d.word == .Content && p == .Flex_Basis)
 		case .Max_Width, .Max_Height: return d.word == .None || d.word == .Min_Content || d.word == .Max_Content || d.word == .Fit_Content
 		case .Top, .Right, .Bottom, .Left, .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left: return d.word == .Auto
-		case .Letter_Spacing, .Word_Spacing, .Row_Gap, .Column_Gap:
+		case .Row_Gap, .Column_Gap: return d.word == .Normal
+		case .Letter_Spacing, .Word_Spacing:
 			ok := d.word == .Normal
 			d.kind, d.number, d.unit = .Length, 0, .Px
 			return ok

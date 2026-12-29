@@ -32,6 +32,7 @@ INITIAL :: proc "contextless" () -> (s: Style) {
 		#partial switch p {
 		case .Width, .Height, .Min_Width, .Min_Height, .Top, .Right, .Bottom, .Left, .Flex_Basis: l.kind = .Auto
 		case .Max_Width, .Max_Height: l.kind = .None
+		case .Row_Gap, .Column_Gap: l.kind = .Normal
 		case .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width: l.px = 3
 		}
 	}
@@ -612,6 +613,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 			case .Max_Content, .Content: l^ = {kind = .Max_Content}
 			case .Fit_Content: l^ = {kind = .Fit_Content}
 			case .None:        l^ = {kind = .None}
+			case .Normal:      l^ = {kind = .Normal}
 			case:              l^ = {kind = .Auto}
 			}
 		} else {

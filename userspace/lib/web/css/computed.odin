@@ -79,6 +79,7 @@ length_put :: proc "contextless" (t: ^Text, v: Len) {
 	case .Min_Content: put(t, "min-content")
 	case .Max_Content: put(t, "max-content")
 	case .Fit_Content: put(t, "fit-content")
+	case .Normal:      put(t, "normal")
 	case .Length:
 		if v.part == 0 {
 			pixels_put(t, v.px)
@@ -217,7 +218,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	at := int(p)
 	if at < P_WORDS {
 		v := s.length[Lengths(at)]
-		if (Lengths(at) == .Letter_Spacing || Lengths(at) == .Row_Gap || Lengths(at) == .Column_Gap) && v == {} {
+		if Lengths(at) == .Letter_Spacing && v == {} {
 			put(t, "normal")
 		} else {
 			length_put(t, v)

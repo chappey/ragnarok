@@ -47,6 +47,7 @@ Len_Kind :: enum u8 {
 	Min_Content,
 	Max_Content,
 	Fit_Content,
+	Normal, // a gap that nobody asked for
 }
 
 Side :: enum u8 {

@@ -6,7 +6,7 @@ import "lib:web/html"
 /*
 Grids: what a sheet says about their tracks and lines. It stays text until the layout knows how much room there is.
 https://www.w3.org/TR/css-grid-1/#track-sizing https://www.w3.org/TR/css-grid-1/#placement
-Left out: subgrids, and lines of a name that are counted from the end.
+https://www.w3.org/TR/css-grid-2/#subgrids
 */
 
 Track_Kind :: enum u8 {
@@ -34,6 +34,19 @@ Track :: struct {
 	done: bool,
 }
 
+// Which lines have a name: a bit for each, from 0 on
+Line_Set :: [TRACKS_MOST / 32 + 1]u32
+
+line_has :: #force_inline proc "contextless" (set: ^Line_Set, line: int) -> bool {
+	return line >= 0 && line <= TRACKS_MOST && set[line / 32] >> u32(line % 32) & 1 != 0
+}
+
+line_add :: #force_inline proc "contextless" (set: ^Line_Set, line: int) {
+	if line >= 0 && line <= TRACKS_MOST {
+		set[line / 32] |= 1 << u32(line % 32)
+	}
+}
+
 // A line that an item begins or ends at. https://www.w3.org/TR/css-grid-1/#line-placement
 Line :: struct {
 	number: int, // or how many tracks, or 0
@@ -47,9 +60,8 @@ Track_Reader :: struct {
 	sizes:   Sizes,
 	tracks:  []Track,
 	count:   int,
-	want:    string, // the name of a line to find
-	nth:     int,
-	found:   int, // or -1
+	want:    string, // the name of lines to find, for
+	found:   ^Line_Set, // or nil
 	times:   int, // of the repeat() that fills the room
 	repeated: int, // tracks in it, once
 	again:   f32, // what they take, and
@@ -58,11 +70,11 @@ Track_Reader :: struct {
 	room:    f32,
 }
 
-// Reads a list of tracks, and where its `nth` line with a name is, from 0 on, or -1. `room` is -1 if that is not known.
-tracks_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, room, gap: f32, into: []Track, want := "", nth := 1) -> (count, line: int) {
-	t := Track_Reader{c = c, sizes = sizes_of(c, s), tracks = into, want = want, nth = max(nth, 1), found = -1, times = 1, room = room}
+// Reads a list of tracks, and which of its lines have the name `want`. `room` is -1 if that is not known.
+tracks_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, room, gap: f32, into: []Track, want := "", found: ^Line_Set = nil) -> int {
+	t := Track_Reader{c = c, sizes = sizes_of(c, s), tracks = into, want = want, found = found, times = 1, room = room}
 	if text.count == 0 {
-		return 0, -1
+		return 0
 	}
 	used := c.used
 	defer c.used = used
@@ -73,12 +85,15 @@ tracks_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, room, gap:
 		left := room - t.used - gap * f32(t.count - t.repeated - 1)
 		times := clamp(int(left / max(each, 1)), 1, TRACKS_MOST)
 		if times > 1 {
-			t.times, t.count, t.found, t.nth, t.repeated = times, 0, -1, max(nth, 1), 0
+			t.times, t.count, t.repeated = times, 0, 0
+			if found != nil {
+				found^ = {}
+			}
 			r = Reader{c, int(text.at), int(text.at + text.count)}
 			tracks_take(&t, &r, 0)
 		}
 	}
-	return min(t.count, len(into)), t.found
+	return min(t.count, len(into))
 }
 
 TRACKS_MOST :: 1000 // our choice: in one direction
@@ -105,21 +120,7 @@ tracks_take :: proc "contextless" (t: ^Track_Reader, r: ^Reader, depth: int) -> 
 			if k.char != '[' {
 				return false
 			}
-			for {
-				k = next_solid(r)
-				if k.kind != .Ident {
-					break
-				}
-				if t.want != "" && text_of(t.c, k.text) == t.want && t.nth > 0 {
-					t.nth -= 1
-					if t.nth == 0 {
-						t.found = t.count
-					}
-				}
-			}
-			if k.kind != .Close {
-				return false
-			}
+			line_names(r, t.want, t.found, t.count) or_return
 			continue
 		case .Function:
 			if !html.same(text_of(t.c, k.text), "repeat") {
@@ -172,6 +173,104 @@ tracks_take :: proc "contextless" (t: ^Track_Reader, r: ^Reader, depth: int) -> 
 		track_add(t, track)
 	}
 	return true
+}
+
+// The names of one line, behind the [
+@(private)
+line_names :: proc "contextless" (r: ^Reader, want: string, found: ^Line_Set, line: int) -> bool {
+	for {
+		k := next_solid(r)
+		if k.kind != .Ident {
+			return k.kind == .Close
+		}
+		if found != nil && text_of(r.c, k.text) == want {
+			line_add(found, line)
+		}
+	}
+}
+
+// Whether a list of tracks is for those of the grid around it.
+is_subgrid :: proc "contextless" (c: ^Sheets, text: Span) -> bool {
+	if text.count == 0 {
+		return false
+	}
+	used := c.used
+	defer c.used = used
+	r := Reader{c, int(text.at), int(text.at + text.count)}
+	first := next_solid(&r)
+	return first.kind == .Ident && html.same(text_of(c, first.text), "subgrid")
+}
+
+// Reads the names behind `subgrid`, for so many `lines`: which of them have the name `want`, and for how many lines there
+// are names without repeat(auto-fill). https://www.w3.org/TR/css-grid-2/#typedef-line-name-list
+subgrid_read :: proc "contextless" (c: ^Sheets, text: Span, lines := 0, want := "", found: ^Line_Set = nil) -> (count: int, ok: bool) {
+	used := c.used
+	defer c.used = used
+	filled := 0 // lines in repeat(auto-fill), once
+	for round in 0 ..< 2 { // the first one only counts
+		r := Reader{c, int(text.at), int(text.at + text.count)}
+		if first := next_solid(&r); first.kind != .Ident || !html.same(text_of(c, first.text), "subgrid") {
+			return
+		}
+		times := max(lines - count, 0) / filled if filled > 0 else 0
+		into := found if round == 1 else nil
+		line := 0
+		reading: for {
+			k := next_solid(&r)
+			#partial switch k.kind {
+			case .End: break reading
+			case .Open:
+				if k.char != '[' {
+					return
+				}
+				line_names(&r, want, into, line) or_return
+				line += 1
+			case .Function: // https://www.w3.org/TR/css-grid-2/#typedef-name-repeat
+				if !html.same(text_of(c, k.text), "repeat") {
+					return
+				}
+				first := next_solid(&r)
+				if next_solid(&r).kind != .Comma {
+					return
+				}
+				fills := first.kind == .Ident && html.same(text_of(c, first.text), "auto-fill")
+				if fills && round == 0 && filled > 0 || !fills && (first.kind != .Number || !first.whole || first.number < 1) {
+					return
+				}
+				again := times if fills else int(min(first.number, TRACKS_MOST))
+				from := r.at
+				block_skip(&r)
+				to := max(r.at - 1, from)
+				each := 0
+				for _ in 0 ..< max(again, 1) { // once at least, to see that it can be read
+					inner := Reader{c, from, to}
+					each = 0
+					for {
+						name := next_solid(&inner)
+						if name.kind == .End {
+							break
+						}
+						if name.kind != .Open || name.char != '[' {
+							return
+						}
+						line_names(&inner, want, into if again > 0 else nil, line + each) or_return
+						each += 1
+					}
+					if each == 0 {
+						return
+					}
+					line += each if again > 0 else 0
+					if line > TRACKS_MOST {
+						break
+					}
+				}
+				filled = each if fills else filled
+			case: return
+			}
+		}
+		count = line if round == 0 else count
+	}
+	return count, true
 }
 
 @(private)
@@ -496,10 +595,14 @@ grid_put :: proc "contextless" (c: ^Sheets, property: Property, value: Span, s: 
 	other := Others(int(property) - P_OTHERS)
 	#partial switch other {
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows:
-		if html.same(text, "none") || html.same(text, "auto") {
+		if html.same(text, "none") || html.same(text, "auto") && (other == .Grid_Auto_Columns || other == .Grid_Auto_Rows) {
 			value = {}
+		} else if is_subgrid(c, value) {
+			if _, ok := subgrid_read(c, value); !ok || other == .Grid_Auto_Columns || other == .Grid_Auto_Rows {
+				return false
+			}
 		} else if value.count > 0 {
-			t := Track_Reader{c = c, sizes = s^ if s != nil else {font = 16, root = 16, line = 18}, times = 1, found = -1}
+			t := Track_Reader{c = c, sizes = s^ if s != nil else {font = 16, root = 16, line = 18}, times = 1}
 			r := Reader{c, int(value.at), int(value.at + value.count)}
 			used := c.used
 			ok := tracks_take(&t, &r, 0) && t.count > 0

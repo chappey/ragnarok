@@ -7,6 +7,7 @@ Display 3, Box Model 3, Sizing 3   https://www.w3.org/TR/css-display-3/ https://
 Flexible Box Layout 1              https://www.w3.org/TR/css-flexbox-1/
 Flexible Box Layout 2, for balance https://drafts.csswg.org/css-flexbox-2/
 Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
+Grid Layout 2, for subgrids        https://www.w3.org/TR/css-grid-2/
 Positioned Layout 3, Text 3        https://www.w3.org/TR/css-position-3/ https://www.w3.org/TR/css-text-3/
 Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
 Overflow 3, Transforms 1           https://www.w3.org/TR/css-overflow-3/ https://www.w3.org/TR/css-transforms-1/
@@ -226,6 +227,7 @@ Layout :: struct {
 	group:    Group, // that is being shown
 	letter:   u32, // the style of the element whose ::first-letter is in the next text, or 0
 	clamp:    Clamp, // of the box around what is laid out
+	plan:     ^Plan, // of the grid around what is laid out, see grid.odin
 }
 
 // Of a box that only shows so many lines: the last of those. https://www.w3.org/TR/css-overflow-4/#webkit-line-clamp
@@ -284,6 +286,7 @@ contains :: proc "contextless" (l: ^Layout, b: ^Box) -> css.Contain {
 once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.box_count, l.item_count, l.frag_count, l.float_count, l.column_count = 1, 1, 1, 0, 0
 	l.waiting_count, l.frame_count, l.text_used, l.out_count = 0, 1, 0, 0
+	l.plan = nil
 	l.c.style_count = l.c.made_count
 	l.cut, l.laid, l.laid_most = false, 0, 0
 	l.frames[0] = {rect = {-1e7, -1e7, 2e7, 2e7}}
