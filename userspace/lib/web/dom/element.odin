@@ -105,6 +105,8 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 		player_note(d, id)
 	} else if d.frame_count > 0 && (name == "src" || name == "srcdoc") && is_frame(&doc(d).nodes[id]) {
 		frame_attr_note(d, id)
+	} else if tag == .Input && name == "type" {
+		typed_note(d, id)
 	}
 }
 

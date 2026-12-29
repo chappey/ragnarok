@@ -25,6 +25,16 @@ Source :: struct {
 	owner:        u32, // a number of the host, for `VM.on_import`. What a script evaluates has the one of that script
 	module:       ^Module, // that it is the text of, or nil
 	scope:        ^Scope, // where its global variables are
+	marks:        [SOURCE_MARKS]Mark, // at equal distances from its beginning, as far as `place_find` has come
+	mark_count:   u32,
+}
+
+SOURCE_MARKS :: 16 // our choice
+
+// How many lines end in front of a place in the text, and where the one that it is in begins
+@(private)
+Mark :: struct {
+	lines, from: u32,
 }
 
 Place :: struct {
@@ -88,12 +98,26 @@ place_find :: proc "contextless" (vm: ^VM, place: Place) -> (line, column: u32) 
 	if place.source == nil {
 		return
 	}
-	text := source_text(place.source)
+	s := place.source
+	text := source_text(s)
 	text = text[:min(int(place.at), len(text))]
-	vm.fuel -= i64(len(text) >> 5)
-	line = place.source.line
-	from := 0
-	for i in 0 ..< len(text) {
+	// An error has up to TRACE_MOST places in its trace, and a page can make thousands of them. So this begins at the last mark
+	// in front of the place, and leaves more of them on its way.
+	step := int(s.length) / SOURCE_MARKS + 1
+	begin := min(len(text) / step, int(s.mark_count))
+	lines, from := u32(0), 0
+	if begin > 0 {
+		lines, from = s.marks[begin - 1].lines, int(s.marks[begin - 1].from)
+	}
+	next := (begin + 1) * step if begin == int(s.mark_count) else max(int)
+	begin *= step
+	vm.fuel -= i64((len(text) - begin) >> 5)
+	for i in begin ..< len(text) {
+		if i == next {
+			s.marks[s.mark_count] = {lines, u32(from)}
+			s.mark_count += 1
+			next += step
+		}
 		switch text[i] {
 		case '\n':
 		case '\r':
@@ -106,9 +130,10 @@ place_find :: proc "contextless" (vm: ^VM, place: Place) -> (line, column: u32) 
 			}
 		case: continue
 		}
-		line += 1
+		lines += 1
 		from = i + 1
 	}
+	line = s.line + lines
 	column = 1
 	for c in transmute([]u8)text[from:] {
 		if c & 0xC0 != 0x80 {

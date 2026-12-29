@@ -336,7 +336,7 @@ location_go :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		}
 		there := text_value(vm, whole) or_return
 		js.keep(vm, there)
-		return js.UNDEFINED, frame_go(d, f, there)
+		return js.UNDEFINED, frame_go(d, f, there, delays = false)
 	}
 	if d.hooks.go != nil {
 		d.hooks.go(d.hooks.user_ptr, whole)
@@ -347,8 +347,15 @@ location_go :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 @(private)
 location_reload :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := of(vm)
-	if location_window(d, this) != nil {
-		return js.UNDEFINED, true // a frame has all that it can have
+	if w := location_window(d, this); w != nil {
+		element, _ := node_in(d, slot(w, W_ELEMENT)^)
+		if f := frame_find(d, element); f != nil && f.window == w && f.root.id != 0 && !f.is_first { // else what it shows first is still to come
+			address := document_address(d, f.root.id)
+			there := js.NULL if address == "about:srcdoc" else text_value(vm, address) or_return
+			js.keep(vm, there)
+			return js.UNDEFINED, frame_go(d, f, there, delays = false)
+		}
+		return js.UNDEFINED, true
 	}
 	if d.hooks.go != nil {
 		d.hooks.go(d.hooks.user_ptr, d.address)
@@ -910,11 +917,11 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 
 // Runs a script that has come from the network, or a text that belongs to no element. If `script` is a frame, the text is the bytes
 // of the page for it, from `name`, in the encoding that its server has `said` or, as for any page, in the one that is found in it.
-// Whoever does not know that this is HTML does not say so, and then the text has to look like it.
+// Whoever does not know that this is HTML does not say so, and then the text or its name has to look like it.
 script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string, is_html := false, said := charset.Encoding.Unknown) {
 	id := html.find(doc(d), script)
 	if id != 0 && is_frame(&doc(d).nodes[id]) {
-		frame_came(d, {script, text, name, said, is_html || is_markup(text)})
+		frame_came(d, {script, text, name, said, is_html || is_markup(text) || text != "" && is_page_name(name), text == ""})
 		return
 	}
 	script_do(d, id, text, name)

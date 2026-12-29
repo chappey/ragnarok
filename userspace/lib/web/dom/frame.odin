@@ -28,6 +28,8 @@ Frame :: struct {
 	runs:     bool, // scripts may run in it
 	is_first: bool, // there is only the empty document in it that it began with
 	is_sent:  bool, // somewhere, and `frame_arrive` will see to that
+	delays:   bool, // the page waits with its `load` for where this went last
+	by_form:  bool, // that is the answer to a form
 	asked:    html.Ref, // the element whose `src` the program was asked for: the frame itself, or `asker`
 	asker:    ^js.Host, // an <iframe> in no document, whose `src` is where a script or a form sent this one. nil: none was needed
 	state:    Frame_State,
@@ -377,7 +379,7 @@ frame_open :: proc "contextless" (d: ^Dom, element: Id) -> bool {
 		event_send(d, element, "load", {})
 		return vm.error == .None
 	}
-	return frame_go(d, &d.frames[at], wanted)
+	return frame_go(d, &d.frames[at], wanted, !is_lazy(d, element))
 }
 
 @(private)
@@ -431,14 +433,22 @@ root_for_new :: proc "contextless" (vm: ^VM) -> Id {
 	return html.ROOT
 }
 
-// Has a frame go somewhere once the script is over. The address is a string, or NULL as in `frame_wants`.
+// Has a frame go somewhere once the script is over. The address is a string, or NULL as in `frame_wants`. `delays`: by its own
+// attributes, and not because a script or a form has sent it there
 @(private)
-frame_go :: proc "contextless" (d: ^Dom, f: ^Frame, address: Value) -> bool {
+frame_go :: proc "contextless" (d: ^Dom, f: ^Frame, address: Value, delays: bool) -> bool {
 	d.frame_serial += 1
-	f.serial, f.asked, f.waits = d.frame_serial, {}, {}
+	f.serial, f.asked, f.waits, f.delays, f.by_form = d.frame_serial, {}, {}, delays, false
 	_ = later(d, frame_arrive, slot(f.window, W_ELEMENT)^, js.int_value(i32(f.serial)), address) or_return
 	f.is_sent = true
 	return true
+}
+
+// https://html.spec.whatwg.org/multipage/urls-and-fetching.html#lazy-loading-attributes. It is not put off here, but nobody waits for it.
+@(private = "file")
+is_lazy :: proc "contextless" (d: ^Dom, element: Id) -> bool {
+	how, _ := attr_of(d, element, "loading")
+	return html.same(how, "lazy")
 }
 
 // Whether a frame has yet to show what it was sent to, which the page waits for before its own `load`.
@@ -446,7 +456,7 @@ frame_go :: proc "contextless" (d: ^Dom, f: ^Frame, address: Value) -> bool {
 @(private)
 frames_loading :: proc "contextless" (d: ^Dom) -> bool {
 	for f in d.frames[:d.frame_count] {
-		if f.element.id != 0 && (f.is_sent || f.asked.id != 0 || f.waits.id != 0) {
+		if f.element.id != 0 && f.delays && (f.is_sent || f.asked.id != 0 || f.waits.id != 0) {
 			return true
 		}
 	}
@@ -529,6 +539,7 @@ Frame_Page :: struct {
 	text, name: string, // the bytes of the page, and where it is from
 	said:       charset.Encoding, // by its server
 	is_there:   bool,
+	is_empty:   bool, // a file with nothing in it, which nobody has called a page
 }
 
 // What the program was asked for, or that it is not there. Not in the middle of a script.
@@ -553,7 +564,8 @@ frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 		ours, theirs: [512]u8
 		origin := origin_write(page.name, theirs[:])
 		is_ours := origin == "null" || origin == origin_write(d.address, ours[:]) // the program can have a name of its own for it
-		if address == js.NULL || !page.is_there || !is_ours {
+		// A form has an answer, whatever is in it. Elsewhere we do not know what an empty file is.
+		if address == js.NULL || !page.is_there && !(page.is_empty && f.by_form) || !is_ours {
 			return frame_show(d, f, element, address, nil)
 		}
 		if origin != "null" { // its server may have sent us on
@@ -583,14 +595,32 @@ frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 	jobs_run(d)
 }
 
-// Whether a text whose type nobody has said is HTML. Nothing at all is a page with nothing in it, whatever its type. https://mimesniff.spec.whatwg.org/#identifying-a-resource-with-an-unknown-mime-type
+// Whether a file is called what servers send as HTML, such as one that begins with a letter or with <?xml
+@(private)
+is_page_name :: proc "contextless" (name: string) -> bool {
+	path := name
+	for i in 0 ..< len(name) {
+		if name[i] == '?' || name[i] == '#' {
+			path = name[:i]
+			break
+		}
+	}
+	for end in ([2]string{".html", ".htm"}) {
+		if len(path) > len(end) && strings.equal_fold(path[len(path) - len(end):], end) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether a text whose type nobody has said is HTML. https://mimesniff.spec.whatwg.org/#identifying-a-resource-with-an-unknown-mime-type
 @(private)
 is_markup :: proc "contextless" (text: string) -> bool {
 	rest := text
 	for rest != "" && html.is_space(rest[0]) {
 		rest = rest[1:]
 	}
-	if rest == "" || strings.starts_fold(rest, "<!--") {
+	if strings.starts_fold(rest, "<!--") {
 		return true
 	}
 	for start in ([?]string{"<!doctype html", "<html", "<head", "<script", "<iframe", "<h1", "<div", "<font", "<table", "<a", "<style", "<title", "<b", "<body", "<br", "<p"}) {
@@ -694,7 +724,103 @@ frame_step :: proc "contextless" (d: ^Dom, element: html.Ref, serial: u32) -> bo
 	if loading(d, element, serial) != nil {
 		event_send(d, element.id, "load", {})
 	}
+	if f = loading(d, element, serial); f != nil && vm.error == .None {
+		return frame_refresh(d, f)
+	}
 	return vm.error == .None
+}
+
+/*
+Sends a frame on if its page has a <meta> for that. https://html.spec.whatwg.org/multipage/semantics.html#attr-meta-http-equiv-refresh
+Left out: a page that loads itself again and again, as nobody sees it, and one that a script has given such a <meta> later.
+*/
+@(private = "file")
+frame_refresh :: proc "contextless" (d: ^Dom, f: ^Frame) -> bool {
+	if !f.runs { // https://html.spec.whatwg.org/multipage/browsers.html#sandboxed-automatic-features-browsing-context-flag
+		return true
+	}
+	doc, root := doc(d), f.root.id
+	said: string
+	for at := html.following(doc, root, root); at != 0 && said == ""; at = html.following(doc, at, root) {
+		spend(d, 1)
+		if n := &doc.nodes[at]; n.kind == .Element && n.tag == .Meta && n.space == .None {
+			if what, _ := attr_of(d, at, "http-equiv"); html.same(what, "refresh") {
+				said, _ = attr_of(d, at, "content")
+			}
+		}
+	}
+	wait, address, is_fine := refresh_read(said)
+	if !is_fine || address == "" {
+		return true
+	}
+	buffer: [url.BYTES_MOST]u8
+	whole, leads := address_in(d, buffer[:], root, address)
+	if !leads || !strings.starts_fold(whole, "http") || without_fragment(whole) == without_fragment(document_address(d, root)) {
+		return true
+	}
+	there := text_value(&d.vm, whole) or_return
+	js.keep(&d.vm, there)
+	go :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		element, _ := node_in(d, args[0])
+		if f := frame_find(d, element); f != nil && f.serial == u32(js.as_int(args[1])) {
+			return js.UNDEFINED, frame_go(d, f, args[2], delays = false)
+		}
+		return js.UNDEFINED, true
+	}
+	_ = later_by(d, f64(wait) * 1000, go, slot(f.window, W_ELEMENT)^, js.int_value(i32(f.serial)), there) or_return
+	return true
+}
+
+// Seconds, and an address or "": `5; url=next.html`. https://html.spec.whatwg.org/multipage/semantics.html#shared-declarative-refresh-steps
+@(private = "file")
+refresh_read :: proc "contextless" (said: string) -> (wait: int, address: string, ok: bool) {
+	skip :: proc "contextless" (text: string) -> string {
+		text := text
+		for text != "" && html.is_space(text[0]) {
+			text = text[1:]
+		}
+		return text
+	}
+	rest := skip(said)
+	begin := len(rest)
+	for rest != "" && html.is_digit(rest[0]) {
+		wait = min(wait * 10 + int(rest[0] - '0'), 1_000_000)
+		rest = rest[1:]
+	}
+	if len(rest) == begin && (rest == "" || rest[0] != '.') {
+		return
+	}
+	for rest != "" && (html.is_digit(rest[0]) || rest[0] == '.') {
+		rest = rest[1:]
+	}
+	if rest == "" {
+		return wait, "", true
+	}
+	if rest[0] != ';' && rest[0] != ',' && !html.is_space(rest[0]) {
+		return
+	}
+	rest = skip(rest)
+	if rest != "" && (rest[0] == ';' || rest[0] == ',') {
+		rest = skip(rest[1:])
+	}
+	address = rest
+	if strings.starts_fold(rest, "url") {
+		if after := skip(rest[3:]); after != "" && after[0] == '=' {
+			address = skip(after[1:])
+		}
+	}
+	if address != "" && (address[0] == '"' || address[0] == '\'') {
+		quote := address[0]
+		address = address[1:]
+		for i in 0 ..< len(address) {
+			if address[i] == quote {
+				address = address[:i]
+				break
+			}
+		}
+	}
+	return wait, address, true
 }
 
 // A script with an address has run, or did not come, so the frame that waited for it goes on.
@@ -809,7 +935,7 @@ frame_attr_note :: proc "contextless" (d: ^Dom, element: Id) {
 		is_empty: bool
 		if address, ok := frame_wants(d, element, &is_empty); ok {
 			js.keep(&d.vm, address)
-			frame_go(d, f, address)
+			frame_go(d, f, address, !is_lazy(d, element))
 		}
 	}
 }
@@ -891,7 +1017,9 @@ form_into_frame :: proc "contextless" (d: ^Dom, form, by: Id) -> (took: bool, ok
 	}
 	there := text_value(&d.vm, string(buffer[:count + size])) or_return
 	js.keep(&d.vm, there)
-	return true, frame_go(d, f, there)
+	frame_go(d, f, there, delays = false) or_return
+	f.by_form = true
+	return true, true
 }
 
 // The same for a form that the user sends, by a button or with 0 by Enter, after `submit_send`

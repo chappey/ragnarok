@@ -348,7 +348,11 @@ attr_read :: proc "contextless" (r: ^Reader) -> (p: Part, ok: bool) {
 	p.folds = name == "type" || name == "align" || name == "method" // https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
 	t = next_solid(r)
 	if t.kind == .Ident {
-		p.folds = html.same(text_of(r.c, t.text), "i")
+		how := text_of(r.c, t.text)
+		p.folds = html.same(how, "i")
+		if !p.folds && !html.same(how, "s") {
+			return
+		}
 		t = next_solid(r)
 	}
 	return p, t.kind == .Close
@@ -950,7 +954,7 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 		#partial switch p.kind {
 		case .Attr_Is:   return have == want || (p.folds && html.same(have, want))
 		case .Attr_Word: return word_in(have, want, p.folds)
-		case .Attr_Dash: return have == want || (len(have) > len(want) && have[:len(want)] == want && have[len(want)] == '-')
+		case .Attr_Dash: return have == want || (len(have) > len(want) && part_same(have[:len(want)], want, p.folds) && have[len(want)] == '-') || p.folds && html.same(have, want)
 		case .Attr_Starts: return want != "" && len(have) >= len(want) && part_same(have[:len(want)], want, p.folds)
 		case .Attr_Ends: return want != "" && len(have) >= len(want) && part_same(have[len(have) - len(want):], want, p.folds)
 		case .Attr_Has:

@@ -167,12 +167,25 @@ text_decoder_new :: proc "contextless" (vm: ^VM, label, options: Value, proto: ^
 		s := to_string(vm, label) or_return
 		buffer: [32]u8
 		encoding = .Unknown
-		if from, to := trimmed(vm, s); to - from <= len(buffer) {
+		// Only blanks of ASCII are left out around it, and not all that a script takes for one:
+		// https://encoding.spec.whatwg.org/#concept-encoding-get
+		is_blank :: proc "contextless" (c: u16) -> bool {
+			return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'
+		}
+		burn(vm, int(s.length) >> 4) or_return
+		from, to := 0, int(s.length)
+		for from < to && is_blank(unit_at(s, from)) {
+			from += 1
+		}
+		for to > from && is_blank(unit_at(s, to - 1)) {
+			to -= 1
+		}
+		if to - from <= len(buffer) {
 			is_plain := true
 			for i in from ..< to {
 				c := unit_at(s, i)
 				buffer[i - from] = u8(min(c, 0x7F))
-				is_plain &&= c != ' ' && c != '"' && c != '\'' && c != ';' // which charset.encoding_find skips
+				is_plain &&= !is_blank(c) && c != '"' && c != '\'' && c != ';' // which charset.encoding_find skips
 			}
 			if is_plain {
 				encoding = charset.encoding_find(string(buffer[:to - from]), .Unknown)

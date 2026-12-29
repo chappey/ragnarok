@@ -49,10 +49,10 @@ holds :: proc "contextless" (d: ^Dom, id: Id) -> (text: string, is_on: bool) {
 		return d.hooks.sends(d.hooks.user_ptr, id)
 	}
 	_, is_on = attr_of(d, id, "checked")
-	if typed := typed_find(d, id); typed != nil {
-		return string(typed.bytes[:typed.length]), is_on
+	has: bool
+	if text, has = typed_text(d, id); !has {
+		text, _ = attr_of(d, id, "value")
 	}
-	text, _ = attr_of(d, id, "value")
 	return
 }
 
@@ -65,29 +65,144 @@ sends :: proc "contextless" (user_ptr: rawptr, id: Id) -> (value: string, ok: bo
 	return value, ok || d.hooks.sends == nil && kind != .Checkbox && kind != .Radio
 }
 
-// The text that a script has put into a control, in UTF-8, if the program keeps no controls. Or nil
+/*
+What scripts have done to a control if there is no program that keeps them: its text, in UTF-8 or UNDEFINED if they have set none,
+and the bytes that are picked. Only controls with a text of any kind have this. A number, a date or a color has to be one,
+and nobody checks that here, so those hold what their attribute says.
+*/
 @(private = "file")
-typed_find :: proc "contextless" (d: ^Dom, id: Id) -> ^js.Buffer {
+T_TEXT, T_FROM, T_TO :: 0, 1, 2
+
+@(private = "file")
+typed_find :: proc "contextless" (d: ^Dom, id: Id) -> ^js.Array {
 	h := d.wrappers[id]
 	if h == nil || d.typed == js.UNDEFINED {
 		return nil
 	}
 	v := js.hidden_get(h, d.typed)
-	return (^js.Buffer)(js.as_object(v)) if js.is_object(v) else nil
+	return (^js.Array)(js.as_object(v)) if js.is_object(v) else nil
 }
 
 @(private = "file")
-typed_set :: proc "contextless" (d: ^Dom, id: Id, text: string) -> bool {
+typed_text :: proc "contextless" (d: ^Dom, id: Id) -> (text: string, has: bool) {
+	if t := typed_find(d, id); t != nil && t.items[T_TEXT] != js.UNDEFINED {
+		b := (^js.Buffer)(js.as_object(t.items[T_TEXT]))
+		return string(b.bytes[:b.length]), true
+	}
+	return
+}
+
+@(private = "file")
+typed_put :: proc "contextless" (d: ^Dom, id: Id, text: Value, from, to: int) -> bool {
 	vm := &d.vm
 	if d.typed == js.UNDEFINED {
 		d.typed = js.hidden_name(vm) or_return
 	}
 	element := js.keep(vm, wrap(d, id) or_return)
-	b := js.vm_new_buffer(vm, len(text)) or_return
-	js.keep(vm, js.object_value(b))
-	copy(b.bytes[:b.length], text)
+	list := js.array_of(vm, text, js.int_value(i32(from)), js.int_value(i32(to)))
+	(list != nil) or_return
+	js.keep(vm, js.object_value(list))
 	h, _ := js.as_host(element)
-	return js.hidden_set(vm, h, d.typed, js.object_value(b))
+	return js.hidden_set(vm, h, d.typed, js.object_value(list))
+}
+
+// Whether a control takes any text. https://html.spec.whatwg.org/multipage/input.html#states-of-the-type-attribute
+@(private = "file")
+takes_text :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	#partial switch html.control_of(doc(d), id) {
+	case .Password, .Area: return true
+	case .Text:
+		type, _ := attr_of(d, id, "type")
+		for other in ([?]string{"number", "range", "date", "month", "week", "time", "datetime-local", "color"}) {
+			if html.same(type, other) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// https://html.spec.whatwg.org/multipage/input.html#value-sanitization-algorithm, and for a <textarea> its lines as a script reads them
+@(private = "file")
+typed_set :: proc "contextless" (d: ^Dom, id: Id, text: string) -> bool {
+	if !takes_text(d, id) {
+		return true
+	}
+	text := text
+	type, _ := attr_of(d, id, "type")
+	if doc(d).nodes[id].tag == .Input && (html.same(type, "url") || html.same(type, "email")) {
+		for text != "" && html.is_space(text[0]) {
+			text = text[1:]
+		}
+		for text != "" && html.is_space(text[len(text) - 1]) {
+			text = text[:len(text) - 1]
+		}
+	}
+	b := js.vm_new_buffer(&d.vm, len(text)) or_return
+	js.keep(&d.vm, js.object_value(b))
+	is_area := doc(d).nodes[id].tag == .Textarea
+	count := 0
+	for i in 0 ..< len(text) {
+		c := text[i]
+		if c == '\r' || c == '\n' {
+			if !is_area || c == '\n' && i > 0 && text[i - 1] == '\r' {
+				continue
+			}
+			c = '\n'
+		}
+		b.bytes[count] = c
+		count += 1
+	}
+	b.length = type_of(b.length)(count)
+	return typed_put(d, id, js.object_value(b), count, count)
+}
+
+// The bytes that are picked in a control, or its end
+@(private = "file")
+caret_of :: proc "contextless" (d: ^Dom, id: Id, text: string) -> (from, to: int) {
+	from, to = len(text), len(text)
+	if d.hooks.caret != nil {
+		if a, b, has := d.hooks.caret(d.hooks.user_ptr, id); has {
+			return a, b
+		}
+	} else if t := typed_find(d, id); t != nil {
+		return int(js.as_int(t.items[T_FROM])), int(js.as_int(t.items[T_TO]))
+	}
+	return
+}
+
+@(private = "file")
+caret_set :: proc "contextless" (d: ^Dom, id: Id, from, to: int) -> bool {
+	if d.hooks.act != nil {
+		act(d, id, {act = .Caret, from = from, to = to})
+		return true
+	}
+	if !takes_text(d, id) {
+		return true
+	}
+	t := typed_find(d, id)
+	return typed_put(d, id, t.items[T_TEXT] if t != nil else js.UNDEFINED, from, to)
+}
+
+// A control has become another one. https://html.spec.whatwg.org/multipage/input.html#input-type-change
+@(private)
+typed_note :: proc "contextless" (d: ^Dom, id: Id) {
+	text, has := typed_text(d, id)
+	if !has && typed_find(d, id) == nil || takes_text(d, id) {
+		return
+	}
+	js.hidden_set(&d.vm, d.wrappers[id], d.typed, js.UNDEFINED)
+	#partial switch html.control_of(doc(d), id) {
+	case .Text, .File:
+	case: // These hold nothing but their attribute.
+		if text != "" {
+			if v, ok := text_value(&d.vm, text); ok {
+				js.keep(&d.vm, v)
+				attr_from(d, id, "value", v)
+			}
+		}
+	}
 }
 
 // The controls of a form hold again what their attributes say.
@@ -135,12 +250,7 @@ control_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			return js.NULL, true
 		}
 		text, _ := holds(d, id)
-		from, to := len(text), len(text)
-		if d.hooks.caret != nil {
-			if a, b, has := d.hooks.caret(d.hooks.user_ptr, id); has {
-				from, to = a, b
-			}
-		}
+		from, to := caret_of(d, id, text)
 		return js.int_value(i32(units_in(text[:clamp(from if what == .Start else to, 0, len(text))]))), true
 	case .Form:
 		spend(d, doc(d).node_count)
@@ -218,18 +328,12 @@ control_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	case .Start, .End:
 		at := js.to_int32(vm, v) or_return
 		text, _ := holds(d, id)
-		from, to := len(text), len(text)
-		if d.hooks.caret != nil {
-			if a, b, has := d.hooks.caret(d.hooks.user_ptr, id); has {
-				from, to = a, b
-			}
-		}
+		from, to := caret_of(d, id, text)
 		place := byte_of(text, int(at))
 		if what == .Start {
-			act(d, id, {act = .Caret, from = place, to = max(place, to)})
-		} else {
-			act(d, id, {act = .Caret, from = min(place, from), to = place})
+			return js.UNDEFINED, caret_set(d, id, place, max(place, to))
 		}
+		return js.UNDEFINED, caret_set(d, id, min(place, from), place)
 	case .Select_Value:
 		wanted := js.to_string(vm, v) or_return
 		js.keep(vm, js.string_value(wanted))
@@ -317,8 +421,7 @@ byte_of :: proc "contextless" (text: string, units: int) -> int {
 control_select :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_element(vm, this) or_return
 	text, _ := holds(d, id)
-	act(d, id, {act = .Caret, to = len(text)})
-	return js.UNDEFINED, true
+	return js.UNDEFINED, caret_set(d, id, 0, len(text))
 }
 
 @(private)
@@ -331,8 +434,7 @@ control_select_range :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 	}
 	text, _ := holds(d, id)
 	end := byte_of(text, int(to))
-	act(d, id, {act = .Caret, from = min(byte_of(text, int(from)), end), to = end})
-	return js.UNDEFINED, true
+	return js.UNDEFINED, caret_set(d, id, min(byte_of(text, int(from)), end), end)
 }
 
 // -- Select and option --
@@ -482,6 +584,9 @@ gauge_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 @(private)
 form_submit :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_element(vm, this) or_return
+	if !is_shown(d, id) { // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#cannot-navigate
+		return js.UNDEFINED, true
+	}
 	if !(form_into_frame(d, id, 0) or_return) {
 		act(d, id, {act = .Send})
 	}
