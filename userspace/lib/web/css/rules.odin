@@ -683,7 +683,7 @@ feature_fits :: proc "contextless" (r: ^Reader, depth: int, given: ^Around = nil
 				return
 			}
 			sum := function_read(r, &around.sizes, text_of(c, t.text), 0)
-			if !sum.ok || sum.type == .Angle || sum.percent != 0 {
+			if !sum.ok || sum.type > .Number || sum.percent != 0 {
 				return
 			}
 			tokens[count - 1] = {kind = .Dimension, number = sum.px, text = {}}
@@ -875,6 +875,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 		// The value goes to the next ; or }
 		to := from
 		raw, computed, important, bang, nested := false, false, false, false, false
+		side: Span // the word in front, if it is one
 		loop: for {
 			t = next(r)
 			#partial switch t.kind {
@@ -890,7 +891,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 			case .Function:
 				raw |= is_replaced(text_of(c, t.text))
 				computed |= math_is(text_of(c, t.text))
-				is_gradient := gradient_is(text_of(c, t.text)) // which is read with its element anyway
+				is_picture := picture_is(text_of(c, t.text)) // which is read with its element anyway
 				depth := 1
 				for depth > 0 {
 					inner := next(r)
@@ -899,13 +900,17 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 						raw |= is_replaced(text_of(c, inner.text))
 						computed |= math_is(text_of(c, inner.text))
 						depth += 1
-					case .Ident: computed |= !is_gradient && html.same(text_of(c, inner.text), "currentcolor")
+					case .Ident: computed |= !is_picture && html.same(text_of(c, inner.text), "currentcolor")
 					case .Open: depth += 1
 					case .Close: depth -= 1
 					case .End: depth = 0
 					}
 				}
 			case .Space: continue
+			case .Number, .Percent, .Dimension:
+				if side.count == 5 || side.count == 6 { // from an end that is somewhere else for each element: see position_take
+					computed |= html.same(text_of(c, side), "right") || html.same(text_of(c, side), "bottom")
+				}
 			case .Delim:
 				if t.char == '!' {
 					bang = true
@@ -918,6 +923,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 				}
 			}
 			bang = false
+			side = t.text if t.kind == .Ident else {}
 			to = r.at
 		}
 		if rule != nil && nested && !is_custom { // a:hover { }
@@ -980,5 +986,5 @@ decl_add :: proc "contextless" (c: ^Sheets, d: Decl) {
 // Whether a function stands for a text that is put in its place
 @(private)
 is_replaced :: proc "contextless" (name: string) -> bool {
-	return html.same(name, "var") || html.same(name, "env")
+	return html.same(name, "var") || html.same(name, "env") || html.same(name, "sibling-index") || html.same(name, "sibling-count")
 }

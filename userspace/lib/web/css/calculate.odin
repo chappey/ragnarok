@@ -60,6 +60,7 @@ Sum_Type :: enum u8 {
 	Length, // or a percentage
 	Number,
 	Angle, // in degrees
+	Resolution, // in dots for each pixel
 }
 
 // Pixels and a percentage of something, or one of the other types, whose value is in `px` as well
@@ -84,6 +85,17 @@ angle_unit :: proc "contextless" (name: string) -> f32 {
 	case html.same(name, "grad"): return math.PI / 200
 	case html.same(name, "rad"):  return 1
 	case html.same(name, "turn"): return math.TAU
+	}
+	return 0
+}
+
+// Dots for each pixel in one unit of a resolution, or 0 if it is no such unit. https://www.w3.org/TR/css-values-4/#resolution
+@(private)
+dots_unit :: proc "contextless" (name: string) -> f32 {
+	switch {
+	case html.same(name, "x"), html.same(name, "dppx"): return 1
+	case html.same(name, "dpi"):  return 1.0 / 96
+	case html.same(name, "dpcm"): return 2.54 / 96
 	}
 	return 0
 }
@@ -237,7 +249,7 @@ function_work :: proc "contextless" (c: ^Sheets, function: Math, rounding: Round
 	case .Sign:
 		return {px = f32(math.NAN) if math.is_nan(a) else f32(int(a > 0) - int(a < 0)), type = .Number, ok = true}
 	case .Sin, .Cos, .Tan:
-		if type == .Length {
+		if type != .Number && type != .Angle {
 			return
 		}
 		x := a * math.PI / 180 if type == .Angle else a
@@ -342,7 +354,13 @@ term_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum
 			return {in_pixels(r.c, t.number, unit, s), 0, .Length, true}
 		}
 		if turn := angle_unit(name); turn != 0 {
+			if s.turns {
+				return {0, t.number * turn * 100 / math.TAU, .Length, true}
+			}
 			return {t.number * turn * 180 / math.PI, 0, .Angle, true}
+		}
+		if dots := dots_unit(name); dots != 0 {
+			return {t.number * dots, 0, .Resolution, true}
 		}
 	case .Ident: // https://www.w3.org/TR/css-values-4/#calc-constants
 		word := text_of(r.c, t.text)

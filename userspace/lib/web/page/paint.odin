@@ -453,11 +453,7 @@ ground_picture :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, 
 	r := p.window if s.word[.Background_Attachment] == .Fixed else r // https://www.w3.org/TR/css-backgrounds-3/#the-background-attachment
 	for i := count - 1; i >= 0; i -= 1 {
 		g := &all[i]
-		if g.gradient.count > 0 {
-			tiles_paint(p, to, r, s, g.gradient, g.size, g.place, g.repeat, is_gradient = true)
-		} else if g.url.count > 0 {
-			tiles_paint(p, to, r, s, g.url, g.size, g.place, g.repeat)
-		}
+		tiles_paint(p, to, r, s, g.pick, g.size, g.place, g.repeat)
 	}
 }
 
@@ -466,51 +462,68 @@ ground_picture :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, 
 mask_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style) {
 	rare := css.rare_of(&p.c, s)
 	if color := s.color[.Background_Color]; color >> 24 > 0 {
-		tiles_paint(p, draw.clipped(to, r), r, s, rare.mask, rare.mask_size, css.mask_place(&p.c, s), css.mask_repeat(&p.c, s), color)
+		tiles_paint(p, draw.clipped(to, r), r, s, css.mask_pick(&p.c, s), rare.mask_size, css.mask_place(&p.c, s), css.mask_repeat(&p.c, s), color)
 	}
+}
+
+// The picture at an address in a style, and its own size
+@(private)
+url_picture :: proc "contextless" (p: ^Page, pick: ^css.Pick, size := [2]int{}) -> (from: Picture, own: [2]f32, ok: bool) {
+	if p.pictures == nil || pick.url.count == 0 || pick.density == 0 {
+		return
+	}
+	from = p.pictures(p.user_ptr, {url = css.text_of(&p.c, pick.url), sheet = css.sheet_of(&p.c, pick.url), size = size}) or_return
+	own = [2]f32{f32(from.whole.x), f32(from.whole.y)} * p.c.zoom
+	if from.pixels != nil { // a drawing is as sharp in any size
+		own /= pick.density
+	}
+	return from, own, own.x > 0 && own.y > 0
+}
+
+// Gets something ready to be drawn in that size: a picture, or a gradient, which is in p.gradient then
+@(private)
+pick_open :: proc "contextless" (p: ^Page, s: ^css.Style, pick: ^css.Pick, size: [2]int) -> (from: Picture, is_paint, ok: bool) {
+	if from, _, ok = url_picture(p, pick, size); ok || pick.paint.count == 0 {
+		return from, false, ok && from.pixels != nil
+	}
+	g := css.gradient_read(&p.c, s, pick.paint, {f32(size.x), f32(size.y)}) or_return
+	gradient_table(p, &g)
+	return {}, true, true
 }
 
 // A picture that begins at `r`, as often as it has to be there to fill the clip. With a `tint` only its shape counts.
 @(private)
-tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, url, size: html.Span, place: [2]css.Len, repeat: css.Word, tint := u32(0), is_gradient := false) {
-	size := size
+tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, pick: css.Pick, size: html.Span, place: [2]css.Len, repeat: css.Word, tint := u32(0)) {
+	pick := pick
 	room := [2]f32{f32(r.w), f32(r.h)}
-	ask: Picture_Ask
-	from: Picture
-	ok: bool
 	own := room
-	if !is_gradient {
-		if p.pictures == nil {
+	fades: [css.FADES_MOST]css.Fade
+	fade_count := 0
+	if pick.fade.count > 0 {
+		if fade_count = css.fades_read(&p.c, pick.fade, &fades); fade_count == 0 {
 			return
 		}
-		ask = {url = css.text_of(&p.c, url), sheet = css.sheet_of(&p.c, url)}
-		from, ok = p.pictures(p.user_ptr, ask)
-		if !ok || from.whole.x <= 0 || from.whole.y <= 0 {
-			return
+		own = fades_size(p, fades[:fade_count], room)
+	} else if from, whole, ok := url_picture(p, &pick); ok {
+		own = whole
+		if from.loose { // https://www.w3.org/TR/css-images-3/#default-sizing
+			own *= min(room.x / own.x, room.y / own.y)
 		}
-		own = [2]f32{f32(from.whole.x), f32(from.whole.y)} * p.c.zoom
-	}
-	if from.loose && size.count == 0 { // https://www.w3.org/TR/css-images-3/#default-sizing
-		own *= min(room.x / own.x, room.y / own.y)
+	} else if pick.paint.count == 0 {
+		return
 	}
 	wanted := css.ground_size(&p.c, s, size, room, own)
 	one := [2]int{int(min(wanted.x, 20_000) + 0.5), int(min(wanted.y, 20_000) + 0.5)}
 	if one.x < 1 || one.y < 1 {
 		return
 	}
-	if is_gradient {
-		g := css.gradient_read(&p.c, s, url, {f32(one.x), f32(one.y)}) or_else {}
-		if g.count == 0 {
+	from: Picture
+	is_paint, ok: bool
+	if fade_count == 0 {
+		if from, is_paint, ok = pick_open(p, s, &pick, one); !ok {
 			return
 		}
-		gradient_table(p, &g)
-	} else {
-		ask.size = one
-		if from, ok = p.pictures(p.user_ptr, ask); !ok || from.pixels == nil {
-			return
-		}
-	}
-	at := r
+	}	at := r
 	at.x += int(place.x.px + f32(place.x.part) * f32(r.w - one.x) / 10000)
 	at.y += int(place.y.px + f32(place.y.part) * f32(r.h - one.y) / 10000)
 	across := repeat != .No_Repeat && repeat != .Repeat_Y
@@ -523,8 +536,10 @@ tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: 
 	at.y = first(at.y, into.clip.y, one.y) if down else at.y
 	for top := at.y; top < into.clip.y + into.clip.h; top += one.y {
 		for left := at.x; left < into.clip.x + into.clip.w; left += one.x {
-			if is_gradient {
-				gradient_paint(p, into, {left, top, one.x, one.y})
+			if fade_count > 0 {
+				fades_paint(p, into, {left, top, one.x, one.y}, s, fades[:fade_count])
+			} else if is_paint {
+				gradient_paint(p, into, {left, top, one.x, one.y}, tint)
 			} else {
 				picture_draw(into, {left, top, one.x, one.y}, from, tint)
 			}
@@ -554,28 +569,32 @@ picture_draw :: proc "contextless" (to: draw.Surface, r: draw.Rect, from: draw.S
 		}
 		return
 	}
-	// Each pixel is the average of those that it stands for.
 	for row in seen.y ..< seen.y + seen.h {
-		y0 := (row - r.y) * from.height / r.h
-		y1 := clamp((row - r.y + 1) * from.height / r.h, y0 + 1, y0 + 8)
-		for column in seen.x ..< seen.x + seen.w {
-			x0 := (column - r.x) * from.width / r.w
-			x1 := clamp((column - r.x + 1) * from.width / r.w, x0 + 1, x0 + 8)
-			sum: [4]u32
-			for sy in y0 ..< min(y1, from.height) {
-				for c in from.pixels[sy * from.pitch + x0:][:min(x1, from.width) - x0] {
-					alpha := c >> 24
-					sum += {(c >> 16 & 255) * alpha, (c >> 8 & 255) * alpha, (c & 255) * alpha, alpha}
-				}
-			}
-			if sum[3] > 0 {
-				count := u32((min(y1, from.height) - y0) * (min(x1, from.width) - x0))
-				mixed := (sum[3] / count) << 24 | (sum[0] / sum[3]) << 16 | (sum[1] / sum[3]) << 8 | sum[2] / sum[3]
-				pixel := &to.pixels[row * to.pitch + column]
-				pixel^ = over(pixel^, mixed if tint == 0 else tinted(mixed, tint))
-			}
+		for &pixel, i in to.pixels[row * to.pitch + seen.x:][:seen.w] {
+			mixed := picture_at(from, r, seen.x + i, row)
+			pixel = over(pixel, mixed if tint == 0 else tinted(mixed, tint))
 		}
 	}
+}
+
+// The color of a picture drawn in `r` at one of its pixels: the average of those that it stands for
+@(private)
+picture_at :: #force_inline proc "contextless" (from: draw.Surface, r: draw.Rect, x, y: int) -> u32 {
+	y0 := (y - r.y) * from.height / r.h
+	y1 := min(clamp((y - r.y + 1) * from.height / r.h, y0 + 1, y0 + 8), from.height)
+	x0 := (x - r.x) * from.width / r.w
+	x1 := min(clamp((x - r.x + 1) * from.width / r.w, x0 + 1, x0 + 8), from.width)
+	sum: [4]u32
+	for row in y0 ..< y1 {
+		for c in from.pixels[row * from.pitch + x0:][:x1 - x0] {
+			alpha := c >> 24
+			sum += {(c >> 16 & 255) * alpha, (c >> 8 & 255) * alpha, (c & 255) * alpha, alpha}
+		}
+	}
+	if sum[3] == 0 {
+		return 0
+	}
+	return (sum[3] / u32((y1 - y0) * (x1 - x0))) << 24 | (sum[0] / sum[3]) << 16 | (sum[1] / sum[3]) << 8 | sum[2] / sum[3]
 }
 
 // The color of `tint`, as solid as both together
@@ -590,6 +609,41 @@ over :: #force_inline proc "contextless" (below, above: u32) -> u32 {
 	return above & 0xFFFFFF if alpha == 255 else below if alpha == 0 else draw.blend_plain(below, above & 0xFFFFFF, alpha)
 }
 
+// What an element shows, also if it is one of those that name a picture without being an <img>
+@(private)
+node_picture :: proc "contextless" (p: ^Page, ask: Picture_Ask) -> (from: Picture, ok: bool) {
+	if p.pictures == nil {
+		return
+	}
+	if from, ok = p.pictures(p.user_ptr, ask); ok {
+		return
+	}
+	name: string
+	#partial switch p.d.nodes[ask.node].tag {
+	case .Img: // the program may only know its `src`
+		if _, several := html.attr(&p.d, ask.node, "srcset"); !several {
+			return
+		}
+		reference, density := source_find(p, ask.node) or_return
+		if from, ok = p.pictures(p.user_ptr, {url = reference, size = ask.size, color = ask.color}); ok && density > 0 {
+			from.whole = {max(int(f32(from.whole.x) / density + 0.5), 1), max(int(f32(from.whole.y) / density + 0.5), 1)}
+		}
+		return
+	case .Embed:  name = "src"
+	case .Object: name = "data"
+	case .Video:  name = "poster" // until there is something of the video
+	case: return
+	}
+	if type, has_type := html.attr(&p.d, ask.node, "type"); has_type && name != "poster" && !css.source_type_fits(type) {
+		return
+	}
+	reference := html.attr(&p.d, ask.node, name) or_return
+	if reference == "" {
+		return
+	}
+	return p.pictures(p.user_ptr, {url = reference, size = ask.size, color = ask.color})
+}
+
 @(private)
 picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, node: Id) {
 	if r.w <= 0 || r.h <= 0 {
@@ -598,14 +652,14 @@ picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 	if p.pictures != nil {
 		ask := Picture_Ask{node = node, size = {r.w, r.h}, color = s.color[.Color]}
 		at := r
-		if css.rare_of(&p.c, s).fit.count > 0 {
-			if own, known := p.pictures(p.user_ptr, {node = node}); known && own.whole.x > 0 {
-				from, size := css.object_place(&p.c, s, {f32(r.w), f32(r.h)}, [2]f32{f32(own.whole.x), f32(own.whole.y)} * p.c.zoom)
+		if rare := css.rare_of(&p.c, s); rare.fit.count > 0 || rare.fit_at.count > 0 {
+			if own, known := node_picture(p, {node = node}); known && own.whole.x > 0 {
+				from, size := css.object_place(&p.c, s, {f32(r.w), f32(r.h)}, [2]f32{f32(own.whole.x), f32(own.whole.y)} * p.c.zoom, own.loose)
 				at = {r.x + int(from.x), r.y + int(from.y), clamp(int(size.x + 0.5), 1, 20_000), clamp(int(size.y + 0.5), 1, 20_000)}
 				ask.size = {at.w, at.h}
 			}
 		}
-		if from, ok := p.pictures(p.user_ptr, ask); ok && from.pixels != nil {
+		if from, ok := node_picture(p, ask); ok && from.pixels != nil {
 			if !is_rounded(s) {
 				picture_draw(draw.clipped(to, r), at, from)
 				return

@@ -77,7 +77,7 @@ origin_of :: proc "contextless" (c: ^Sheets, s: ^Style, w, h: f32) -> (at: [2]f3
 	pieces: [PIECES_MOST]Piece
 	if r.origin.count > 0 {
 		if count, ok := pieces_read(c, int(r.origin.at), int(r.origin.at + r.origin.count), &sizes, &pieces); ok {
-			if both, fits := position_take(pieces[:min(count, 2)]); fits {
+			if both, fits := position_take(c, pieces[:min(count, 2)], &sizes); fits {
 				for i in 0 ..< 2 {
 					l := length_make(c, &both[i], &sizes)
 					at[i] = l.px + f32(l.part) * (w if i == 0 else h) / 10000
@@ -104,7 +104,7 @@ move_read :: proc "contextless" (c: ^Sheets, property: Property, from, to: int) 
 	case:
 		pieces: [PIECES_MOST]Piece
 		count := pieces_read(c, from, to, &sizes, &pieces) or_return
-		position_take(pieces[:min(count, 2)]) or_return
+		position_take(c, pieces[:min(count, 2)], &sizes) or_return
 	}
 	put(c, property, {kind = .Text, span = s})
 	return true

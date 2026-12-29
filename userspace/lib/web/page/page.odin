@@ -63,7 +63,7 @@ Page :: struct {
 	text_ground: Text_Ground,
 	window:   draw.Rect, // what is drawn into
 	gradient: css.Gradient, // the one in `table`
-	gradient_solid: bool,
+	gradient_sharp: bool, // it changes faster than the steps of the table, which is not used then
 	table_from, table_step: f32,
 	table:    [TABLE_MOST]u32,
 	places_due: bool, // an attribute changed that the layout reads
@@ -269,10 +269,7 @@ picture_size :: proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, l
 		size := svg_box(p, node) or_return
 		return size.x, size.y, true, true
 	}
-	if p.pictures == nil {
-		return
-	}
-	s := p.pictures(p.user_ptr, {node = node}) or_return
+	s := node_picture(p, {node = node}) or_return
 	return f32(s.whole.x) * p.c.zoom, f32(s.whole.y) * p.c.zoom, s.loose, s.whole.x > 0 && s.whole.y > 0
 }
 

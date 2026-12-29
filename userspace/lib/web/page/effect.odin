@@ -207,17 +207,25 @@ gradient_table :: proc "contextless" (p: ^Page, g: ^css.Gradient) {
 		from, to = min(g.stops[0].at, 0), max(g.stops[g.count - 1].at, 1)
 	}
 	p.table_from, p.table_step = from, (to - from) / (TABLE_MOST - 1)
+	p.gradient_sharp = g.count > 1 && to - from > 2
+	for stop, i in g.stops[:g.count] {
+		p.gradient_sharp |= i > 0 && stop.at - g.stops[i - 1].at < p.table_step && stop.color != g.stops[i - 1].color
+	}
+	if p.gradient_sharp {
+		return
+	}
 	once := g^
 	once.repeats = false
-	p.gradient_solid = true
 	for &color, i in p.table {
 		color = css.gradient_color(&once, from + f32(i) * p.table_step)
-		p.gradient_solid &= color >> 24 == 255
 	}
 }
 
 @(private)
 table_color :: #force_inline proc "contextless" (p: ^Page, at: f32) -> u32 {
+	if p.gradient_sharp {
+		return css.gradient_color(&p.gradient, at)
+	}
 	step := (at - p.table_from) / p.table_step
 	if p.gradient.repeats {
 		step = math.wrap(step, f32(TABLE_MOST - 1))
@@ -229,6 +237,10 @@ table_color :: #force_inline proc "contextless" (p: ^Page, at: f32) -> u32 {
 @(private)
 gradient_at :: #force_inline proc "contextless" (g: ^css.Gradient, x, y: int) -> f32 {
 	at := [2]f32{f32(x) + 0.5, f32(y) + 0.5}
+	if g.conic { // https://www.w3.org/TR/css-images-4/#conic-gradients
+		d := at - g.center
+		return math.wrap(math.atan2(d.x, -d.y) / math.TAU - g.start, 1)
+	}
 	if g.radial {
 		d := (at - g.center) * g.way
 		return math.sqrt(d.x * d.x + d.y * d.y)
@@ -237,13 +249,14 @@ gradient_at :: #force_inline proc "contextless" (g: ^css.Gradient, x, y: int) ->
 }
 
 @(private)
-gradient_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect) {
+gradient_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, tint := u32(0)) {
 	seen := draw.intersect(r, to.clip)
 	g := &p.gradient
 	for y in seen.y ..< seen.y + seen.h {
 		row := to.pixels[y * to.pitch + seen.x:][:max(seen.w, 0)]
-		if !g.radial && abs(g.way.x) * f32(r.w) < p.table_step / 2 { // the whole row is of one color
+		if !g.radial && !g.conic && abs(g.way.x) * f32(r.w) < p.table_step / 2 { // the whole row is of one color
 			color := table_color(p, gradient_at(g, 0, y - r.y))
+			color = color if tint == 0 else tinted(color, tint)
 			for &pixel in row {
 				pixel = over(pixel, color)
 			}
@@ -251,7 +264,7 @@ gradient_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect) 
 		}
 		for &pixel, i in row {
 			color := table_color(p, gradient_at(g, seen.x + i - r.x, y - r.y))
-			pixel = color & 0xFFFFFF if p.gradient_solid else over(pixel, color)
+			pixel = over(pixel, color if tint == 0 else tinted(color, tint))
 		}
 	}
 }
@@ -274,8 +287,8 @@ text_ground_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rec
 	}
 	all: [css.GROUNDS_MOST]css.Ground
 	has := false
-	if css.grounds_of(&p.c, ground.style, &all) > 0 && all[0].gradient.count > 0 {
-		if g, ok := css.gradient_read(&p.c, ground.style, all[0].gradient, {f32(ground.rect.w), f32(ground.rect.h)}); ok {
+	if css.grounds_of(&p.c, ground.style, &all) > 0 && all[0].paint.count > 0 {
+		if g, ok := css.gradient_read(&p.c, ground.style, all[0].paint, {f32(ground.rect.w), f32(ground.rect.h)}); ok {
 			gradient_table(p, &g)
 			has = true
 		}

@@ -110,7 +110,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	c.style_count = 1
 	c.rares[0], c.rare_count = {}, 1
 	c.root_size = 16 * c.zoom
-	c.has_letters, c.has_anchored = false, false
+	c.has_letters, c.has_anchored, c.has_places = false, false, false
 	c.scopes[0] = {}
 	for &q in c.queries[:c.query_count] {
 		q.seen = 0
@@ -168,7 +168,7 @@ style_of :: #force_inline proc "contextless" (c: ^Sheets, id: Id) -> ^Style {
 @(private)
 style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	d := c.d
-	c.steps = 0
+	c.steps, c.made_for = 0, id
 	n := &d.nodes[id]
 	names_note(c, id)
 	f := Finder{id = id}
@@ -469,7 +469,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	s := &c.styles[made]
 	from := &c.styles[above]
 	// The size of the font first: other lengths can depend on it.
-	sizes := Sizes{from.size, c.root_size, line_for(from), s.near, from.color[.Color], nil, from.family, nil}
+	sizes := Sizes{from.size, c.root_size, line_for(from), s.near, from.color[.Color], nil, from.family, nil, false}
 	if id != 0 && id == c.d.html {
 		sizes.root = 16 * c.zoom
 	}
@@ -1076,6 +1076,13 @@ replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, is_own: bool, d
 		}
 		is_env := html.same(text_of(c, t.text), "env")
 		piece_add(c, from, int(t.at), most) or_return
+		if place, is_place := place_among(c, text_of(c, t.text)); is_place {
+			if next_solid(&r).kind != .Close || !digits_add(c, place, most) {
+				return false
+			}
+			from = r.at
+			continue
+		}
 		name := next_solid(&r)
 		comma := next_solid(&r)
 		fall_from, fall_to := r.at, r.at
@@ -1105,6 +1112,42 @@ replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, is_own: bool, d
 		replaced(c, span(fall_from, fall_to), scope, is_own, depth + 1, most) or_return
 	}
 	return piece_add(c, from, r.end, most)
+}
+
+// The place of the element whose style is made among those beside it, or how many they are.
+// https://www.w3.org/TR/css-values-5/#tree-counting
+@(private = "file")
+place_among :: proc "contextless" (c: ^Sheets, name: string) -> (place: int, ok: bool) {
+	is_count := html.same(name, "sibling-count")
+	if !is_count && !html.same(name, "sibling-index") {
+		return
+	}
+	c.has_places = true
+	place = 1
+	for at := element_before(c, c.made_for); at != 0; at = element_before(c, at) {
+		place += 1
+	}
+	if is_count {
+		for at := element_after(c, c.made_for); at != 0; at = element_after(c, at) {
+			place += 1
+		}
+	}
+	return place, true
+}
+
+@(private = "file")
+digits_add :: proc "contextless" (c: ^Sheets, number, most: int) -> bool {
+	digits: [20]u8
+	at := len(digits)
+	for left := number; left > 0 || at == len(digits); left /= 10 {
+		at -= 1
+		digits[at] = '0' + u8(left % 10)
+	}
+	if c.used + len(digits) > min(most, len(c.bytes)) {
+		return false
+	}
+	c.used += copy(c.bytes[c.used:], digits[at:])
+	return true
 }
 
 // What a window can cover of a page. Here that is nothing, and nothing else is known.

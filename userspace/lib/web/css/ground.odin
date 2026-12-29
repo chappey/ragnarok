@@ -10,7 +10,8 @@ import "lib:web/html"
 // One of several, of `background` or `mask`
 @(private)
 Ground_Layer :: struct {
-	url, gradient, at, size, repeat, origin, clip: Span,
+	using pick: Pick,
+	at, size, repeat, origin, clip: Span,
 }
 
 @(private)
@@ -32,7 +33,7 @@ ground_layer :: proc "contextless" (c: ^Sheets, from, to: int) -> (layer: Ground
 		t := next_solid(&r)
 		#partial switch t.kind {
 		case .End, .Comma: return
-		case .Url: layer.url = t.text
+		case .Url: layer.pick, _ = pick_read(&r, &t)
 		case .Delim: sized |= t.char == '/'
 		case .Ident:
 			#partial switch word_find(text_of(c, t.text)) {
@@ -46,12 +47,14 @@ ground_layer :: proc "contextless" (c: ^Sheets, from, to: int) -> (layer: Ground
 		case .Number, .Percent, .Dimension: widen(&layer.size if sized else &layer.at, int(t.at), r.at)
 		case .Function:
 			name := text_of(c, t.text)
-			is_size := math_is(name)
-			block_skip(&r)
-			if gradient_is(name) {
-				layer.gradient = span(int(t.text.at), r.at)
+			inside := r.at
+			if pick, is_picture := pick_read(&r, &t); is_picture {
+				layer.pick = pick
+				continue
 			}
-			if is_size {
+			r.at = inside
+			block_skip(&r)
+			if math_is(name) {
 				widen(&layer.size if sized else &layer.at, int(t.at), r.at)
 			}
 		}
@@ -65,7 +68,7 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 	}
 	if short == .Mask || property == of_other(.Mask) {
 		layer := ground_layer(c, from, to)
-		text(c, .Mask, layer.url)
+		text(c, .Mask, layer.url if layer.url.count > 0 else layer.paint)
 		if short == .Mask {
 			text(c, .Mask_Size, layer.size)
 			text(c, .Mask_Position, layer.at)
@@ -127,7 +130,7 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 
 @(private)
 sizes_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> Sizes {
-	return {s.size, c.root_size, line_for(s), s.near, s.color[.Color], nil, s.family, nil}
+	return {s.size, c.root_size, line_for(s), s.near, s.color[.Color], nil, s.family, nil, false}
 }
 
 // The boxes that the pictures behind an element begin at, and that they and its color end at: Border_Box, Padding_Box or
@@ -180,12 +183,22 @@ mask_place :: proc "contextless" (c: ^Sheets, s: ^Style) -> (place: [2]Len) {
 	sizes := sizes_of(c, s)
 	if text.count > 0 {
 		if count, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces); ok {
-			if both, fits := position_take(pieces[:count]); fits {
+			if both, fits := position_take(c, pieces[:count], &sizes); fits {
 				return {length_make(c, &both[0], &sizes), length_make(c, &both[1], &sizes)}
 			}
 		}
 	}
 	return
+}
+
+// The picture of a mask: the text of a gradient, or else an address
+mask_pick :: proc "contextless" (c: ^Sheets, s: ^Style) -> Pick {
+	text := rare_of(c, s).mask
+	r := Reader{c, int(text.at), int(text.at + text.count)}
+	if t := next_solid(&r); t.kind == .Function && picture_is(text_of(c, t.text)) {
+		return {paint = text, density = 1}
+	}
+	return {url = text, density = 1}
 }
 
 mask_repeat :: proc "contextless" (c: ^Sheets, s: ^Style) -> Word {

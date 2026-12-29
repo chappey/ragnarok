@@ -7,14 +7,13 @@ import "lib:web/html"
 /*
 What makes boxes shine: gradients, shadows, and pictures that fit.
 
-https://www.w3.org/TR/css-images-3/ https://www.w3.org/TR/css-backgrounds-3/
-Left out: conic-gradient().
+https://www.w3.org/TR/css-images-4/ https://www.w3.org/TR/css-backgrounds-3/
 */
 
 GROUNDS_MOST :: 8 // our choice
 
 Ground :: struct {
-	url, gradient: Span, // one of them, or none
+	using pick: Pick,
 	place:  [2]Len,
 	size:   Span, // for ground_size
 	repeat: Word,
@@ -29,7 +28,7 @@ grounds_of :: proc "contextless" (c: ^Sheets, s: ^Style, all: ^[GROUNDS_MOST]Gro
 	r := Reader{c, int(text.at), int(text.at + text.count)}
 	from := r.at
 	if !has_fold(text_of(c, text), "(") { // the address in an old attribute
-		all[0] = {url = text, repeat = .Repeat}
+		all[0] = {pick = {url = text, density = 1}, repeat = .Repeat}
 		return 1
 	}
 	for {
@@ -42,7 +41,7 @@ grounds_of :: proc "contextless" (c: ^Sheets, s: ^Style, all: ^[GROUNDS_MOST]Gro
 			continue
 		}
 		layer := ground_layer(c, from, int(t.at) if t.kind == .Comma else int(text.at + text.count))
-		g := Ground{url = layer.url, gradient = layer.gradient, size = layer.size, repeat = s.word[.Background_Repeat]}
+		g := Ground{pick = layer.pick, size = layer.size, repeat = s.word[.Background_Repeat]}
 		g.place = {s.length[.Background_X], s.length[.Background_Y]}
 		if g.size.count == 0 {
 			g.size = rare_of(c, s).ground_size
@@ -70,7 +69,7 @@ place_of :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span) -> (place: [2
 	pieces: [PIECES_MOST]Piece
 	sizes := sizes_of(c, s)
 	if count, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces); ok {
-		if both, fits := position_take(pieces[:count]); fits {
+		if both, fits := position_take(c, pieces[:count], &sizes); fits {
 			return {length_make(c, &both[0], &sizes), length_make(c, &both[1], &sizes)}
 		}
 	}
@@ -89,18 +88,21 @@ is_text_ground :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
 
 // -- Gradients --
 
-GRADIENT_STOPS :: 24 // our choice: that a page has
+GRADIENT_STOPS :: 32 // our choice: that a page has, with the hints between them
 @(private)
-SPACE_STOPS :: 48 // our choice: with those that stand in for the way between two colors in another space
+SPACE_STEPS :: 256 // our choice: of the way between two colors in another space, for all of them together
+@(private)
+SPACE_STOPS :: SPACE_STEPS + 2 * GRADIENT_STOPS
 
 Stop :: struct {
 	at:    f32, // 0 is the start of the gradient, and 1 its end
 	color: u32,
 }
 
-// At p it is as far as `dot(p, way) + start`, or if it is radial, the length of `(p - center) * way`
+// At p it is as far as `dot(p, way) + start`, or if it is radial, the length of `(p - center) * way`. A conic one goes
+// around the center, from the top to the right, and `start` is the part of a turn at which it begins.
 Gradient :: struct {
-	radial, repeats: bool,
+	radial, conic, repeats: bool,
 	way, center: [2]f32,
 	start: f32,
 	stops: [SPACE_STOPS]Stop,
@@ -109,8 +111,8 @@ Gradient :: struct {
 
 @(private)
 gradient_is :: proc "contextless" (name: string) -> bool {
-	return html.same(name, "linear-gradient") || html.same(name, "radial-gradient") ||
-		html.same(name, "repeating-linear-gradient") || html.same(name, "repeating-radial-gradient")
+	kind := name[10:] if len(name) > 10 && html.same(name[:10], "repeating-") else name
+	return html.same(kind, "linear-gradient") || html.same(kind, "radial-gradient") || html.same(kind, "conic-gradient")
 }
 
 @(private)
@@ -122,18 +124,28 @@ Extent :: enum u8 {
 	Given,
 }
 
-// Reads one for a box of that size. https://www.w3.org/TR/css-images-3/#gradients
+// Reads one for a box of that size. A color, alone or in image(), is one that is the same everywhere.
+// https://www.w3.org/TR/css-images-4/#gradients
 gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2]f32) -> (g: Gradient, ok: bool) {
 	w, h := max(size.x, 1), max(size.y, 1)
 	r := Reader{c, int(text.at), int(text.at + text.count)}
 	head := next_solid(&r)
-	if head.kind != .Function {
-		return
-	}
-	name := text_of(c, head.text)
-	g.radial = html.same(name, "radial-gradient") || html.same(name, "repeating-radial-gradient")
-	g.repeats = len(name) > 10 && html.same(name[:10], "repeating-")
+	name := text_of(c, head.text) if head.kind == .Function else ""
 	sizes := sizes_of(c, s)
+	if !gradient_is(name) {
+		if html.same(name, "image") {
+			if head = next_solid(&r); head.kind == .Url || head.kind == .String {
+				next_solid(&r) // the comma
+				head = next_solid(&r)
+			}
+		}
+		g.stops[0].color, g.count = color_of(tint_read(&r, &head, &sizes) or_return), 1
+		return g, true
+	}
+	g.repeats = len(name) > 10 && html.same(name[:10], "repeating-")
+	kind := name[10:] if g.repeats else name
+	g.radial, g.conic = html.same(kind, "radial-gradient"), html.same(kind, "conic-gradient")
+	sizes.turns = g.conic
 	way := [2]f32{0, 1}
 	center := [2]f32{w / 2, h / 2}
 	how := Blend{}
@@ -152,7 +164,7 @@ gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2
 		case .Comma: break loop
 		case .Dimension:
 			turn := angle_unit(text_of(c, t.text))
-			if !g.radial && turn != 0 {
+			if !g.radial && !g.conic && turn != 0 {
 				sine, cosine := math.sincos(clamp(t.number, -1e6, 1e6) * turn)
 				way = {sine, -cosine}
 			} else if unit, known := unit_find(text_of(c, t.text)); g.radial && known && radius_count < 2 {
@@ -164,7 +176,7 @@ gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2
 		case .Function: // an angle, or else a color
 			before := ahead
 			sum: Sum
-			if function := text_of(c, t.text); math_is(function) && !g.radial {
+			if function := text_of(c, t.text); math_is(function) && !g.radial && !g.conic {
 				sum = function_read(&ahead, &sizes, function, 0)
 			}
 			if !sum.ok || sum.type != .Angle {
@@ -180,13 +192,16 @@ gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2
 			radius[radius_count] = t.number / 100 * (w if radius_count == 0 else h)
 			radius_count += 1
 		case .Number:
-			if t.number != 0 || g.radial {
+			if t.number != 0 || g.radial || g.conic {
 				return
 			}
 			way = {0, -1}
 		case .Ident:
 			word := text_of(c, t.text)
 			switch {
+			case g.conic && html.same(word, "from"):
+				t = next_solid(&ahead)
+				g.start = stop_place(&ahead, &t, &sizes, 0) or_return
 			case html.same(word, "to"):
 				way = {}
 			case html.same(word, "left"):   way.x = -1
@@ -229,7 +244,9 @@ gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2
 		// The loop stopped behind the comma
 		from = ahead.at
 	}
-	if g.radial {
+	if g.conic {
+		g.center = center
+	} else if g.radial {
 		near := [2]f32{min(abs(center.x), abs(w - center.x)), min(abs(center.y), abs(h - center.y))}
 		far := [2]f32{max(abs(center.x), abs(w - center.x)), max(abs(center.y), abs(h - center.y))}
 		// https://www.w3.org/TR/css-images-3/#radial-gradients
@@ -266,98 +283,186 @@ gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2
 	if end <= from || c.bytes[end] != ')' {
 		return
 	}
-	pieces: [PIECES_MOST]Piece
-	count := pieces_read(c, from, end, &sizes, &pieces) or_return
-	UNSAID :: f32(-1e9)
-	color := u32(0)
-	has_color := false
-	for i in 0 ..< count {
-		d := &pieces[i].d
-		fresh := pieces[i].comma || i == 0
-		#partial switch d.kind {
-		case .Color, .Current:
-			color, has_color = d.color if d.kind == .Color else s.color[.Color], true
-			if d.unit == .Q && !has_space {
+	marks: [GRADIENT_STOPS]Mark
+	count := 0
+	tint: Tint
+	has_color, is_placed := false, false
+	r = {c, from, end}
+	for {
+		t := next_solid(&r)
+		#partial switch t.kind {
+		case .Comma, .End:
+			if has_color && !is_placed && count < len(marks) {
+				marks[count] = {UNSAID, tint, false}
+				count += 1
+			}
+			has_color, is_placed = false, false
+			if t.kind == .End {
+				if count == 0 {
+					return
+				}
+				marks_place(marks[:count])
+				stops_make(&g, marks[:count], how)
+				return g, g.count > 0
+			}
+			continue
+		case .Number, .Percent, .Dimension:
+		case:
+			if t.kind == .Function && math_is(text_of(c, t.text)) {
+				break
+			}
+			if has_color {
+				return
+			}
+			tint, has_color = tint_read(&r, &t, &sizes) or_return, true
+			if (tint.modern || tint.missing != {}) && !has_space {
 				how, has_space = {space = .Oklab}, true
 			}
-			if i + 1 < count && !pieces[i + 1].comma {
-				continue // its place comes next
+			continue
+		}
+		at := stop_place(&r, &t, &sizes, radius.x) or_return
+		if count < len(marks) {
+			marks[count] = {at, tint, !has_color}
+			count += 1
+		}
+		is_placed = true
+	}
+}
+
+@(private = "file")
+UNSAID :: f32(-1e30)
+
+// A color of a gradient as the page has it, or a hint where the middle between two of them is
+@(private = "file")
+Mark :: struct {
+	at:      f32, // as in a Stop, or UNSAID
+	tint:    Tint,
+	is_hint: bool,
+}
+
+// Where a color is, of a gradient that is so long, or of a conic one, for which sizes.turns is set
+@(private = "file")
+stop_place :: proc "contextless" (r: ^Reader, t: ^Token, sizes: ^Sizes, long: f32) -> (at: f32, ok: bool) {
+	#partial switch t.kind {
+	case .Number:  return 0, t.number == 0
+	case .Percent: return t.number / 100, true
+	case .Dimension:
+		name := text_of(r.c, t.text)
+		if sizes.turns {
+			turn := angle_unit(name)
+			return t.number * turn / math.TAU, turn != 0
+		}
+		unit := unit_find(name) or_return
+		return in_pixels(r.c, t.number, unit, sizes) / long, true
+	case .Function:
+		name := text_of(r.c, t.text)
+		if !math_is(name) {
+			return
+		}
+		sum := function_read(r, sizes, name, 0)
+		#partial switch sum.type {
+		case .Angle: return sum.px / 360, sum.ok && sizes.turns // that of a function like atan()
+		case .Length:
+			if sizes.turns {
+				return sum.percent / 100, sum.ok && sum.px == 0
 			}
-			if g.count < GRADIENT_STOPS {
-				g.stops[g.count] = {UNSAID, color}
-				g.count += 1
-			}
-		case .Length, .Percent, .Number:
-			if fresh || !has_color || g.count == GRADIENT_STOPS {
-				continue // a hint for the middle
-			}
-			g.stops[g.count] = {of_side(length_make(c, d, &sizes), radius.x) / radius.x, color}
-			g.count += 1
-		case: return
+			return sum.px / long + sum.percent / 100, sum.ok
 		}
 	}
-	if g.count < 1 {
-		return
+	return
+}
+
+// Gives a place to those that have none. https://www.w3.org/TR/css-images-4/#color-stop-fixup
+@(private = "file")
+marks_place :: proc "contextless" (marks: []Mark) {
+	last := len(marks) - 1
+	if marks[0].at == UNSAID {
+		marks[0].at = 0
 	}
-	// https://www.w3.org/TR/css-images-3/#color-stop-fixup
-	stops := g.stops[:g.count]
-	if stops[0].at == UNSAID {
-		stops[0].at = 0
+	if marks[last].at == UNSAID {
+		marks[last].at = 1
 	}
-	if stops[g.count - 1].at == UNSAID {
-		stops[g.count - 1].at = 1
-	}
-	most := stops[0].at
-	for &stop in stops {
-		if stop.at != UNSAID {
-			most = max(most, stop.at)
-			stop.at = most
+	most := marks[0].at
+	for &mark in marks {
+		if mark.at != UNSAID {
+			most = max(most, mark.at)
+			mark.at = most
 		}
 	}
-	for i := 1; i < g.count; i += 1 {
-		if stops[i].at != UNSAID {
+	for i in 1 ..< len(marks) {
+		if marks[i].at != UNSAID {
 			continue
 		}
 		next_at := i
-		for stops[next_at].at == UNSAID {
+		for marks[next_at].at == UNSAID {
 			next_at += 1
 		}
-		step := (stops[next_at].at - stops[i - 1].at) / f32(next_at - i + 1)
+		step := (marks[next_at].at - marks[i - 1].at) / f32(next_at - i + 1)
 		for k in i ..< next_at {
-			stops[k].at = stops[k - 1].at + step
+			marks[k].at = marks[k - 1].at + step
 		}
 	}
-	if how.space != .Srgb {
-		stops_bend(&g, how)
-	}
-	return g, true
 }
 
-// Puts colors between those of a gradient that is mixed in another space, near enough to each other to go straight from
-// one to the next. https://www.w3.org/TR/css-images-4/#coloring-gradient-line
+// Between two colors that are mixed in another space or have a hint, there are others near enough to each other to go
+// straight from one to the next. https://www.w3.org/TR/css-images-4/#coloring-gradient-line
 @(private = "file")
-stops_bend :: proc "contextless" (g: ^Gradient, how: Blend) {
-	if g.count < 2 {
-		return
-	}
-	own := g.stops
-	count := g.count
-	steps := (SPACE_STOPS - 1) / (count - 1)
-	steps -= steps % 2 if steps > 1 else 0 // so that the middle is right
-	g.count = 0
-	for i in 0 ..< count - 1 {
-		a, b := own[i], own[i + 1]
-		from, to := tint_of(a.color), tint_of(b.color)
-		for k in 0 ..< (steps if b.at > a.at else 1) {
-			part := f32(k) / f32(steps)
-			g.stops[g.count] = {math.lerp(a.at, b.at, part), a.color if k == 0 else color_of(tints_mix(from, to, part, how))}
+stops_make :: proc "contextless" (g: ^Gradient, marks: []Mark, how: Blend) {
+	add :: proc "contextless" (g: ^Gradient, at: f32, tint: Tint) {
+		one := Stop{at, color_of(tint)}
+		if g.count < len(g.stops) && (g.count == 0 || g.stops[g.count - 1] != one) {
+			g.stops[g.count] = one
 			g.count += 1
 		}
 	}
-	g.stops[g.count] = own[count - 1]
-	g.count += 1
+	colors, ways := 0, 0
+	from := marks[0].at
+	for mark in marks {
+		if !mark.is_hint {
+			colors += 1
+			ways += int(mark.at > from)
+			from = mark.at
+		}
+	}
+	if marks[0].is_hint || marks[len(marks) - 1].is_hint {
+		return
+	}
+	if colors == 1 {
+		add(g, marks[0].at, marks[0].tint)
+		return
+	}
+	steps := SPACE_STEPS // halved, so that what is written with more colors has its steps at the same places
+	for steps * ways > SPACE_STEPS {
+		steps /= 2
+	}
+	for i := 0; i < len(marks) - 1; {
+		a := &marks[i]
+		hint := f32(0.5)
+		i += 1
+		if marks[i].is_hint {
+			hint = clamp((marks[i].at - a.at) / max(marks[i + 1].at - a.at, 1e-9), 0, 1)
+			i += 1
+			if marks[i].is_hint {
+				g.count = 0
+				return
+			}
+		}
+		b := &marks[i]
+		add(g, a.at, tints_mix(a.tint, b.tint, 0, how)) // which can have parts from the other one
+		if b.at > a.at {
+			if hint == 0 || hint == 1 {
+				add(g, a.at if hint == 0 else b.at, b.tint if hint == 0 else a.tint)
+			} else if hint != 0.5 || how.space != .Srgb {
+				power := math.log(f32(0.5)) / math.log(hint) // https://www.w3.org/TR/css-images-4/#color-stop-syntax
+				for k in 1 ..< steps {
+					part := f32(k) / f32(steps)
+					add(g, math.lerp(a.at, b.at, part), tints_mix(a.tint, b.tint, part if hint == 0.5 else math.pow(part, power), how))
+				}
+			}
+		}
+		add(g, b.at, tints_mix(a.tint, b.tint, 1, how))
+	}
 }
-
 // The color there, mixed as if it lay on what is behind it. https://www.w3.org/TR/css-images-3/#color-stop-syntax
 gradient_color :: proc "contextless" (g: ^Gradient, at: f32) -> u32 {
 	stops := g.stops[:g.count]
@@ -365,22 +470,30 @@ gradient_color :: proc "contextless" (g: ^Gradient, at: f32) -> u32 {
 	at := at
 	if g.repeats {
 		first := stops[0].at
-		if long := stops[last].at - first; long > 1e-4 {
-			at = first + math.wrap(at - first, long)
+		long := stops[last].at - first
+		if long < 1e-6 { // https://www.w3.org/TR/css-images-4/#repeating-gradients
+			return stops[last].color
 		}
+		at = first + math.wrap(at - first, long)
 	}
 	if at <= stops[0].at {
 		return stops[0].color
 	}
-	for i in 1 ..= last {
-		if at < stops[i].at {
-			a, b := stops[i - 1], stops[i]
-			return colors_mix(a.color, b.color, (at - a.at) / (b.at - a.at))
+	from, to := 0, g.count // the first one that is behind it
+	for from < to {
+		middle := (from + to) / 2
+		if stops[middle].at <= at {
+			from = middle + 1
+		} else {
+			to = middle
 		}
 	}
-	return stops[last].color
+	if from > last {
+		return stops[last].color
+	}
+	a, b := stops[from - 1], stops[from]
+	return colors_mix(a.color, b.color, (at - a.at) / (b.at - a.at))
 }
-
 // -- Shadows: https://www.w3.org/TR/css-backgrounds-3/#box-shadow --
 
 SHADOWS_MOST :: 8 // our choice
@@ -454,8 +567,8 @@ shadow_reach :: proc "contextless" (c: ^Sheets, s: ^Style, of_text := false) -> 
 
 // -- Pictures: https://www.w3.org/TR/css-images-3/#the-object-fit --
 
-// Where a picture lies in its box, which cuts it off
-object_place :: proc "contextless" (c: ^Sheets, s: ^Style, box, own: [2]f32) -> (at, size: [2]f32) {
+// Where a picture lies in its box, which cuts it off. If it is loose, it has no size of its own, only a shape.
+object_place :: proc "contextless" (c: ^Sheets, s: ^Style, box, own: [2]f32, loose: bool) -> (at, size: [2]f32) {
 	size = box
 	if s.rare == 0 || own.x <= 0 || own.y <= 0 {
 		return
@@ -464,12 +577,13 @@ object_place :: proc "contextless" (c: ^Sheets, s: ^Style, box, own: [2]f32) -> 
 	word := text_of(c, rare.fit)
 	x, y := box.x / own.x, box.y / own.y
 	switch {
-	case html.same(word, "contain"):    size = own * min(x, y)
+	case html.same(word, "contain"), loose && (html.same(word, "none") || html.same(word, "scale-down")):
+		size = own * min(x, y)
 	case html.same(word, "cover"):      size = own * max(x, y)
 	case html.same(word, "none"):       size = own
 	case html.same(word, "scale-down"): size = own * min(x, y, 1)
-	case: return
 	}
+	size = {max(math.floor(size.x + 0.5), 1), max(math.floor(size.y + 0.5), 1)}
 	at = (box - size) / 2
 	if rare.fit_at.count > 0 {
 		place := place_of(c, s, rare.fit_at)

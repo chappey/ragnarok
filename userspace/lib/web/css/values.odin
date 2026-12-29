@@ -40,6 +40,7 @@ Sizes :: struct {
 	origin: ^Source_Color, // what the names of its parts stand for in a calculation, if there is one
 	family: Family, // of the font
 	anchors: ^Anchors, // if the value can speak of them
+	turns:  bool, // an angle is a part of a whole turn, as a percentage is: in a conic-gradient()
 }
 
 // https://www.w3.org/TR/css-values-4/#lengths
@@ -287,7 +288,7 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 			name := text_of(c, t.text)
 			if math_is(name) && s != nil {
 				sum := function_read(&r, s, name, 0)
-				if !sum.ok || sum.type == .Angle {
+				if !sum.ok || sum.type > .Number {
 					return
 				}
 				if s.anchors != nil && s.anchors.used {
@@ -309,11 +310,18 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 					p.d.unit = .Q // says so to a gradient
 				}
 			} else {
-				p.d.kind = .Nothing // a gradient, a counter, or passed over: attr()
-				p.d.span = t.text if gradient_is(name) else {}
-				c.passed_over |= p.d.span.count == 0 && !counter_function_is(name)
+				p.d.kind = .Nothing // a picture, a counter, or passed over: attr()
 				r.at = int(t.text.at + t.text.count) + 1
-				block_skip(&r)
+				_, is_picture := pick_read(&r, &t)
+				if !is_picture {
+					if picture_is(name) {
+						return
+					}
+					r.at = int(t.text.at + t.text.count) + 1
+					block_skip(&r)
+				}
+				p.d.span = t.text if is_picture else {}
+				c.passed_over |= !is_picture && !counter_function_is(name)
 			}
 		case: return
 		}
@@ -445,7 +453,10 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		put(c, of_other(.Background_Size), {kind = .Text, span = layer.size})
 		put(c, of_other(.Background_Origin), {kind = .Text, span = layer.origin})
 		put(c, of_other(.Background_Clip), {kind = .Text, span = layer.clip})
-		return background_read(c, pieces[:count], span(from, to))
+		return background_read(c, pieces[:count], span(from, to), s)
+	}
+	if short == .Background_Position {
+		return position_put(c, pieces[:count], s)
 	}
 	return shorthand_read(c, short, pieces[:count])
 }
@@ -1411,7 +1422,7 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 		return n == 1 && longhand_read(c, of_length(.Vertical_Shift), pieces)
 	case .Border, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left, .Border_Block, .Border_Inline:
 		return border_read(c, short, pieces)
-	case .Background_Position: return position_put(c, pieces)
+	case .Background_Position: return position_put(c, pieces, nil)
 	case .Outline:
 		width, style, color := Decl{kind = .Length, number = 3}, Decl{kind = .Word, word = .None}, Decl{kind = .Current}
 		for &piece in pieces {
@@ -1556,25 +1567,29 @@ border_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) ->
 	return true
 }
 
-// https://www.w3.org/TR/css-values-4/#position, of one or two values
+// https://www.w3.org/TR/css-values-4/#position, of up to four values
 @(private)
-position_put :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
-	both := position_take(pieces) or_return
+position_put :: proc "contextless" (c: ^Sheets, pieces: []Piece, s: ^Sizes) -> bool {
+	both := position_take(c, pieces, s) or_return
 	put(c, of_length(.Background_X), both[0])
 	put(c, of_length(.Background_Y), both[1])
 	return true
 }
 
+// With three or four values a length belongs to the side in front of it. How far something is from the right or the bottom
+// needs sizes, so declarations_read has such a value read with its element.
 @(private)
-position_take :: proc "contextless" (pieces: []Piece) -> (both: [2]Decl, ok: bool) {
+position_take :: proc "contextless" (c: ^Sheets, pieces: []Piece, s: ^Sizes) -> (both: [2]Decl, ok: bool) {
 	both = {{kind = .Percent, number = 50}, {kind = .Percent, number = 50}}
-	at := 0
-	for piece in pieces {
-		if piece.comma {
-			break
-		}
+	count := 0
+	for count < len(pieces) && !pieces[count].comma {
+		count += 1
+	}
+	side := Word.None_Such
+	for piece, at in pieces[:count] {
 		d := piece.d
 		if d.kind == .Word {
+			side = d.word
 			#partial switch d.word {
 			case .Left:   both[0].number = 0
 			case .Right:  both[0].number = 100
@@ -1583,17 +1598,32 @@ position_take :: proc "contextless" (pieces: []Piece) -> (both: [2]Decl, ok: boo
 			case .Center:
 			case: return
 			}
-		} else {
-			length_fits(.Background_X, &d) or_return
-			if at < 2 {
-				both[at] = d
-			}
+			continue
 		}
-		at += 1
+		length_fits(.Background_X, &d) or_return
+		if count <= 2 {
+			both[at] = d
+			continue
+		}
+		#partial switch side {
+		case .Left: both[0] = d
+		case .Top:  both[1] = d
+		case .Right, .Bottom:
+			from_end := Decl{kind = .Percent, number = 100, computed = true}
+			if d.kind == .Percent {
+				from_end.number -= d.number
+				from_end.color = transmute(u32)-transmute(f32)d.color // see length_make
+			} else {
+				sizes := s^ if s != nil else {font = 16, root = 16, line = 18}
+				from_end.color = transmute(u32)-in_pixels(c, d.number, d.unit, &sizes)
+			}
+			both[0 if side == .Right else 1] = from_end
+		case: return
+		}
+		side = .None_Such
 	}
 	return both, true
 }
-
 // https://www.w3.org/TR/css-backgrounds-3/#background: the color, and the place of the first picture
 @(private)
 has_picture :: proc "contextless" (pieces: []Piece) -> bool {
@@ -1606,7 +1636,7 @@ has_picture :: proc "contextless" (pieces: []Piece) -> bool {
 }
 
 @(private)
-background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, all: Span) -> bool {
+background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, all: Span, s: ^Sizes) -> bool {
 	color := Decl{kind = .Color}
 	image := Decl{kind = .Text, span = all if has_picture(pieces) else {}}
 	repeat, attached := Word.Repeat, Word.Scroll
@@ -1628,7 +1658,7 @@ background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, all: Span) -
 			attached = d.word if layer == 0 else attached
 		case d.kind == .Word && (d.word == .Left || d.word == .Right || d.word == .Top || d.word == .Bottom || d.word == .Center),
 		     d.kind == .Length, d.kind == .Percent, d.kind == .Number && d.number == 0:
-			if layer == 0 && !sized && place_count < 2 {
+			if layer == 0 && !sized && place_count < len(places) {
 				places[place_count] = piece
 				places[place_count].comma = false
 				place_count += 1
@@ -1642,7 +1672,7 @@ background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, all: Span) -
 	put(c, of_word(.Background_Repeat), {kind = .Word, word = repeat})
 	put(c, of_word(.Background_Attachment), {kind = .Word, word = attached})
 	if place_count > 0 {
-		return position_put(c, places[:place_count])
+		return position_put(c, places[:place_count], s)
 	}
 	put(c, of_length(.Background_X), {kind = .Percent})
 	put(c, of_length(.Background_Y), {kind = .Percent})

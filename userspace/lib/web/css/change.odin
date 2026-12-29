@@ -248,6 +248,9 @@ kids_mark :: proc "contextless" (c: ^Sheets) {
 			}
 			for at := d.nodes[up].first; at != 0; at = d.nodes[at].next {
 				if d.nodes[at].kind == .Element {
+					if c.has_places {
+						mark(c, at)
+					}
 					one(c, listed[:count], reads[:count], at, &order, {.Order})
 				}
 			}

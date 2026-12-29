@@ -583,7 +583,7 @@ tint_function :: proc "contextless" (r: ^Reader, name: string, s: ^Sizes, depth 
 @(private = "file")
 color_sizes :: proc "contextless" (s: ^Sizes) -> (sizes: Sizes) {
 	sizes = s^ if s != nil else {font = 16, root = 16, line = 18}
-	sizes.origin = nil
+	sizes.origin, sizes.turns = nil, false // an angle in a color is one
 	return
 }
 
