@@ -20,7 +20,7 @@ encoding_text :: proc "contextless" (b: ^Buffer) -> string {
 	switch b.encoding {
 	case .Unknown, .Utf8:      return "UTF-8 with a mark" if b.has_mark else ""
 	case .Utf16_Le, .Utf16_Be: return charset.names[b.encoding] if b.has_mark else "UTF-16LE, no mark" if b.encoding == .Utf16_Le else "UTF-16BE, no mark"
-	case .Windows_1252 ..= .Mac_Cyrillic, .Euc_Kr ..= .Euc_Jp:
+	case .Windows_1252 ..= .Mac_Cyrillic, .Euc_Kr ..= .Iso_2022_Jp:
 	}
 	return charset.names[b.encoding]
 }
@@ -67,7 +67,7 @@ file_of_text :: proc "contextless" () -> (file: []u8, memory: [^]u8, room: int, 
 	if g.encoding == .Utf8 && !g.has_mark {
 		return text, nil, 0, ""
 	}
-	room = 4 + 2 * g.count
+	room = 4 + 3 * g.count // in ISO-2022-JP a letter and a kanji have 9 bytes, and 4 here
 	error: sys.Error
 	if memory, error = ipc.memory_try(room); error != .None {
 		return nil, nil, 0, "Not saved: there is not enough memory"

@@ -1,13 +1,22 @@
 #+vet !unused-procedures
 /*
-Converts between UTF-8, UTF-16, EUC-KR, Big5, Shift_JIS, EUC-JP, and the encodings with one byte per character, and finds an
-encoding by its label or byte order mark. https://encoding.spec.whatwg.org/. Services 61.2
+Converts between UTF-8, UTF-16, EUC-KR, Big5, Shift_JIS, EUC-JP, ISO-2022-JP, and the encodings with one byte per character, and
+finds an encoding by its label or byte order mark. https://encoding.spec.whatwg.org/. Services 61.2
 */
 package charset
 
 import "lib:encoding/hex"
 import "lib:strings"
 import "lib:text/utf8"
+
+// What the part of a text that was read or written so far means for the rest. Only ISO-2022-JP has such a thing. It begins as {}.
+State :: struct {
+	set:      Jis_Set,
+	is_fresh: bool, // what was read last only went over to that, and to do so again right away is an error
+}
+
+// What `read` returns for bytes that only change the state
+NOTHING :: rune(-1)
 
 // https://encoding.spec.whatwg.org/#concept-encoding-get. Returns `other` for an unknown label;
 // as UTF-8, at least its ASCII is right. Quotes around the label, and anything after a semicolon, are ignored.
@@ -95,8 +104,9 @@ utf8_read :: proc "contextless" (data: []u8) -> (c: rune, size: int, ok: bool) {
 }
 
 // Decodes the first character of `data`, which must not be empty. An invalid one is U+FFFD. `mark` is an accent that comes after
-// it, or 0: Big5 has letters that are two characters in Unicode.
-read :: proc "contextless" (data: []u8, encoding: Encoding) -> (c: rune, size: int, mark: rune) {
+// it, or 0: Big5 has letters that are two characters in Unicode. Without a `state` the text begins here, and with one `c` can be
+// NOTHING.
+read :: proc "contextless" (data: []u8, encoding: Encoding, state: ^State = nil) -> (c: rune, size: int, mark: rune) {
 	#partial switch encoding {
 	case .Utf16_Le, .Utf16_Be:
 		c, size = utf16_read(data, encoding == .Utf16_Be)
@@ -127,13 +137,17 @@ read :: proc "contextless" (data: []u8, encoding: Encoding) -> (c: rune, size: i
 			return
 		}
 		return rune(data[0]), 1, 0
+	case .Iso_2022_Jp:
+		start: State
+		c, size = iso_2022_jp_read(data, state if state != nil else &start)
+		return
 	}
 	return rune(data[0]) if data[0] < 0x80 else rune(g_tables[encoding][data[0] - 0x80]), 1, 0
 }
 
 // Whether these bytes, one or more, are only the beginning of a character, which can go on in the next part of a text. For the
 // encodings that have two or three bytes for most.
-is_begun :: proc "contextless" (data: []u8, encoding: Encoding) -> bool {
+is_begun :: proc "contextless" (data: []u8, encoding: Encoding, state := State{}) -> bool {
 	first := data[0]
 	#partial switch encoding {
 	case .Euc_Kr, .Big5: return len(data) == 1 && first >= 0x81 && first <= 0xFE
@@ -143,12 +157,32 @@ is_begun :: proc "contextless" (data: []u8, encoding: Encoding) -> bool {
 			return first == 0x8F && data[1] >= 0xA1 && data[1] <= 0xFE
 		}
 		return len(data) == 1 && (first == 0x8E || first == 0x8F || first >= 0xA1 && first <= 0xFE)
+	case .Iso_2022_Jp:   return iso_2022_jp_is_begun(data, state.set)
 	}
 	return false
 }
 
-// Encodes a character. `size` is 0 if the encoding lacks it. https://encoding.spec.whatwg.org/#single-byte-encoder
-put :: proc "contextless" (c: rune, encoding: Encoding) -> (bytes: [4]u8, size: int) {
+// Encodes a character. `size` is 0 if the encoding lacks it. Without a `state` it is the first of a text, and with one `end_put` has
+// to come after the last.
+put :: proc "contextless" (c: rune, encoding: Encoding, state: ^State = nil) -> (bytes: [8]u8, size: int) {
+	if encoding == .Iso_2022_Jp {
+		start: State
+		return iso_2022_jp_put(c, state if state != nil else &start)
+	}
+	few: [4]u8
+	few, size = free_put(c, encoding)
+	copy(bytes[:], few[:])
+	return
+}
+
+// Writes what has to stand at the end of a text, which is up to 3 bytes, and returns its size.
+end_put :: proc "contextless" (into: []u8, state: ^State) -> int {
+	return set_put(into, state, .Ascii)
+}
+
+// `put` for the encodings without a state. https://encoding.spec.whatwg.org/#single-byte-encoder
+@(private="file")
+free_put :: proc "contextless" (c: rune, encoding: Encoding) -> (bytes: [4]u8, size: int) {
 	#partial switch encoding {
 	case .Utf8, .Unknown: return utf8.encode_rune(c)
 	case .Utf16_Le, .Utf16_Be:
@@ -187,24 +221,32 @@ for_output :: proc "contextless" (encoding: Encoding) -> Encoding {
 	return .Utf8 if encoding == .Unknown || encoding == .Utf16_Le || encoding == .Utf16_Be else encoding
 }
 
-// As `put`, but what the encoding lacks becomes a reference such as &#9731;, as forms and addresses have it.
-// https://encoding.spec.whatwg.org/#error-mode
-put_html :: proc "contextless" (c: rune, encoding: Encoding) -> (bytes: [10]u8, size: int, is_reference: bool) {
-	plain, count := put(c, encoding)
+// As `put`, but what the encoding lacks becomes a reference such as &#9731;, as forms and addresses have it. That begins at
+// `reference`, which is `size` if there is none. https://encoding.spec.whatwg.org/#error-mode
+put_html :: proc "contextless" (c: rune, encoding: Encoding, state: ^State) -> (bytes: [16]u8, size, reference: int) {
+	plain, count := put(c, encoding, state)
 	if count > 0 {
 		size = copy(bytes[:], plain[:count])
-		return
+		return bytes, size, size
 	}
+	c := c
+	if state.set == .Kanji { // where ASCII would be something else
+		size = set_put(bytes[:], state, .Ascii)
+	}
+	if c < 0x80 { // it must not be in the text in any form
+		c = 0xFFFD
+	}
+	reference = size
 	digits: [7]u8
 	at := len(digits)
 	for rest := u32(c); rest > 0 || at == len(digits); rest /= 10 {
 		at -= 1
 		digits[at] = '0' + u8(rest % 10)
 	}
-	size = copy(bytes[:], "&#")
+	size += copy(bytes[size:], "&#")
 	size += copy(bytes[size:], digits[at:])
 	size += copy(bytes[size:], ";")
-	return bytes, size, true
+	return bytes, size, reference
 }
 
 /*
@@ -230,11 +272,11 @@ query_encode :: proc "contextless" (into: []u8, address: string, encoding: Encod
 			break
 		}
 	}
-	is_ascii := true
+	is_plain := true
 	for c in transmute([]u8)address[min(query, end):end] {
-		is_ascii &&= c < 0x80
+		is_plain &&= c < 0x80 && (to != .Iso_2022_Jp || c != 0x0E && c != 0x0F && c != 0x1B)
 	}
-	if is_ascii {
+	if is_plain {
 		return address, true
 	}
 	if scheme > 0 { // all others have UTF-8 there
@@ -243,22 +285,35 @@ query_encode :: proc "contextless" (into: []u8, address: string, encoding: Encod
 			return address, true
 		}
 	}
+	// What ASCII needs is left to who reads the address, but the bytes of other characters can look like the end of the query.
+	is_special :: proc "contextless" (byte: u8) -> bool { // https://url.spec.whatwg.org/#special-query-percent-encode-set
+		return byte <= ' ' || byte >= 0x7F || byte == '"' || byte == '#' || byte == '<' || byte == '>' || byte == '\''
+	}
+	byte_put :: proc "contextless" (into: []u8, byte: u8, is_coded: bool) -> int {
+		code := hex.percent_encode(byte)
+		return copy(into, code[:]) if is_coded else copy(into, string([]u8{byte}))
+	}
+	state: State
 	count := copy(into, address[:query])
 	for at := query; at < end; {
 		c, size := utf8.decode_rune(transmute([]u8)address[at:end])
 		at += max(size, 1)
-		bytes, wide, is_reference := put_html(c if size > 0 else 0xFFFD, to)
-		for byte in bytes[:wide] {
-			if byte < 0x80 && (!is_reference || byte >= '0' && byte <= '9') {
-				count += copy(into[count:], string([]u8{byte}))
-			} else {
-				code := hex.percent_encode(byte)
-				count += copy(into[count:], code[:])
-			}
+		if size > 0 && (c == '\t' || c == '\n' || c == '\r') { // no address has these: https://url.spec.whatwg.org/#concept-basic-url-parser
+			continue
+		}
+		bytes, wide, reference := put_html(c if size > 0 else 0xFFFD, to, &state)
+		for byte, i in bytes[:wide] {
+			is_itself := c < 0x80 && i == wide - 1
+			is_coded := (!is_itself && is_special(byte)) if i < reference else (byte < '0' || byte > '9')
+			count += byte_put(into[count:], byte, is_coded)
 		}
 		if len(into) - count < 3 * len(bytes) {
 			return "", false
 		}
+	}
+	last: [3]u8
+	for byte in last[:end_put(last[:], &state)] {
+		count += byte_put(into[count:], byte, is_special(byte))
 	}
 	if len(into) - count < len(address) - end {
 		return "", false
@@ -270,58 +325,77 @@ query_encode :: proc "contextless" (into: []u8, address: string, encoding: Encod
 // lacks, or that no longer fits, or -1. UTF-16 can need twice as many bytes as the text has. A character that would be read as
 // another one counts as lacking: those for Japanese write the yen sign as a backslash.
 encode :: proc "contextless" (into: []u8, text: []u8, encoding: Encoding) -> (count, wrong: int) {
+	state: State
 	for at := 0; at < len(text); {
 		c, size := utf8.decode_rune(text[at:])
 		if size == 0 {
 			return count, at
 		}
-		bytes, wide := put(c, encoding)
+		before := state
+		bytes, wide := put(c, encoding, &state)
 		if wide == 0 || count + wide > len(into) {
 			return count, at
 		}
-		if again, _, _ := read(bytes[:wide], encoding); again != c {
+		again, skip, _ := read(bytes[:wide], encoding, &before)
+		if again == NOTHING {
+			again, _, _ = read(bytes[skip:wide], encoding, &before)
+		}
+		if again != c {
 			return count, at
 		}
 		count += copy(into[count:], bytes[:wide])
 		at += size
 	}
-	return count, -1
+	end: [3]u8
+	size := end_put(end[:], &state)
+	if count + size > len(into) {
+		return count, len(text)
+	}
+	return count + copy(into[count:], end[:size]), -1
 }
 
 // Whether `text`, in UTF-8, encodes to exactly `data`
 is_same :: proc "contextless" (data, text: []u8, encoding: Encoding) -> bool {
+	state: State
 	done := 0
 	for at := 0; at < len(text); {
 		c, size := utf8.decode_rune(text[at:])
 		if size == 0 {
 			return false
 		}
-		bytes, wide := put(c, encoding)
+		bytes, wide := put(c, encoding, &state)
 		if wide == 0 || done + wide > len(data) || string(data[done:][:wide]) != string(bytes[:wide]) {
 			return false
 		}
 		done += wide
 		at += size
 	}
-	return done == len(data)
+	end: [3]u8
+	size := end_put(end[:], &state)
+	return string(data[done:]) == string(end[:size])
 }
 
 // Converts to UTF-8, and every line end to \n unless `keeps_lines`. `cut` if `into` is too small.
 decode :: proc "contextless" (into: []u8, data: []u8, encoding: Encoding, keeps_lines := false) -> (count: int, cut: bool) {
-	step := 2 if encoding == .Utf16_Le || encoding == .Utf16_Be else 1
+	has_ascii := encoding != .Utf16_Le && encoding != .Utf16_Be && encoding != .Iso_2022_Jp // bytes below 0x80 are always that
+	state: State
+	was_return := false
 	for at := 0; at < len(data); {
 		c, size, mark := rune(data[at]), 1, rune(0)
-		if c >= 0x80 || step == 2 {
-			c, size, mark = read(data[at:], encoding)
+		if c >= 0x80 || !has_ascii {
+			c, size, mark = read(data[at:], encoding, &state)
 		}
 		at += size
-		if c == '\r' && !keeps_lines {
-			if at + step <= len(data) {
-				if after, _, _ := read(data[at:], encoding); after == '\n' {
-					continue
-				}
+		if c == NOTHING {
+			continue
+		}
+		if !keeps_lines {
+			is_second := was_return && c == '\n'
+			was_return = c == '\r'
+			if is_second {
+				continue
 			}
-			c = '\n'
+			c = '\n' if was_return else c
 		}
 		if c < 0x80 {
 			if count == len(into) {

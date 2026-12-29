@@ -5,10 +5,13 @@ https://encoding.spec.whatwg.org/index-euc-kr.txt
 big5.bin has the same for Big5. It was made by `odin run meta/gen -- big5 <file>` from index-big5.txt, of the same day:
 https://encoding.spec.whatwg.org/index-big5.txt
 
-japanese.bin has the same for Shift_JIS and EUC-JP. It was made by `odin run meta/gen -- jis <folder>` from
+japanese.bin has the same for Shift_JIS, EUC-JP and ISO-2022-JP. It was made by `odin run meta/gen -- jis <folder>` from
 index-jis0208.txt and index-jis0212.txt, of the same day:
 https://encoding.spec.whatwg.org/index-jis0208.txt
 https://encoding.spec.whatwg.org/index-jis0212.txt
+
+KATAKANA in japanese.odin has the characters of index-iso-2022-jp-katakana.txt, of the same day:
+https://encoding.spec.whatwg.org/index-iso-2022-jp-katakana.txt
 
 Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
 

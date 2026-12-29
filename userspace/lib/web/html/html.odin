@@ -7,7 +7,7 @@ https://html.spec.whatwg.org/multipage/parsing.html
 https://html.spec.whatwg.org/multipage/named-characters.html
 
 This is the whole algorithm for a page, with or without scripts, and for a part of one. Left out: `document.write`,
-the encodings for simplified Chinese, and ISO-2022-JP.
+and the encodings for simplified Chinese.
 */
 package html
 

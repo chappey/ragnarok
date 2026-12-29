@@ -18,6 +18,7 @@ Text_Decoder :: struct {
 	needed, seen: u8, // bytes of the character. In all but UTF-8 `needed` is how many there are of a unit or character that goes on,
 	low, high:    u8, // where the next byte has to be, or 0 for 0x80 to 0xBF. In all but UTF-8 they are those bytes.
 	encoding:     charset.Encoding,
+	state:        charset.State, // in ISO-2022-JP
 	is_fatal:     bool,
 	keeps_mark:   bool, // ignoreBOM, which means that it is not taken out
 	has_begun:    bool, // so there can be no more byte order mark
@@ -243,7 +244,7 @@ https://encoding.spec.whatwg.org/#utf-8-decoder
 */
 text_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, input: Value, goes_on: bool) -> (result: Value, ok: bool) {
 	if !d.goes_on {
-		d.needed, d.seen, d.code, d.has_begun = 0, 0, 0, false
+		d.needed, d.seen, d.code, d.has_begun, d.state = 0, 0, 0, false, {}
 	}
 	d.goes_on = goes_on
 	// No script runs from here on, so the bytes stay as they are.
@@ -315,9 +316,12 @@ string_decoded :: proc "contextless" (vm: ^VM, bytes: []u8, encoding: charset.En
 		return string_value(s), s != nil
 	}
 	b := builder(vm, max(len(bytes), 16))
+	state: charset.State
 	for at := 0; at < len(bytes); {
-		c, size, mark := charset.read(bytes[at:], encoding)
-		put_rune(&b, c)
+		c, size, mark := charset.read(bytes[at:], encoding, &state)
+		if c != charset.NOTHING {
+			put_rune(&b, c)
+		}
 		if mark != 0 {
 			put_rune(&b, mark)
 		}
@@ -327,7 +331,7 @@ string_decoded :: proc "contextless" (vm: ^VM, bytes: []u8, encoding: charset.En
 }
 
 // https://encoding.spec.whatwg.org/#single-byte-decoder, #shared-utf-16-decoder, #euc-kr-decoder, #big5-decoder,
-// #shift_jis-decoder and #euc-jp-decoder
+// #shift_jis-decoder, #euc-jp-decoder and #iso-2022-jp-decoder
 @(private="file")
 other_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, bytes: []u8) -> (result: Value, ok: bool) {
 	b := builder(vm, max(len(bytes), 16))
@@ -337,25 +341,7 @@ other_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, bytes: []u8) -> (
 		if !is_pairs {
 			given, count := [3]u8{d.low, d.high, 0}, int(d.needed)
 			given[count] = byte
-			count += 1
-			if charset.is_begun(given[:count], d.encoding) {
-				d.low, d.high, d.needed = given[0], given[1], u8(count)
-				continue
-			}
-			d.needed = 0
-			c, size, mark := charset.read(given[:count], d.encoding)
-			if size < count { // those before were no character, and this one is looked at by itself
-				decoder_wrong(vm, d, &b) or_return
-				c = rune(byte)
-			}
-			if c != 0xFFFD {
-				decoded_put(d, &b, c)
-				if mark != 0 {
-					decoded_put(d, &b, mark)
-				}
-			} else {
-				decoder_wrong(vm, d, &b) or_return
-			}
+			given_decode(vm, d, &b, given, count + 1, false) or_return
 			continue
 		}
 		if d.needed == 0 {
@@ -378,11 +364,37 @@ other_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, bytes: []u8) -> (
 		case:                   decoded_put(d, &b, rune(unit))
 		}
 	}
+	if !is_pairs && !d.goes_on {
+		given_decode(vm, d, &b, {d.low, d.high, 0}, int(d.needed), true) or_return
+	}
 	if !d.goes_on && (d.needed != 0 || d.code != 0) {
 		d.code = 0
 		decoder_wrong(vm, d, &b) or_return
 	}
 	return builder_done(&b)
+}
+
+// Reads characters from the first `count` bytes, and keeps what is only the beginning of one unless these are the last. If the
+// first of them are no character, those after them are looked at by themselves.
+@(private="file")
+given_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, b: ^Builder, given: [3]u8, count: int, is_last: bool) -> bool {
+	given, count := given, count
+	for count > 0 && (is_last || !charset.is_begun(given[:count], d.encoding, d.state)) {
+		c, size, mark := charset.read(given[:count], d.encoding, &d.state)
+		switch c {
+		case charset.NOTHING:
+		case 0xFFFD: decoder_wrong(vm, d, b) or_return
+		case:
+			decoded_put(d, b, c)
+			if mark != 0 {
+				decoded_put(d, b, mark)
+			}
+		}
+		copy(given[:], given[size:count])
+		count -= size
+	}
+	d.low, d.high, d.needed = given[0], given[1], u8(count)
+	return true
 }
 
 @(private="file")

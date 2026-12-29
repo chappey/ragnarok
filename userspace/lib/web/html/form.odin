@@ -266,29 +266,29 @@ Encoder :: struct {
 	ok:       bool,
 	boundary: string,
 	encoding: charset.Encoding, // of what is sent
+	state:    charset.State, // of the text that is being written
+}
+
+// What stands for the bytes of a text
+@(private)
+How :: enum u8 {
+	Address, // https://url.spec.whatwg.org/#concept-urlencoded-serializer
+	Plain, // a value in multipart/form-data
+	Quoted, // a name there: https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
 }
 
 @(private)
 pair_encode :: proc "contextless" (w: ^Encoder, content: string, name: ..string) {
 	if w.boundary == "" {
 		encode_and(w)
-		for part in name {
-			encode(w, part)
-		}
+		encode(w, .Address, ..name)
 		encode_byte(w, '=')
-		encode(w, content)
+		encode(w, .Address, content)
 		return
 	}
 	part_begin(w, ..name)
 	plain(w, "\r\n\r\n")
-	for i := 0; i < len(content); {
-		if content[i] == '\n' && (i == 0 || content[i - 1] != '\r') {
-			encode_byte(w, '\r')
-		}
-		bytes, count, size := letter_encode(w, content[i:])
-		plain(w, string(bytes[:count]))
-		i += size
-	}
+	encode(w, .Plain, content)
 	plain(w, "\r\n")
 }
 
@@ -296,9 +296,7 @@ pair_encode :: proc "contextless" (w: ^Encoder, content: string, name: ..string)
 @(private)
 part_begin :: proc "contextless" (w: ^Encoder, name: ..string) {
 	plain(w, "--", w.boundary, "\r\nContent-Disposition: form-data; name=\"")
-	for part in name {
-		quoted(w, part)
-	}
+	encode(w, .Quoted, ..name)
 	plain(w, "\"")
 }
 
@@ -312,7 +310,7 @@ file_encode :: proc "contextless" (w: ^Encoder, name: string, id: Id, file: File
 	}
 	part_begin(w, name)
 	plain(w, "; filename=\"")
-	quoted(w, called)
+	encode(w, .Quoted, called)
 	plain(w, "\"\r\nContent-Type: ", type if type != "" else "application/octet-stream", "\r\n\r\n")
 	if called != "" && w.ok {
 		_, _, count, ok := file(user_ptr, id, w.into[w.count:])
@@ -330,34 +328,60 @@ plain :: proc "contextless" (w: ^Encoder, parts: ..string) {
 	}
 }
 
-// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
+// Writes one text, which can be in parts. Its lines end in \r\n.
 @(private)
-quoted :: proc "contextless" (w: ^Encoder, text: string) {
-	for i := 0; i < len(text); {
-		bytes, count, size := letter_encode(w, text[i:])
-		switch text[i] {
-		case '"': plain(w, "%22")
-		case '\r': plain(w, "%0D")
-		case '\n': plain(w, "%0A" if i > 0 && text[i - 1] == '\r' else "%0D%0A")
-		case: plain(w, string(bytes[:count]))
+encode :: proc "contextless" (w: ^Encoder, how: How, parts: ..string) {
+	w.state = {}
+	for text in parts {
+		for i := 0; i < len(text); {
+			if text[i] == '\n' && (i == 0 || text[i - 1] != '\r') {
+				letter_encode(w, how, "\r")
+			}
+			i += letter_encode(w, how, text[i:])
 		}
-		i += size
 	}
+	end: [3]u8
+	bytes_encode(w, how, end[:charset.end_put(end[:], &w.state)])
 }
 
-// What is sent for the next letter of a text, or for the next byte of it if that is what is sent. `size` is how much that was.
+// Writes the next letter of a text, or the next byte of it if that is what is sent. Returns how much of it that was.
 @(private)
-letter_encode :: proc "contextless" (w: ^Encoder, text: string) -> (bytes: [10]u8, count, size: int) {
-	if w.encoding == .Utf8 || text[0] < 0x80 {
-		bytes[0] = text[0]
-		return bytes, 1, 1
+letter_encode :: proc "contextless" (w: ^Encoder, how: How, text: string) -> int {
+	if w.encoding == .Utf8 || text[0] < 0x80 && w.encoding != .Iso_2022_Jp {
+		bytes_encode(w, how, {text[0]})
+		return 1
 	}
-	c: rune
-	if c, size = utf8.decode_rune(transmute([]u8)text); size == 0 {
+	c, size := utf8.decode_rune(transmute([]u8)text)
+	if size == 0 {
 		c, size = 0xFFFD, 1
 	}
-	bytes, count, _ = charset.put_html(c, w.encoding)
-	return
+	bytes, count, _ := charset.put_html(c, w.encoding, &w.state)
+	bytes_encode(w, how, bytes[:count])
+	return size
+}
+
+@(private)
+bytes_encode :: proc "contextless" (w: ^Encoder, how: How, bytes: []u8) {
+	for c in bytes {
+		is_plain: bool
+		switch how {
+		case .Plain:  is_plain = true
+		case .Quoted: is_plain = c != '"' && c != '\r' && c != '\n'
+		case .Address:
+			switch c {
+			case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '*', '-', '.', '_': is_plain = true
+			case ' ':
+				encode_byte(w, '+')
+				continue
+			}
+		}
+		if is_plain {
+			encode_byte(w, c)
+		} else {
+			code := hex.percent_encode(c)
+			plain(w, string(code[:]))
+		}
+	}
 }
 
 @(private)
@@ -374,26 +398,5 @@ encode_byte :: proc "contextless" (w: ^Encoder, c: u8) {
 encode_and :: proc "contextless" (w: ^Encoder) {
 	if w.count > 0 {
 		encode_byte(w, '&')
-	}
-}
-
-// https://url.spec.whatwg.org/#concept-urlencoded-serializer, where lines end in \r\n.
-@(private)
-encode :: proc "contextless" (w: ^Encoder, text: string) {
-	for i := 0; i < len(text); {
-		if text[i] == '\n' && (i == 0 || text[i - 1] != '\r') {
-			plain(w, "%0D")
-		}
-		bytes, count, size := letter_encode(w, text[i:])
-		for c in bytes[:count] {
-			switch c {
-			case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '*', '-', '.', '_': encode_byte(w, c)
-			case ' ': encode_byte(w, '+')
-			case:
-				code := hex.percent_encode(c)
-				plain(w, string(code[:]))
-			}
-		}
-		i += size
 	}
 }
