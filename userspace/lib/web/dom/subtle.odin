@@ -14,7 +14,7 @@ import "lib:web/js"
 promises that come back are already decided. Keys and how they are written are in subtle_key.odin.
 https://w3c.github.io/webcrypto/
 
-Left out: `wrapKey` and `unwrapKey`, Ed25519, X25519, all of RSA but reading and writing its keys, AES-KW, AES with 192 bits, P-521, tags of
+Left out: `wrapKey` and `unwrapKey`, Ed448, X448, all of RSA but reading and writing its keys, AES-KW, AES with 192 bits, P-521, tags of
 AES-GCM below 128 bits and nonces of it that do not have 96, HKDF with SHA-1. A key cannot be cloned, so none can be in a database or a message.
 */
 
@@ -23,7 +23,7 @@ Algorithm :: enum i32 {
 	None,
 	Sha1, Sha256, Sha384, Sha512,
 	Aes_Cbc, Aes_Ctr, Aes_Gcm,
-	Hmac, Pbkdf2, Hkdf, Ecdsa, Ecdh,
+	Hmac, Pbkdf2, Hkdf, Ecdsa, Ecdh, Ed25519, X25519,
 	Rsa_Oaep, Rsa_Pss, Rsa_Pkcs1,
 }
 
@@ -31,7 +31,7 @@ Algorithm :: enum i32 {
 ALGORITHM_NAMES := [Algorithm]string {
 	.None = "", .Sha1 = "SHA-1", .Sha256 = "SHA-256", .Sha384 = "SHA-384", .Sha512 = "SHA-512",
 	.Aes_Cbc = "AES-CBC", .Aes_Ctr = "AES-CTR", .Aes_Gcm = "AES-GCM",
-	.Hmac = "HMAC", .Pbkdf2 = "PBKDF2", .Hkdf = "HKDF", .Ecdsa = "ECDSA", .Ecdh = "ECDH",
+	.Hmac = "HMAC", .Pbkdf2 = "PBKDF2", .Hkdf = "HKDF", .Ecdsa = "ECDSA", .Ecdh = "ECDH", .Ed25519 = "Ed25519", .X25519 = "X25519",
 	.Rsa_Oaep = "RSA-OAEP", .Rsa_Pss = "RSA-PSS", .Rsa_Pkcs1 = "RSASSA-PKCS1-v1_5",
 }
 
@@ -45,6 +45,7 @@ ALGORITHM_OPS := [Algorithm]bit_set[Crypto_Op] {
 	.Aes_Cbc = {.Generate, .Import, .Encrypt, .Length}, .Aes_Ctr = {.Generate, .Import, .Encrypt, .Length}, .Aes_Gcm = {.Generate, .Import, .Encrypt, .Length},
 	.Hmac = {.Generate, .Import, .Sign, .Length}, .Pbkdf2 = {.Import, .Derive, .Length}, .Hkdf = {.Import, .Derive, .Length},
 	.Ecdsa = {.Generate, .Import, .Sign}, .Ecdh = {.Generate, .Import, .Derive},
+	.Ed25519 = {.Generate, .Import, .Sign}, .X25519 = {.Generate, .Import, .Derive},
 	.Rsa_Oaep = {.Import}, .Rsa_Pss = {.Import}, .Rsa_Pkcs1 = {.Import},
 }
 
@@ -143,7 +144,7 @@ params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Cryp
 		return p, unknown_algorithm(d)
 	}
 	switch p.algorithm {
-	case .None, .Sha1, .Sha256, .Sha384, .Sha512:
+	case .None, .Sha1, .Sha256, .Sha384, .Sha512, .Ed25519:
 	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm:
 		if op == .Generate || op == .Length {
 			p.length = number_take(vm, v, "length", 0xFFFF) or_return
@@ -184,17 +185,25 @@ params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Cryp
 		case .Sign:
 			p.hash = hash_take(d, v) or_return
 		case .Derive:
-			other := option_get(vm, v, "public") or_return
-			js.keep(vm, other)
-			is_key: bool
-			if p.public, is_key = host_in(other, .Crypto_Key); !is_key {
-				return p, js.throw_type(vm, "`public` is not a CryptoKey")
-			}
+			p.public = public_take(vm, v) or_return
+		}
+	case .X25519:
+		if op == .Derive {
+			p.public = public_take(vm, v) or_return
 		}
 	case .Rsa_Oaep, .Rsa_Pss, .Rsa_Pkcs1:
 		p.hash = hash_take(d, v) or_return
 	}
 	return p, true
+}
+
+// The key of the other side
+@(private="file")
+public_take :: proc "contextless" (vm: ^VM, v: Value) -> (key: ^js.Host, ok: bool) {
+	other := option_get(vm, v, "public") or_return
+	js.keep(vm, other)
+	key, ok = host_in(other, .Crypto_Key)
+	return key, ok || js.throw_type(vm, "`public` is not a CryptoKey")
 }
 
 @(private)
@@ -465,6 +474,11 @@ subtle_sign :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		if p.algorithm == .Hmac {
 			return buffer_from(d, mac_make(key_hash(key), raw, data, &into))
 		}
+		if p.algorithm == .Ed25519 { // https://w3c.github.io/webcrypto/#ed25519-operations
+			js.burn(vm, CURVE_COST) or_return
+			made := curve.ed25519_sign((^[OKP_BYTES]u8)(raw_data(raw))^, data)
+			return buffer_from(d, made[:])
+		}
 		kind, is_there := hash_kind(p.hash)
 		if !is_there {
 			return js.UNDEFINED, unknown_algorithm(d)
@@ -505,6 +519,14 @@ subtle_verify :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 				differs |= b ~ signature[i]
 			}
 			return js.bool_value(differs == 0), true
+		}
+		if p.algorithm == .Ed25519 {
+			js.burn(vm, CURVE_COST) or_return
+			if len(signature) != 2 * OKP_BYTES {
+				return js.FALSE, true
+			}
+			is_good := curve.ed25519_verify((^[OKP_BYTES]u8)(raw_data(raw))^, (^[2 * OKP_BYTES]u8)(raw_data(signature))^, data)
+			return js.bool_value(is_good), true
 		}
 		kind, is_there := hash_kind(p.hash)
 		if !is_there {
@@ -575,8 +597,8 @@ subtle_derive_key :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 derive :: proc "contextless" (d: ^Dom, p: Crypto_Params, key: ^js.Host, length: int) -> (result: Value, ok: bool) {
 	vm := &d.vm
 	raw, room := bytes_of(slot(key, K_BYTES)^), []u8{}
-	if p.algorithm == .Ecdh { // https://w3c.github.io/webcrypto/#ecdh-operations
-		if key_type(p.public) != .Public || key_algorithm(p.public) != .Ecdh || key_curve(p.public) != key_curve(key) || key_type(key) != .Private {
+	if p.algorithm == .Ecdh || p.algorithm == .X25519 { // https://w3c.github.io/webcrypto/#ecdh-operations, and #x25519-operations
+		if key_type(p.public) != .Public || key_algorithm(p.public) != p.algorithm || key_curve(p.public) != key_curve(key) || key_type(key) != .Private {
 			return js.UNDEFINED, throw_dom(d, .Invalid_Access, "These two keys do not belong to each other")
 		}
 		if length > 8 * len(raw) {
@@ -585,7 +607,13 @@ derive :: proc "contextless" (d: ^Dom, p: Crypto_Params, key: ^js.Host, length: 
 		js.burn(vm, CURVE_COST) or_return
 		shared: [curve.ECDH_SECRET_BYTES_MOST]u8
 		defer secret.wipe(&shared)
-		if !curve.ecdh_shared(key_curve(key), raw, bytes_of(slot(p.public, K_BYTES)^), shared[:len(raw)]) {
+		other, agrees := bytes_of(slot(p.public, K_BYTES)^), false
+		if p.algorithm == .X25519 {
+			(^[OKP_BYTES]u8)(&shared)^, agrees = curve.x25519((^[OKP_BYTES]u8)(raw_data(raw))^, (^[OKP_BYTES]u8)(raw_data(other))^)
+		} else {
+			agrees = curve.ecdh_shared(key_curve(key), raw, other, shared[:len(raw)])
+		}
+		if !agrees {
 			return js.UNDEFINED, throw_dom(d, .Operation, "These two keys give no secret")
 		}
 		count := (length + 7) / 8 if length >= 0 else len(raw)

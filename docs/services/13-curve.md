@@ -17,5 +17,5 @@ ed25519_sign   :: proc(secret: [32]u8, message: ..[]u8) -> [64]u8
 ed25519_verify :: proc(public: [32]u8, signature: [64]u8, message: ..[]u8) -> bool
 ```
 
-- **13.4 Ed25519:** RFC 8032, 5.1, for the keys of `ssh`. Signing does the same steps whatever the secret is. Points and numbers that are written in more than one way are refused, so a signature has one form. So are keys of small order, for which signatures can be made that fit any message.
+- **13.4 Ed25519:** RFC 8032, 5.1, for the keys of `ssh` and `crypto.subtle`. Signing does the same steps whatever the secret is. Points and numbers that are written in more than one way are refused, so a signature has one form. So are keys of small order, for which signatures can be made that fit any message.
 - **13.6 ECDSA signatures:** `ecdsa_sign` on P-256 and P-384, in constant time by the ladder of 13.5. The number that must never be used twice is made of the secret and the digest ([RFC 6979, 3.2](https://www.rfc-editor.org/rfc/rfc6979.html#section-3.2)), so it does not depend on a source of random numbers.
