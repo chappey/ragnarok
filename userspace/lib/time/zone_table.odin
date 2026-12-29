@@ -4,7 +4,7 @@ package lib_time
 import "base:intrinsics"
 
 /*
-The world's time zones since 1970, from the tz database: https://www.iana.org/time-zones. Zones have the database's names,
+The world's time zones, from the tz database: https://www.iana.org/time-zones. Zones have the database's names,
 such as Europe/Vienna. `odin run meta/gen -- zones <folder>` generates zones.bin from the database's files.
 
 A zone number is the index of its name in the sorted list. It changes with each new table, so store the name instead.
@@ -13,8 +13,8 @@ A zone is a list of eras. Each era has an end, a standard offset from UTC, and a
 zones share. A set lists its past changes one by one, and may end with two rules that repeat every year. "Saving" below is
 what daylight saving time adds to the standard offset.
 
-Trade-off: times before 1970 get the offset of 1970, which can be wrong by hours. The database does not guarantee those
-times either, and they would make the table half as large again.
+The first era of most zones is local mean time, whose offset is not in whole minutes. Trade-off: the database vouches for
+times since 1970 only. Zones that agree since then may share a row, and with it the earlier times of one of them.
 */
 zone_data := #load("zones.bin") // a variable, so that meta can check a new table with this code before writing the file
 
@@ -24,20 +24,21 @@ Zone_Section :: enum {
 	Name_Zones, // u16: the row of each name in Zone_Starts
 	Name_Primary, // u16: the main name of the same place, see zone_primary
 	Zone_Starts, // u16: the first era of each zone
-	Eras, // 6 bytes: u32 end in Unix time, u8 index in Offsets, u8 set or NO_SET
-	Offsets, // i32: seconds ahead of UTC
+	Eras, // i64: from the low bits up, 8 bits of set or NO_SET, OFFSET_BITS of signed seconds ahead of UTC, the end in Unix time
 	Set_Starts, // u16: the first change of each set
 	Set_Ends, // u8: the set's pair of rules in Ends, or NO_SET
-	Changes, // u32: from the low bits up, MINUTE_BITS of minutes since 1970, 2 bits of Zone_Clock, an index in Savings
-	Ends, // pairs of rules, 6 bytes each: month, earliest day, weekday, then Zone_Clock and index in Savings << 2, and i16 minute of the day
-	Savings, // i16: minutes
+	Changes, // u32: from the low bits up, MINUTE_BITS of minutes since CHANGES_FROM, an index in Kinds
+	Ends, // pairs of rules, 6 bytes each: month, earliest day, weekday, index in Kinds, and i16 minute of the day
+	Kinds, // i16: from the low bits up, 2 bits of Zone_Clock, the saving in minutes
 	Text,
 }
 
 ZONE_VERSION :: 8 // bytes at the start of zones.bin for the database's version: "2026f" and zeros
 
-NO_SET      :: 0xFF
-MINUTE_BITS :: 26 // enough until 2097
+NO_SET       :: 0xFF
+OFFSET_BITS  :: 18
+MINUTE_BITS  :: 27 // enough until 2155
+CHANGES_FROM :: -2208988800 // the beginning of 1900 in Unix time
 
 // The clock by which a rule gives its time
 Zone_Clock :: enum u8 {
@@ -120,12 +121,13 @@ Era :: struct {
 era_at :: proc "contextless" (zone: int, at: i64) -> (e: Era) {
 	z := item(u16le, .Name_Zones, zone)
 	from, to := item(u16le, .Zone_Starts, z), item(u16le, .Zone_Starts, z + 1)
-	eras := section(.Eras)
+	e.until = min(i64)
 	for i in from ..< to {
-		row := eras[i * 6:][:6]
+		row := i64(item(i64le, .Eras, i))
 		e.from = e.until
-		e.until = i64(intrinsics.unaligned_load((^u32le)(raw_data(row)))) if i < to - 1 else max(i64)
-		e.offset, e.set = i64(item(i32le, .Offsets, int(row[4]))), int(row[5])
+		e.until = row >> (8 + OFFSET_BITS) if i < to - 1 else max(i64)
+		e.offset = row << (64 - 8 - OFFSET_BITS) >> (64 - OFFSET_BITS) // extends the sign
+		e.set = int(row & 0xFF)
 		if at < e.until {
 			break
 		}
@@ -133,16 +135,24 @@ era_at :: proc "contextless" (zone: int, at: i64) -> (e: Era) {
 	return
 }
 
+// The clock by which a change gives its time, and the saving in seconds after it
+@(private="file")
+kind_at :: proc "contextless" (index: int) -> (clock: Zone_Clock, saving: i64) {
+	kind := item(i16le, .Kinds, index)
+	return Zone_Clock(kind & 3), i64(kind >> 2) * 60
+}
+
 // The Unix time of a change of the era's set, and the saving in seconds after it. `first` is the first change of the set.
 @(private="file")
 change_at :: proc "contextless" (e: Era, index, first: int) -> (at, saving: i64) {
-	change := u32(item(u32le, .Changes, index))
-	saving = i64(item(i16le, .Savings, int(change >> (MINUTE_BITS + 2)))) * 60
+	change := item(u32le, .Changes, index)
+	clock: Zone_Clock
+	clock, saving = kind_at(change >> MINUTE_BITS)
 	before: i64
 	if index > first {
-		before = i64(item(i16le, .Savings, item(u32le, .Changes, index - 1) >> (MINUTE_BITS + 2))) * 60
+		_, before = kind_at(item(u32le, .Changes, index - 1) >> MINUTE_BITS)
 	}
-	return clock_utc(i64(change & (1 << MINUTE_BITS - 1)) * 60, Zone_Clock(change >> MINUTE_BITS & 3), e.offset, before), saving
+	return clock_utc(CHANGES_FROM + i64(change & (1 << MINUTE_BITS - 1)) * 60, clock, e.offset, before), saving
 }
 
 @(private="file")
@@ -160,12 +170,13 @@ clock_utc :: proc "contextless" (at: i64, clock: Zone_Clock, offset, saving: i64
 end_at :: proc "contextless" (e: Era, pair, index: int, year: u32) -> (at, saving: i64) {
 	rows := section(.Ends)[pair * 12:][:12]
 	row, other := rows[index * 6:][:6], rows[(1 - index) * 6:][:6]
-	saving = i64(item(i16le, .Savings, int(row[3] >> 2))) * 60
-	before := i64(item(i16le, .Savings, int(other[3] >> 2))) * 60
+	clock: Zone_Clock
+	clock, saving = kind_at(int(row[3]))
+	_, before := kind_at(int(other[3]))
 	month, day := u32(row[0]), u32(row[1])
 	at = unix_from_date(year, month, day) + i64((u32(row[2]) + 7 - weekday(year, month, day)) % 7) * DAY
 	at += i64(intrinsics.unaligned_load((^i16le)(raw_data(row[4:])))) * 60
-	return clock_utc(at, Zone_Clock(row[3] & 3), e.offset, before), saving
+	return clock_utc(at, clock, e.offset, before), saving
 }
 
 // The last change at or before a time, the first one after it, and the saving in between. The start and end of the era
@@ -210,7 +221,7 @@ changes_around :: proc "contextless" (e: Era, at: i64) -> (last, next, saving: i
 }
 
 @(private="file")
-year_of :: proc "contextless" (at: i64) -> u32 { // from 1970 on
+year_of :: proc "contextless" (at: i64) -> u32 { // from year 2 on
 	year := u32(1970 + at / DAY * 400 / 146097) // 400 years have 146097 days. The loops correct an error of one year
 	for unix_from_date(year, 1, 1) > at {
 		year -= 1
@@ -223,7 +234,7 @@ year_of :: proc "contextless" (at: i64) -> u32 { // from 1970 on
 
 // Seconds that the clocks of a zone are ahead of UTC at a time
 zone_offset :: proc "contextless" (zone: int, unix: i64) -> i64 {
-	at := clamp(unix, 0, TIME_MOST)
+	at := min(unix, TIME_MOST)
 	e := era_at(zone, at)
 	_, _, saving := changes_around(e, at)
 	return e.offset + saving
@@ -233,7 +244,7 @@ zone_offset :: proc "contextless" (zone: int, unix: i64) -> i64 {
 
 // The first change of a zone's offset after `unix`. Skips changes of the rules that leave the offset the same.
 zone_next :: proc "contextless" (zone: int, unix: i64) -> (at: i64, ok: bool) {
-	at = max(unix, 0)
+	at = unix
 	for at < TIME_MOST {
 		e := era_at(zone, at)
 		_, at, _ = changes_around(e, at)
@@ -244,13 +255,13 @@ zone_next :: proc "contextless" (zone: int, unix: i64) -> (at: i64, ok: bool) {
 	return 0, false
 }
 
-// The last change of a zone's offset before `unix`. Not ok if there was none since 1970.
+// The last change of a zone's offset before `unix`
 zone_previous :: proc "contextless" (zone: int, unix: i64) -> (at: i64, ok: bool) {
 	at = min(unix, TIME_MOST)
-	for at > 1 {
+	for at > min(i64) {
 		e := era_at(zone, at - 1)
 		at, _, _ = changes_around(e, at - 1)
-		if at > 0 && zone_offset(zone, at) != zone_offset(zone, at - 1) {
+		if at > min(i64) && zone_offset(zone, at) != zone_offset(zone, at - 1) {
 			return at, true
 		}
 	}

@@ -46,7 +46,6 @@ zones_make :: proc(folder: string) {
 }
 
 @(private="file") CHECKED_UNTIL :: 2200
-@(private="file") FROM :: 1970
 @(private="file") ONWARDS :: 9999 // "max"
 
 @(private="file", rodata)
@@ -351,9 +350,7 @@ zone_follow :: proc(z: ^Zones, name: string) -> (zone: Zone) {
 		}
 		e.until = in_utc(until, e.clock, offset, saving) if !e.is_last else max(i64)
 		start = e.until
-		if e.until > 0 {
-			append(&zone.eras, e)
-		}
+		append(&zone.eras, e)
 	}
 	return
 }
@@ -389,7 +386,7 @@ place_of :: proc(list: ^[dynamic]$T, item: T, most: int) -> int {
 		append(list, item)
 	}
 	if index >= most {
-		fail("the time zones have more offsets, rules or savings than their table can number")
+		fail("the time zones have more rules, or kinds of changes, than their table can number")
 	}
 	return index
 }
@@ -397,7 +394,7 @@ place_of :: proc(list: ^[dynamic]$T, item: T, most: int) -> int {
 @(private="file")
 zones_pack :: proc(z: ^Zones) -> []u8 {
 	out: [zones.Zone_Section][dynamic]u8
-	offsets, savings: [dynamic]int
+	kinds: [dynamic]int
 	sets: [dynamic]string
 
 	for name in z.names {
@@ -414,17 +411,15 @@ zones_pack :: proc(z: ^Zones) -> []u8 {
 	number_put(&out[.Name_Starts], len(out[.Text]), 2)
 
 	for zone in z.zones {
-		number_put(&out[.Zone_Starts], len(out[.Eras]) / 6, 2)
+		number_put(&out[.Zone_Starts], len(out[.Eras]) / 8, 2)
 		for e in zone.eras {
-			number_put(&out[.Eras], int(min(e.until, i64(max(u32)))), 4)
-			number_put(&out[.Eras], place_of(&offsets, e.offset + e.saving, 256), 1)
-			number_put(&out[.Eras], place_of(&sets, e.rules, zones.NO_SET) if e.rules != "" else zones.NO_SET, 1)
+			set := place_of(&sets, e.rules, zones.NO_SET) if e.rules != "" else zones.NO_SET
+			offset := (e.offset + e.saving) & (1 << zones.OFFSET_BITS - 1)
+			until := int(e.until) if !e.is_last else 0
+			number_put(&out[.Eras], set | offset << 8 | until << (8 + zones.OFFSET_BITS), 8)
 		}
 	}
-	number_put(&out[.Zone_Starts], len(out[.Eras]) / 6, 2)
-	for offset in offsets {
-		number_put(&out[.Offsets], offset, 4)
-	}
+	number_put(&out[.Zone_Starts], len(out[.Eras]) / 8, 2)
 
 	pairs := 0
 	for name in sets {
@@ -438,17 +433,8 @@ zones_pack :: proc(z: ^Zones) -> []u8 {
 				append(&ends, rule)
 			}
 		}
-		saving := 0 // from before the table
-		all := rules_apply(set, rules_first(set), last)
-		for a, i in all {
-			if a.at < 0 {
-				saving = a.rule.saving
-				continue
-			}
-			if saving != 0 && (i == 0 || all[i - 1].at < 0) {
-				change_put(&out[.Changes], 0, .Utc, place_of(&savings, saving, 16))
-			}
-			change_put(&out[.Changes], a.at, a.rule.clock, place_of(&savings, a.rule.saving, 16))
+		for a in rules_apply(set, rules_first(set), last) {
+			change_put(&out[.Changes], a.at, kind_place(&kinds, a.rule))
 		}
 		if len(ends) == 0 {
 			number_put(&out[.Set_Ends], zones.NO_SET, 1)
@@ -463,14 +449,14 @@ zones_pack :: proc(z: ^Zones) -> []u8 {
 			if rule.day.weekday < 0 || rule.day.month == 2 || !rule.day.is_last && rule.day.day < 1 {
 				fail("the rules %s end in a way that the table does not have", name)
 			}
-			first := rule.day.day if !rule.day.is_last else int(zones.days_in_month(FROM, u32(rule.day.month))) - 6
-			append(&out[.Ends], u8(rule.day.month), u8(first), u8(rule.day.weekday), u8(rule.clock) | u8(place_of(&savings, rule.saving, 16) << 2))
+			first := rule.day.day if !rule.day.is_last else int(zones.days_in_month(1970, u32(rule.day.month))) - 6 // the same in every year, as it is not February
+			append(&out[.Ends], u8(rule.day.month), u8(first), u8(rule.day.weekday), u8(kind_place(&kinds, rule)))
 			number_put(&out[.Ends], rule.at / 60, 2)
 		}
 	}
 	number_put(&out[.Set_Starts], len(out[.Changes]) / 4, 2)
-	for saving in savings {
-		number_put(&out[.Savings], saving / 60, 2)
+	for kind in kinds {
+		number_put(&out[.Kinds], kind, 2)
 	}
 
 	whole: [dynamic]u8
@@ -489,11 +475,20 @@ zones_pack :: proc(z: ^Zones) -> []u8 {
 }
 
 @(private="file")
-change_put :: proc(out: ^[dynamic]u8, at: i64, clock: zones.Zone_Clock, saving: int) {
-	if at % 60 != 0 || at / 60 >= 1 << zones.MINUTE_BITS {
+kind_place :: proc(kinds: ^[dynamic]int, rule: Rule) -> int {
+	if rule.saving % 60 != 0 {
+		fail("a rule of the tz database has a saving that is not in whole minutes")
+	}
+	return place_of(kinds, int(rule.clock) | rule.saving / 60 << 2, 1 << (32 - zones.MINUTE_BITS))
+}
+
+@(private="file")
+change_put :: proc(out: ^[dynamic]u8, at: i64, kind: int) {
+	minutes := (at - zones.CHANGES_FROM) / 60
+	if at % 60 != 0 || minutes < 0 || minutes >= 1 << zones.MINUTE_BITS {
 		fail("a rule of the tz database applies at a time that the table cannot have")
 	}
-	number_put(out, int(at / 60) | int(clock) << zones.MINUTE_BITS | saving << (zones.MINUTE_BITS + 2), 4)
+	number_put(out, int(minutes) | kind << zones.MINUTE_BITS, 4)
 }
 
 // -- The two against each other --
@@ -503,13 +498,13 @@ change_put :: proc(out: ^[dynamic]u8, at: i64, clock: zones.Zone_Clock, saving: 
 zone_mend :: proc(z: ^Zones, zone: ^Zone, index: int) {
 	name := zone_index(z, zone.name)
 	eras: [dynamic]Era
-	start := i64(0)
+	start := min(i64)
 	for e in zone.eras {
 		offset := offset_at(zone, start)
 		if int(zones.zone_offset(name, start)) != offset {
 			at := start
 			for int(zones.zone_offset(name, at)) != offset_at(zone, at) {
-				at += 60
+				at += 1 // Local mean time is not in whole minutes.
 				if at - start > zones.DAY || at >= e.until {
 					fail("%s cannot be mended at %d", zone.name, start)
 				}
@@ -527,14 +522,14 @@ zone_mend :: proc(z: ^Zones, zone: ^Zone, index: int) {
 zone_check :: proc(zone: ^Zone) -> (times: int) {
 	index, _ := zones.zone_find(zone.name)
 	end := zones.unix_from_date(CHECKED_UNTIL, 1, 1)
-	at := i64(0)
+	at := min(i64)
 	for c in zone.changes {
-		if c.at <= 0 || c.at >= end {
+		if c.at == min(i64) || c.at >= end {
 			continue
 		}
 		next, _ := zones.zone_next(index, at)
-		back, is_first := zones.zone_previous(index, c.at)
-		if next != c.at || is_first != (at > 0) || back != at {
+		back, has_back := zones.zone_previous(index, c.at)
+		if next != c.at || has_back != (at > min(i64)) || has_back && back != at {
 			fail("%s has a change at %d, and the table one at %d after %d", zone.name, c.at, next, back)
 		}
 		for t in ([]i64{c.at - 1, c.at}) {
@@ -548,7 +543,7 @@ zone_check :: proc(zone: ^Zone) -> (times: int) {
 	if next, more := zones.zone_next(index, at); more && next < end {
 		fail("%s has a change at %d in the table that is not in the source", zone.name, next)
 	}
-	if int(zones.zone_offset(index, 0)) != offset_at(zone, 0) {
+	if int(zones.zone_offset(index, min(i64))) != offset_at(zone, min(i64)) {
 		fail("%s begins with another offset", zone.name)
 	}
 	return times + 1
