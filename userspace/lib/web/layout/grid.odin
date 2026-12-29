@@ -656,7 +656,7 @@ hole_take :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32, start, needs: 
 	if best_of < 0 {
 		return
 	}
-	for i := 0; i < p.hole_count; i += 1 {
+	for i := 0; i < p.hole_count && needs > NEAR; i += 1 { // else nothing of them is taken
 		h := &p.holes[i]
 		if int(h.lane) < best_of || int(h.lane) >= best_of + count || h.from > best + NEAR || h.to < best + needs - NEAR {
 			continue

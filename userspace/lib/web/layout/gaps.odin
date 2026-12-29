@@ -14,6 +14,12 @@ In a gap, a joint is where others meet it, and a block is where an item goes acr
 and rule-break and rule-visibility-items say which stretches become one line.
 */
 
+// Whether a grid has lines if it has neither lanes nor the tracks of a grid around it. All here is ready for that, but it is off as
+// long as there is no forced colors mode: a test of that has blue lines, and wants black ones.
+// https://www.w3.org/TR/css-color-adjust-1/#forced
+@(private = "file")
+PLAIN_LINES :: false
+
 // What is kept of a grid that has lines
 Gaps :: struct {
 	first:  u32, // of its tracks, in Layout.spots: columns, then rows
@@ -90,7 +96,7 @@ from the begin of the lanes; it becomes how far that is from the border of the i
 gaps_keep :: proc "contextless" (l: ^Layout, p: ^Plan, start, end: f32, whole: [2]bool) {
 	b := &l.boxes[p.box]
 	r := css.rare_of(l.c, style(l, p.box))
-	if !css.rule_shows(r, 0) && !css.rule_shows(r, 1) {
+	if !(p.lanes || p.axis[0].sub || p.axis[1].sub || PLAIN_LINES) || !css.rule_shows(r, 0) && !css.rule_shows(r, 1) {
 		return
 	}
 	g := Gaps{lanes = p.lanes, lane = p.lane, mirrored = columns_back(l, p.box)}
@@ -308,7 +314,8 @@ spots_move :: proc "contextless" (l: ^Layout, box: u32, spots, moved: []Spot) {
 	}
 }
 
-// Whether a gap between two that are above each other is there: not if one of them is in another slice.
+// Whether a gap between two that are above each other is there: not if one of them is in another slice, or if the cut
+// between them has taken all of it.
 // https://www.w3.org/TR/css-break-3/#break-margins
 @(private = "file")
 is_whole :: proc "contextless" (w: ^Work, from, to: f32) -> bool {
@@ -316,7 +323,8 @@ is_whole :: proc "contextless" (w: ^Work, from, to: f32) -> bool {
 		return true
 	}
 	v := &w.l.views[w.l.view]
-	return (v.is_first || from >= v.top - w.place.y - NEAR) && to < v.bottom - w.place.y - NEAR
+	top := v.top - w.place.y
+	return (v.is_first || from > top + NEAR || from >= top - NEAR && to > from + NEAR) && to < v.bottom - w.place.y - NEAR
 }
 
 // The width that a line takes, or 0 if it cannot be seen

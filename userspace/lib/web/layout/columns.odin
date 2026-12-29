@@ -1230,6 +1230,30 @@ lanes_stand :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	return lanes && lane == 0
 }
 
+// How much of what is below an item in such lanes has to be with its end, as there is to be no cut between them. `is_last`: nothing
+// is below it in one of its lanes. https://drafts.csswg.org/css-grid-3/#pagination
+@(private)
+lanes_stay :: proc "contextless" (l: ^Layout, box, item: u32, sorted: bool) -> (stays: f32, is_last: bool) {
+	lanes_of :: proc "contextless" (k: ^Box) -> u128 {
+		from, count := item_tracks(k, 0)
+		return (1 << uint(count) - 1) << uint(from)
+	}
+	k := &l.boxes[item]
+	end, after := old_y(k) + old_h(k), after_of(l, item)
+	left := lanes_of(k)
+	for next := next_down(l, box, item, sorted); next != 0 && left != 0; next = next_down(l, box, next, sorted) {
+		n := &l.boxes[next]
+		if left & lanes_of(n) == 0 {
+			continue
+		}
+		left &~= lanes_of(n)
+		if max(after, before_of(l, next)) == .Avoid {
+			stays = max(stays, max(old_y(n) - end, 0) + lead_next(l, next))
+		}
+	}
+	return stays, left != 0
+}
+
 // The boxes beside each other from `first` on: the one behind them, where they end, and how much of them is in one slice
 @(private)
 row_of :: proc "contextless" (l: ^Layout, box, first: u32, sorted: bool) -> (next: u32, edge, bottom, lead, piece: f32, before, after: Between) {
@@ -1384,8 +1408,12 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 			}
 		}
 		stays := f32(0)
-		if row_stays > 0 {
-			stays = row_stays + max(row_bottom - old - h, 0)
+		is_last := true
+		if lanes && (upper < 0 || max(after_of(l, ended[upper].box), before_of(l, child)) != .Avoid) {
+			stays, is_last = lanes_stay(l, box, child, sorted)
+		}
+		if row_stays > 0 && is_last {
+			stays = max(stays, row_stays + max(row_bottom - old - h, 0))
 		}
 		end := box_break(k, child, top, y, stays, nil, true) + c.raised
 		at := count % len(ended)
@@ -1855,7 +1883,7 @@ columns_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, bo
 		}
 		if around == 0 || around_whole || in_view(&l.views[around], above + s.y) {
 			if before != 0 && s.spanner == 0 && s.column > 0 && l.slices[before].segment == s.segment {
-				rule_show(l, box, int(s.column) - 1, t.count - 1, left + min(s.x, l.slices[before].x) + t.w + t.gap / 2, above + s.y, rule_height(l, box, &s), frame)
+				rule_show(l, box, int(s.column) - 1, max(t.count - 1, int(s.column)), left + min(s.x, l.slices[before].x) + t.w + t.gap / 2, above + s.y, rule_height(l, box, &s), frame)
 			}
 			dx, dy := s.x, s.y - s.from
 			l.view = view_add(l, {
