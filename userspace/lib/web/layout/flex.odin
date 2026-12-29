@@ -317,8 +317,8 @@ picture_ratio :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
 		return 0
 	}
 	rare := css.rare_of(l.c, style(l, box))
-	if w, h, _, own := picture_own(l, box); own && (rare.ratio == 0 || rare.ratio_auto) {
-		return w / h
+	if _, _, by, _ := picture_own(l, box); by > 0 && (rare.ratio == 0 || rare.ratio_auto) {
+		return by
 	}
 	return rare.ratio
 }
@@ -513,6 +513,7 @@ flex_begin_column :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 	content, own := l.content_h, l.free_h
 	if k.kind == .Picture || k.kind == .Control {
 		content = by_width if by_width >= 0 else k.h
+		k.natural = content if k.kind == .Picture else k.natural // for its limits, now that its width is known
 	} else if by_width >= 0 { // https://www.w3.org/TR/css-flexbox-1/#content-size-suggestion
 		content = max(content, by_width)
 		if most, ok := width_from(l, item, .Max_Width, f.room); ok {

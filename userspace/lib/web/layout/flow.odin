@@ -147,6 +147,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	if b.has_legend { // https://html.spec.whatwg.org/multipage/rendering.html#the-fieldset-and-legend-elements
 		legend := b.first
 		k := &l.boxes[legend]
+		edges_make(l, legend, w - across(b.pad))
 		lay_alone(l, legend, w - across(b.pad), shrink(l, legend, w - across(b.pad)))
 		border := s_top(l, box)
 		k.x, k.y = b.pad[.Left] + k.margin[.Left], 0

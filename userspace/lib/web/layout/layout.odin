@@ -968,30 +968,39 @@ shrink :: proc "contextless" (l: ^Layout, box: u32, room: f32) -> f32 {
 	return min(max(b.least + more, room), b.most + more)
 }
 
-// The size that a picture has of its own, without borders. `loose`: it has no size but only a ratio.
+// The size that a picture has of its own, without borders, and how wide it is for its height, or 0 if nobody says so.
+// `loose`: it has no size but only that.
 // https://www.w3.org/TR/css-images-3/#natural-dimensions
 @(private)
-picture_own :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32, loose, ratio: bool) {
+picture_own :: proc "contextless" (l: ^Layout, box: u32) -> (w, h, by: f32, loose: bool) {
 	b := &l.boxes[box]
 	s := style(l, box)
-	if contains(l, b) == .Both { // https://www.w3.org/TR/css-contain-2/#containment-size
-		w, _ = inner_size(l, b, 0)
-		h, _ = inner_size(l, b, 1)
-		return
+	is_part :: proc "contextless" (text: string) -> bool {
+		return len(text) > 0 && text[len(text) - 1] == '%'
 	}
-	w, h, loose, ratio = l.picture_size(l.user_ptr, b.node)
-	if ratio {
-		return w, h, loose, w > 0 && h > 0
-	}
-	w, h = 0, 0
-	zoom := l.c.zoom * s.zoom
 	tag := l.d.nodes[b.node].tag
 	attr_w, _ := html.attr(l.d, b.node, "width")
 	attr_h, _ := html.attr(l.d, b.node, "height")
+	aw := html_number(attr_w, -1) if !is_part(attr_w) else -1
+	ah := html_number(attr_h, -1) if !is_part(attr_h) else -1
+	if contains(l, b) == .Both { // https://www.w3.org/TR/css-contain-2/#containment-size
+		w, _ = inner_size(l, b, 0)
+		h, _ = inner_size(l, b, 1)
+		if (tag == .Img || tag == .Video || tag == .Canvas) && aw > 0 && ah > 0 { // that is a style, and stays
+			by = f32(aw) / f32(ah)
+		}
+		return
+	}
+	known: bool
+	if w, h, loose, known = l.picture_size(l.user_ptr, b.node); known {
+		return w, h, w / h if w > 0 && h > 0 else 0, loose
+	}
+	w, h = 0, 0
+	zoom := l.c.zoom * s.zoom
 	#partial switch tag {
 	case .Canvas: // https://html.spec.whatwg.org/multipage/canvas.html#attr-canvas-width
 		w, h = f32(html_number(attr_w, 300)) * zoom, f32(html_number(attr_h, 150)) * zoom
-		return w, h, false, w > 0 && h > 0
+		return w, h, w / h if w > 0 && h > 0 else 0, false
 	case .Img:
 		if alt, _ := html.attr(l.d, b.node, "alt"); alt != "" {
 			ascent, descent := l.metrics(l.user_ptr, s)
@@ -1000,14 +1009,9 @@ picture_own :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32, loose, r
 	case .Iframe, .Video, .Object, .Embed, .Svg:
 		w, h = 300 * zoom, 150 * zoom // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
 	}
-	is_part :: proc "contextless" (text: string) -> bool {
-		return len(text) > 0 && text[len(text) - 1] == '%'
-	}
 	// The attributes say what will be there. https://html.spec.whatwg.org/multipage/rendering.html#map-to-the-aspect-ratio-property
-	aw := html_number(attr_w, -1) if !is_part(attr_w) else -1
-	ah := html_number(attr_h, -1) if !is_part(attr_h) else -1
 	if aw > 0 && ah > 0 {
-		return f32(aw) * zoom, f32(ah) * zoom, false, true
+		return f32(aw) * zoom, f32(ah) * zoom, f32(aw) / f32(ah), false
 	}
 	if tag == .Svg { // https://www.w3.org/TR/SVG2/coords.html#SizingSVGInCSS
 		w = f32(aw) * zoom if aw >= 0 else w
@@ -1022,19 +1026,18 @@ picture_own :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32, loose, r
 picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_around: f32, free := false) -> (w, h: f32) {
 	b := &l.boxes[box]
 	s := style(l, box)
-	own_w, own_h: f32
-	ratio, loose := false, false
+	own_w, own_h, by: f32
+	loose := false
 	if b.kind == .Control {
 		own_w, own_h = control_measure(l, box)
 	} else {
-		own_w, own_h, loose, ratio = picture_own(l, box)
+		own_w, own_h, by, loose = picture_own(l, box)
 	}
 	pw, ph := across(b.pad), upright(b.pad)
-	ratio &= own_w > 0 && own_h > 0
-	by := own_w / own_h if ratio else 0
+	ratio := by > 0
 	if rare := css.rare_of(l.c, s); b.kind == .Picture && rare.ratio > 0 && !(ratio && rare.ratio_auto) {
 		by, ratio = rare.ratio, true // its own size gives in: https://www.w3.org/TR/css-sizing-4/#aspect-ratio
-		if own_w == 0 {
+		if own_w == 0 && (own_h > 0 || contains(l, b) != .Both) {
 			own_w = width_by(l, box, by, own_h + ph) - pw if own_h > 0 else 300 // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
 		}
 		own_h = height_by(l, box, by, own_w + pw) - ph
