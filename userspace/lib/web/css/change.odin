@@ -710,6 +710,17 @@ style_compare :: proc "contextless" (c: ^Sheets, old, new: u32) -> Changed {
 			same(c, &x[i], &y[i])
 		}
 		same(c, &r.container_name, &s.container_name)
+		is_out :: proc "contextless" (s: ^Style) -> bool {
+			return s.word[.Position] == .Absolute || s.word[.Position] == .Fixed
+		}
+		if is_out(&a) && is_out(&b) { // the layout has worked these out, and does it again if it has to
+			for text, i in s.anchored {
+				if text.count > 0 && text == r.anchored[i] {
+					b.length[Lengths(i)] = a.length[Lengths(i)]
+					c.styles[new].length[Lengths(i)] = a.length[Lengths(i)]
+				}
+			}
+		}
 		if r == s {
 			b.rare = a.rare
 		}

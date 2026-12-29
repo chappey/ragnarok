@@ -19,6 +19,7 @@ Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
 Containment 3, for @container, of August 2022 https://www.w3.org/TR/css-contain-3/
 Lists and Counters 3, of November 2020        https://www.w3.org/TR/css-lists-3/
 Animations 1, of March 2023        https://www.w3.org/TR/css-animations-1/
+Anchor Positioning 1, without position-area and @position-try   https://drafts.csswg.org/css-anchor-position-1/
 
 The parts that pages made of text need. Left out: movement, filters, columns, fonts from the network,
 @scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
@@ -111,6 +112,7 @@ Others :: enum u8 {
 	Animation_Name, Animation_Duration, Animation_Delay, Animation_Count, Animation_Direction, Animation_Fill, Animation_Play, // see animate.odin
 	Line_Clamp,
 	Text_Shadow,
+	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
 }
 
 // All of them in one row
@@ -220,6 +222,8 @@ Rare :: struct {
 	transform, translate, rotate, scale, origin: Span, // see move.odin
 	shadow, fit, fit_at, ground_clip: Span, // see shine.odin
 	counter_reset, counter_increment, counter_set: Span, // see counters.odin
+	anchor_name, position_anchor, fallbacks: Span, // see anchor.odin
+	anchored:   [int(Lengths.Margin_Left) + 1]Span, // by Lengths: the texts of those that go by an anchor
 	ratio:      f32, // aspect-ratio: how wide it is for its height, or 0
 	ratio_auto: b32, // a picture keeps its own, if it has one
 	flex_lines: u32, // flex-line-count, or 0 if that was not asked for
@@ -305,6 +309,7 @@ Sheets :: struct {
 	above:        Above, // while styles are made
 	marks:        Marks, // by marks_open: what has to be made again
 	has_letters:  bool, // some element has a ::first-letter
+	has_anchored: bool, // and some a length that goes by an anchor
 	shows_attrs:  bool, // the text of some ::before or ::after has an attr()
 	registered:   [REGISTERED_MOST]Registered,
 	registered_count: int,

@@ -192,13 +192,14 @@ insets_of :: proc "contextless" (l: ^Layout, id: Id) -> (insets: [css.Side]css.L
 	box, steps = box_of(l, id)
 	w, h: f32
 	other: [css.Side]f32 // what one that is auto comes to
+	flipped: [2]bool // and then the others do as well
 	if position == .Absolute || position == .Fixed {
 		b := &l.boxes[box]
 		if box == 0 || !b.waits {
 			return
 		}
 		x, y := page_place(l, box)
-		w, h = b.least, b.most
+		w, h, flipped = b.least, b.most, b.flipped
 		other = {
 			.Top    = y - b.margin[.Top] - b.base,
 			.Right  = b.flexed + w - x - b.w - b.margin[.Right],
@@ -232,8 +233,9 @@ insets_of :: proc "contextless" (l: ^Layout, id: Id) -> (insets: [css.Side]css.L
 	for &inset, side in insets {
 		v := s.length[css.Lengths(int(css.Lengths.Top) + int(side))]
 		value, is_known := height_of(v, h if side == .Top || side == .Bottom else w)
+		is_flipped := flipped.y if side == .Top || side == .Bottom else flipped.x
 		switch {
-		case is_known: inset = {px = value}
+		case is_known && !is_flipped: inset = {px = value}
 		case position == .Sticky: inset = v
 		case: inset = {px = other[side]}
 		}

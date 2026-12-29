@@ -905,9 +905,17 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 		out(b, text_of(c, e.value))
 		return
 	}
-	r := Reader{c, int(e.value.at), int(e.value.at + e.value.count)}
+	out_tokens(b, e, int(e.value.at), int(e.value.at + e.value.count), 0)
+}
+
+// A part of it, in so many brackets
+@(private = "file")
+out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
+	c := b.c
+	r := Reader{c, from, to}
 	spaced, first := false, true // white space came, and nothing or a bracket is in front
-	depth := 0
+	depth := around
+	anchors: u64 // a bit for each depth that is in the ( ) of anchor() or anchor-size()
 	for {
 		t := next(&r)
 		slash := t.kind == .Delim && t.char == '/' && depth == 0
@@ -930,7 +938,7 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 		#partial switch t.kind {
 		case .Number:
 			out_number(b, t.number)
-			if t.number == 0 && depth == 0 && has_lengths(e) {
+			if t.number == 0 && (depth == 0 && has_lengths(e) || anchors >> uint(depth) & 1 != 0) {
 				out(b, "px")
 			}
 		case .Percent:
@@ -954,7 +962,7 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 			word := text_of(c, t.text)
 			_, is_color := color_named(word)
 			is_ours := e.short == .None && int(e.property) < P_OTHERS || word_find(word) != .None_Such || is_color || html.same(word, "currentcolor")
-			if is_ours || e.raw {
+			if (is_ours || e.raw) && !is_dashed(word) {
 				out_lower(b, source)
 			} else {
 				out(b, source)
@@ -969,19 +977,181 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 				}
 				r.at = inside
 			}
+			if e.raw && html.same(name, "calc") {
+				if inner, ok := anchor_alone(&r); ok { // https://www.w3.org/TR/css-values-4/#calc-simplification
+					out_tokens(b, e, int(inner.at), int(inner.at + inner.count), depth)
+					continue
+				}
+				if depth == 0 && out_sorted(b, e, &r) {
+					continue
+				}
+			}
 			out_lower(b, source)
 			depth += 1
 			first = true
+			if function := math_find(name); function == .Anchor || function == .Anchor_Size {
+				anchors |= 1 << uint(depth)
+				if place, name_, ok := anchor_turned(&r); ok { // the name comes first
+					out(b, text_of(c, name_))
+					out(b, " ")
+					out_tokens(b, e, int(place.at), int(place.at + place.count), depth)
+					first = false
+				}
+			}
 		case .Open:
 			out(b, source)
 			depth += 1
 			first = true
 		case .Close:
 			out(b, source)
+			anchors &~= 1 << uint(depth)
 			depth -= 1
 		case: out(b, source)
 		}
 	}
+}
+
+// Behind the ( of a calculation: whether it is no more than an anchor() or anchor-size(). Then it is passed over.
+@(private = "file")
+anchor_alone :: proc "contextless" (r: ^Reader) -> (inner: Span, ok: bool) {
+	ahead := r^
+	t := next_solid(&ahead)
+	if t.kind != .Function {
+		return
+	}
+	if function := math_find(text_of(r.c, t.text)); function != .Anchor && function != .Anchor_Size {
+		return
+	}
+	block_skip(&ahead)
+	inner = span(int(t.at), ahead.at)
+	if end := next_solid(&ahead); end.kind != .Close && end.kind != .End {
+		return
+	}
+	r^ = ahead
+	return inner, true
+}
+
+@(private = "file")
+Term :: struct {
+	text: Span,
+	rank: enum u8 {
+		Percent,
+		Length,
+		Other,
+	},
+	count: int, // of its parts
+	number: f32, // if it is one
+	is_number: bool,
+}
+
+// Behind the ( of a calc() with an anchor in it: writes it with the parts of a sum or a product in their order, and passes over
+// it. False if it is in that order, or is none of the plain ones, and then nothing is done.
+// https://www.w3.org/TR/css-values-4/#sort-a-calculations-children
+@(private = "file")
+out_sorted :: proc "contextless" (b: ^Block, e: ^Entry, r: ^Reader) -> bool {
+	c := r.c
+	terms: [8]Term
+	count, ranks := 0, [3]int{}
+	sign := u8(0) // between all of them
+	has_anchor := false
+	ahead := r^
+	for {
+		t := next_solid(&ahead)
+		term := &terms[count]
+		#partial switch t.kind {
+		case .End: return false
+		case .Close, .Delim:
+			if term.count != 1 {
+				return false
+			}
+			ranks[int(term.rank)] += 1
+			count += 1
+			if t.kind == .Delim {
+				if count == len(terms) || sign != 0 && sign != t.char || t.char == '-' {
+					return false
+				}
+				sign = t.char
+				continue
+			}
+		case:
+			#partial switch t.kind {
+			case .Percent:   term.rank = .Percent
+			case .Dimension: term.rank = .Length
+			case .Number:    term.rank, term.number, term.is_number = .Other, t.number, true
+			case .Function, .Open:
+				term.rank = .Other
+				inner := Reader{c, int(t.at), 0}
+				block_skip(&ahead)
+				inner.end = ahead.at
+				for one := next(&inner); one.kind != .End; one = next(&inner) {
+					if function := math_find(text_of(c, one.text)) if one.kind == .Function else .None; function == .Anchor || function == .Anchor_Size {
+						has_anchor = true
+					}
+				}
+			case: return false
+			}
+			term.text = span(int(t.at), ahead.at)
+			term.count += 1
+			continue
+		}
+		break
+	}
+	if !has_anchor || count < 2 {
+		return false
+	}
+	switch sign {
+	case '+':
+		if ranks[0] > 1 || ranks[1] > 1 { // they would have to be added up
+			return false
+		}
+		out(b, "calc(")
+		is_first := true
+		for rank in 0 ..< len(ranks) {
+			for &term in terms[:count] {
+				if int(term.rank) == rank {
+					out(b, "" if is_first else " + ")
+					out_tokens(b, e, int(term.text.at), int(term.text.at + term.text.count), 1)
+					is_first = false
+				}
+			}
+		}
+	case '*', '/':
+		if count != 2 || !terms[1].is_number || terms[0].is_number || terms[1].number == 0 {
+			return false
+		}
+		out(b, "calc(")
+		out_number(b, terms[1].number if sign == '*' else 1 / terms[1].number)
+		out(b, " * ")
+		out_tokens(b, e, int(terms[0].text.at), int(terms[0].text.at + terms[0].text.count), 1)
+	case: return false
+	}
+	out(b, ")")
+	r^ = ahead
+	return true
+}
+
+// Behind the ( of one of those: the side or the size if the name of the anchor stands behind it, and that name. Then both are
+// passed over.
+@(private = "file")
+anchor_turned :: proc "contextless" (r: ^Reader) -> (place, name: Span, ok: bool) {
+	ahead := r^
+	t := next_solid(&ahead)
+	#partial switch t.kind {
+	case .Ident:
+		if is_dashed(text_of(r.c, t.text)) {
+			return
+		}
+	case .Percent:
+	case .Function: block_skip(&ahead)
+	case: return
+	}
+	place = span(int(t.at), ahead.at)
+	behind := next_solid(&ahead)
+	if behind.kind != .Ident || !is_dashed(text_of(r.c, behind.text)) {
+		return
+	}
+	r^ = ahead
+	return place, behind.text, true
 }
 
 // https://drafts.csswg.org/cssom/#serialize-a-string

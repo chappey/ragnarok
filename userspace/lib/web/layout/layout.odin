@@ -8,6 +8,7 @@ Flexible Box Layout 1              https://www.w3.org/TR/css-flexbox-1/
 Flexible Box Layout 2, for balance https://drafts.csswg.org/css-flexbox-2/
 Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
 Grid Layout 2, for subgrids        https://www.w3.org/TR/css-grid-2/
+Anchor Positioning 1, in part      https://drafts.csswg.org/css-anchor-position-1/
 Positioned Layout 3, Text 3        https://www.w3.org/TR/css-position-3/ https://www.w3.org/TR/css-text-3/
 Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
 Overflow 3, Transforms 1           https://www.w3.org/TR/css-overflow-3/ https://www.w3.org/TR/css-transforms-1/
@@ -49,6 +50,10 @@ Box :: struct {
 	turned:  bool, // Lines: some of it can run from right to left, so each line is put in order: see bidi_make
 	from_right: bool, // Lines: they begin at the right
 	floats, out: bool, // it floats, or is positioned
+	follows: u32, // the box of its anchor, or 0, on the axes `along`: see anchor.odin
+	along:   [2]bool,
+	flipped: [2]bool, // one of its position-try-fallbacks turned it over, on these axes
+	placing, placed: bool, // it was in there, and is being laid out or has its place
 	waits:   bool, // it is in Layout.waiting. Once that is done, (flexed, base, least, most) is what it was placed in, on the page
 	has_legend: bool, // and that is the first child
 	sized:   bool, // `least` and `most` are known
@@ -172,6 +177,7 @@ Frame_Kind :: enum u8 {
 	Fixed, // it stays where it is in the window
 	Sticky, // it stays in sight as long as the box around it is
 	Moved, // by a transform
+	Following, // it is scrolled as its anchor is, which is somewhere else
 }
 
 // What is done to all that has it as its frame, or as one around that
@@ -184,6 +190,8 @@ Frame :: struct {
 	all_w, all_h: f32, // Cut and Scroll: how large it is inside
 	limit:   Rect, // Sticky: where it can be
 	m:       css.Matrix, // Moved
+	anchor:  u16, // Following: the frame that the anchor is in
+	along:   [2]bool, // and on which axes it follows that
 }
 
 Float :: struct {
@@ -238,6 +246,8 @@ Layout :: struct {
 	letter:   u32, // the style of the element whose ::first-letter is in the next text, or 0
 	clamp:    Clamp, // of the box around what is laid out
 	plan:     ^Plan, // of the grid around what is laid out, see grid.odin
+	anchors:  [ANCHORS_MOST]Anchor, // in the order of the page, see anchor.odin
+	anchor_count, anchor_depth: int,
 }
 
 // Of a box that only shows so many lines: the last of those. https://www.w3.org/TR/css-overflow-4/#webkit-line-clamp
@@ -319,6 +329,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 			bidi_make(l, box)
 		}
 	}
+	anchors_note(l)
 	l.laid_most = REPEATS_MOST * (l.box_count + l.item_count + l.text_used / 4) // about as many words as that
 	lay_alone(l, root, l.width, height_around = l.height)
 	l.boxes[root].x = l.boxes[root].margin[.Left]
@@ -329,7 +340,9 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	}
 	l.boxes[root].y = l.boxes[root].margin[.Top]
 	for i := 0; i < l.waiting_count; i += 1 {
-		waiting_lay(l, l.waiting[i])
+		if !l.boxes[l.waiting[i]].placed { // else another one is anchored to it
+			waiting_lay(l, l.waiting[i])
+		}
 	}
 	// https://www.w3.org/TR/css-backgrounds-3/#body-background
 	l.ground, l.ground_style = 0xFF_FFFFFF, 0

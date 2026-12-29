@@ -16,6 +16,7 @@ Math :: enum u8 {
 	Sin, Cos, Tan, Asin, Acos, Atan, Atan2, // https://www.w3.org/TR/css-values-4/#trig-funcs
 	Pow, Sqrt, Hypot, Log, Exp, // https://www.w3.org/TR/css-values-4/#exponent-funcs
 	Abs, Sign, // https://www.w3.org/TR/css-values-4/#sign-funcs
+	Anchor, Anchor_Size, // see anchor.odin
 }
 
 @(private = "file", rodata)
@@ -23,6 +24,7 @@ math_names := [Math]string {
 	.None = "", .Calc = "calc", .Min = "min", .Max = "max", .Clamp = "clamp", .Round = "round", .Mod = "mod", .Rem = "rem",
 	.Sin = "sin", .Cos = "cos", .Tan = "tan", .Asin = "asin", .Acos = "acos", .Atan = "atan", .Atan2 = "atan2",
 	.Pow = "pow", .Sqrt = "sqrt", .Hypot = "hypot", .Log = "log", .Exp = "exp", .Abs = "abs", .Sign = "sign",
+	.Anchor = "anchor", .Anchor_Size = "anchor-size",
 }
 
 // How many arguments each can have. 0 is for any number of them
@@ -31,11 +33,12 @@ math_counts := [Math][2]int {
 	.None = {0, 0}, .Calc = {1, 1}, .Min = {1, 0}, .Max = {1, 0}, .Clamp = {3, 3}, .Round = {1, 2}, .Mod = {2, 2}, .Rem = {2, 2},
 	.Sin = {1, 1}, .Cos = {1, 1}, .Tan = {1, 1}, .Asin = {1, 1}, .Acos = {1, 1}, .Atan = {1, 1}, .Atan2 = {2, 2},
 	.Pow = {2, 2}, .Sqrt = {1, 1}, .Hypot = {1, 0}, .Log = {1, 2}, .Exp = {1, 1}, .Abs = {1, 1}, .Sign = {1, 1},
+	.Anchor = {0, 0}, .Anchor_Size = {0, 0},
 }
 
-@(private = "file")
+@(private)
 math_find :: proc "contextless" (name: string) -> Math {
-	if len(name) < 3 || len(name) > 5 {
+	if len(name) < 3 || len(name) > len("anchor-size") {
 		return .None
 	}
 	for known, function in math_names {
@@ -111,10 +114,13 @@ estimate :: proc "contextless" (c: ^Sheets, x: Sum) -> f32 {
 	return x.px + x.percent * c.width / 100
 }
 
-@(private = "file")
+@(private)
 arguments_read :: proc "contextless" (r: ^Reader, s: ^Sizes, function: Math, depth: int) -> (all: Sum) {
 	if depth > MATH_DEPTH || function == .None {
 		return
+	}
+	if function == .Anchor || function == .Anchor_Size {
+		return anchor_read(r, s, .Side if function == .Anchor else .Size, depth)
 	}
 	c := r.c
 	rounding := Rounding.Nearest
@@ -212,7 +218,7 @@ function_work :: proc "contextless" (c: ^Sheets, function: Math, rounding: Round
 	a, b := n[0], n[1]
 	value := f64(0)
 	switch function {
-	case .None, .Calc, .Min, .Max, .Clamp, .Hypot: return
+	case .None, .Calc, .Min, .Max, .Clamp, .Hypot, .Anchor, .Anchor_Size: return
 	case .Round:
 		if len(list) == 1 {
 			if type != .Number {
@@ -324,7 +330,7 @@ product_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: 
 	return
 }
 
-@(private = "file")
+@(private)
 term_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum) {
 	t := next_solid(r)
 	#partial switch t.kind {

@@ -217,7 +217,7 @@ extent_note :: proc "contextless" (l: ^Layout, frame: u16, r: Rect) {
 			f.all_h = max(f.all_h, r.y + r.h - f.y)
 			return
 		case .Fixed: return
-		case .Sticky:
+		case .Sticky, .Following:
 		case .Moved: r = rect_moved(f.m, r)
 		}
 		if at == 0 {
@@ -405,6 +405,13 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		frame.limit = {px + parent.pad[.Left], py + parent.pad[.Top], parent.w - across(parent.pad), parent.h - upright(parent.pad)}
 		place.frame = frame_add(l, frame)
 		frame.outer = place.frame
+	}
+	if b.follows != 0 { // https://drafts.csswg.org/css-anchor-position-1/#scroll
+		if _, anchor := box_place(l, b.follows); anchor != place.frame {
+			frame.kind, frame.anchor, frame.along = .Following, anchor, b.along
+			place.frame = frame_add(l, frame)
+			frame.outer = place.frame
+		}
 	}
 	if is_moved {
 		m := css.moved(l.c, s, b.w, b.h)

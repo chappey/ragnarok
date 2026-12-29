@@ -38,6 +38,7 @@ Sizes :: struct {
 	color:  u32, // what currentcolor is
 	origin: ^Source_Color, // what the names of its parts stand for in a calculation, if there is one
 	family: Family, // of the font
+	anchors: ^Anchors, // if the value can speak of them
 }
 
 // https://www.w3.org/TR/css-values-4/#lengths
@@ -280,6 +281,14 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 				if !sum.ok || sum.type == .Angle {
 					return
 				}
+				if s.anchors != nil && s.anchors.used {
+					s.anchors.used = false
+					if sum.type != .Length {
+						return
+					}
+					p.d.kind, p.d.span = .Anchored, span(int(t.at), r.at)
+					break
+				}
 				p.d.kind, p.d.number, p.d.unit, p.d.computed = .Number if sum.type == .Number else .Length, sum.px, .Px, true
 				if sum.percent != 0 {
 					p.d.kind, p.d.number = .Percent, sum.percent
@@ -364,11 +373,27 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		put(c, property, {kind = .Text, span = names})
 		return true
 	}
+	if short == .None && (property == of_other(.Anchor_Name) || property == of_other(.Position_Anchor)) {
+		names := anchor_names_read(c, from, to, property == of_other(.Anchor_Name)) or_return
+		put(c, property, {kind = .Text, span = names})
+		return true
+	}
+	if short == .None && property == of_other(.Position_Try_Fallbacks) {
+		put(c, property, {kind = .Text, span = fallbacks_read(c, from, to) or_return})
+		return true
+	}
 	if short == .Animation || short == .None && animation_is(property) {
 		return animation_read(c, property, short, from, to)
 	}
 	pieces: [PIECES_MOST]Piece
+	anchors := Anchors{takes = anchors_taken(property, short)}
+	if s != nil && anchors.takes != {} {
+		s.anchors = &anchors
+	}
 	count, ok := pieces_read(c, from, to, s, &pieces)
+	if s != nil {
+		s.anchors = nil
+	}
 	if !ok && !(property == of_other(.Font_Family) && short == .None) {
 		return false
 	}
@@ -632,6 +657,7 @@ length_fits :: proc "contextless" (p: Lengths, d: ^Decl) -> bool {
 		     .Padding_Left, .Flex_Basis, .Row_Gap, .Column_Gap, .Fit_Tolerance: return d.number >= 0 || d.kind == .Percent && d.color != 0
 		}
 		return true
+	case .Anchored: return true // see anchors_taken
 	case .Number:
 		d.kind, d.unit = .Length, .Px
 		if d.number == 0 {
@@ -771,7 +797,8 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
-	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play:
+	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play,
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)

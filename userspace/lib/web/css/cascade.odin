@@ -102,7 +102,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	c.style_count = 1
 	c.rares[0], c.rare_count = {}, 1
 	c.root_size = 16 * c.zoom
-	c.has_letters = false
+	c.has_letters, c.has_anchored = false, false
 	c.scopes[0] = {}
 	for &q in c.queries[:c.query_count] {
 		q.seen = 0
@@ -461,7 +461,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	s := &c.styles[made]
 	from := &c.styles[above]
 	// The size of the font first: other lengths can depend on it.
-	sizes := Sizes{from.size, c.root_size, line_of(from), s.near, from.color[.Color], nil, from.family}
+	sizes := Sizes{from.size, c.root_size, line_of(from), s.near, from.color[.Color], nil, from.family, nil}
 	if id != 0 && id == c.d.html {
 		sizes.root = 16 * c.zoom
 	}
@@ -622,6 +622,8 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 			case .Normal:      l^ = {kind = .Normal}
 			case:              l^ = {kind = .Auto}
 			}
+		} else if d.kind == .Anchored {
+			anchored_put(c, s, Lengths(at), d.span, sizes)
 		} else {
 			l^ = length_make(c, d, sizes)
 		}
@@ -679,6 +681,9 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Counter_Reset:     return &r.counter_reset
 	case .Counter_Increment: return &r.counter_increment
 	case .Counter_Set:       return &r.counter_set
+	case .Anchor_Name:       return &r.anchor_name
+	case .Position_Anchor:   return &r.position_anchor
+	case .Position_Try_Fallbacks: return &r.fallbacks
 	}
 	return &r.lines[int(p) - int(Others.Column_Start)]
 }
@@ -806,7 +811,8 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
-	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name:
+	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks:
 		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
 	}
 }
@@ -879,7 +885,8 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
-	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name:
+	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks:
 		rare_put(c, s, p, d.span)
 	case .Quotes: s.quotes = quotes_keep(c, d.span)
 	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play:
@@ -925,7 +932,7 @@ expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) 
 			}
 			keeps := false
 			for one in c.decls[c.expanded_at:][:c.expanded_count] {
-				keeps |= one.kind == .Text && one.span.count > 0
+				keeps |= (one.kind == .Text || one.kind == .Anchored) && one.span.count > 0
 			}
 			if !keeps {
 				c.used = at

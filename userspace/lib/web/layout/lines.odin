@@ -362,10 +362,15 @@ inside_of :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32) {
 	return max(b.w - across(b.pad), 0), max(b.h - upright(b.pad), 0)
 }
 
-// Whether an inline element needs a box in its lines: there is something to see, or what is positioned in it needs its place
+// Whether an inline element needs a box in its lines: there is something to see, or what is positioned in it or
+// anchored to it needs its place
 @(private)
 is_drawn :: proc "contextless" (l: ^Layout, s: ^css.Style) -> bool {
-	return is_seen(s) || s.word[.Position] != .Static || s.rare != 0 && css.rare_of(l.c, s).outline.style != .None
+	if is_seen(s) || s.word[.Position] != .Static {
+		return true
+	}
+	r := css.rare_of(l.c, s)
+	return s.rare != 0 && (r.outline.style != .None || l.c.has_anchored && r.anchor_name.count > 0)
 }
 
 @(private)

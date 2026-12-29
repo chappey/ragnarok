@@ -71,6 +71,9 @@ look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 			}
 		case .Fixed: s^ = {shift = {view.x, view.y}, clip = view, view = view}
 		case .Sticky: s.shift += sticky_shift(p, f, s)
+		case .Following:
+			by := scrolled_by(p, f.anchor) - scrolled_by(p, f.outer)
+			s.shift += {by.x if f.along.x else 0, by.y if f.along.y else 0}
 		case .Moved:
 			if f.m[0] == 1 && f.m[1] == 0 && f.m[2] == 0 && f.m[3] == 1 {
 				s.shift += {f.m[4], f.m[5]}
@@ -103,6 +106,21 @@ sticky_shift :: proc "contextless" (p: ^Page, f: ^layout.Frame, s: ^Seen) -> (by
 			if least > at[i] + by[i] {
 				by[i] = min(least - at[i], max(to[i] - all[i] - at[i], 0))
 			}
+		}
+	}
+	return
+}
+
+// How far all that is scrolled around something moves it on the page
+@(private)
+scrolled_by :: proc "contextless" (p: ^Page, frame: u16) -> (by: [2]f32) {
+	for at := frame; at != 0; at = p.frames[at].outer {
+		#partial switch f := &p.frames[at]; f.kind {
+		case .Cut, .Scroll:
+			if one := scroll_of(p, f.node, false); one != nil {
+				by -= one.at
+			}
+		case .Fixed: return by + {p.view.x, p.view.y}
 		}
 	}
 	return

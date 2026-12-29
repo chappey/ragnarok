@@ -667,6 +667,7 @@ inline_area :: proc "contextless" (l: ^Layout, holder, item: u32) -> (area: Rect
 @(private)
 waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	b := &l.boxes[box]
+	b.placing = true
 	s := style(l, box)
 	holder, item := holder_of(l, box)
 	area := Rect{0, 0, l.width, l.height}
@@ -704,6 +705,44 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 		area = {area.x + b.flexed, area.y + b.base, b.w, b.h}
 		static = area if holder == b.parent else static
 	}
+	p := Placing{box, holder, item, px, py, area, static, word, back}
+	fits := placing_try(l, &p, {})
+	if !fits { // https://drafts.csswg.org/css-anchor-position-1/#fallback-apply
+		flips: [FALLBACKS_MOST][2]bool
+		count := css.fallbacks_of(l.c, s, flips[:], is_upright(s))
+		for flip in flips[:count] {
+			if fits || !may_repeat(l) {
+				break
+			}
+			fits = placing_try(l, &p, flip)
+		}
+		if !fits && count > 0 {
+			placing_try(l, &p, {})
+		}
+	}
+	b.flexed, b.base, b.least, b.most = area.x, area.y, area.w, area.h // for insets_of
+	b.placing, b.placed = false, true
+}
+
+@(private = "file")
+FALLBACKS_MOST :: 8 // our choice: the specification wants five
+
+@(private = "file")
+Placing :: struct {
+	box, holder, item: u32,
+	px, py:       f32, // where its parent is on the page
+	area, static: Rect,
+	word:         [2]css.Word,
+	back:         bool,
+}
+
+// Lays a positioned box out, and says whether it fits in between its insets. Flipped, that is done in a mirror, so that all
+// that is said for the one side counts for the other.
+@(private = "file")
+placing_try :: proc "contextless" (l: ^Layout, p: ^Placing, flipped: [2]bool) -> (fits: bool) {
+	box, holder, area, static := p.box, p.holder, p.area, p.static
+	b, s := &l.boxes[box], style(l, box)
+	anchors_use(l, box, holder, p.item, area, flipped)
 	edges_make(l, box, area.w)
 	own := [2]css.Word{s.word[.Justify_Self], s.word[.Align_Self]}
 	brings := b.kind == .Picture || b.kind == .Control
@@ -728,11 +767,11 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 		} else if s.length[.Width].kind == .Auto {
 			room := x1 - x0
 			if is_auto(insets[0][0]) && is_auto(insets[0][1]) { // from where it stands to the edge
-				#partial switch word[0] {
+				#partial switch p.word[0] {
 				case .Center, .Safe_Center: room = 2 * min(static.x + static.w / 2 - area.x, area.x + area.w - static.x - static.w / 2)
 				case:
-					is_end := word[0] == .End || word[0] == .Safe_End
-					room = static.x + static.w - area.x if is_end != back else area.x + area.w - static.x
+					is_end := p.word[0] == .End || p.word[0] == .Safe_End
+					room = static.x + static.w - area.x if is_end != p.back else area.x + area.w - static.x
 				}
 			}
 			if ratio == 0 || is_auto(s.length[.Height]) && !stretches[1] {
@@ -747,11 +786,32 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	}
 	lay_alone(l, box, area.w, size[0], size[1], area.h)
 	around := l.boxes[holder].parent if holder != 0 && l.boxes[holder].kind == .Lines else holder
-	turned := around != 0 && from_right(style(l, around)) // https://www.w3.org/TR/CSS22/visudet.html#abs-non-replaced-width
-	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], word[0], s.length[.Margin_Left], s.length[.Margin_Right], &b.margin[.Left], &b.margin[.Right], turned = turned, back = back)
-	y := abs_place(insets[1], {y0, y1}, {static.y, static.y + static.h}, b.h, own[1], word[1], s.length[.Margin_Top], s.length[.Margin_Bottom], &b.margin[.Top], &b.margin[.Bottom], true)
-	b.x, b.y = x - px, y - py
-	b.flexed, b.base, b.least, b.most = area.x, area.y, area.w, area.h // for insets_of
+	b.flipped = flipped
+	for i in 0 ..< 2 { // where it would have been is the same in the mirror
+		b.flipped[i] &&= !is_auto(insets[i][0]) || !is_auto(insets[i][1])
+	}
+	turned := (around != 0 && from_right(style(l, around))) != b.flipped.x // https://www.w3.org/TR/CSS22/visudet.html#abs-non-replaced-width
+	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], p.word[0], s.length[.Margin_Left], s.length[.Margin_Right], &b.margin[.Left], &b.margin[.Right], turned = turned, back = p.back)
+	y := abs_place(insets[1], {y0, y1}, {static.y, static.y + static.h}, b.h, own[1], p.word[1], s.length[.Margin_Top], s.length[.Margin_Bottom], &b.margin[.Top], &b.margin[.Bottom], true, turned = b.flipped.y)
+	if is_auto(insets[0][0]) && is_auto(insets[0][1]) {
+		x0, x1 = min(x0, static.x), max(x1, static.x + static.w)
+	}
+	if is_auto(insets[1][0]) && is_auto(insets[1][1]) {
+		y0, y1 = min(y0, static.y), max(y1, static.y + static.h)
+	}
+	SLACK :: 0.01 // for the rounding
+	fits = x - b.margin[.Left] >= x0 - SLACK && x + b.w + b.margin[.Right] <= x1 + SLACK
+	fits &&= y - b.margin[.Top] >= y0 - SLACK && y + b.h + b.margin[.Bottom] <= y1 + SLACK
+	if b.flipped.x {
+		x = 2 * area.x + area.w - x - b.w
+		b.margin[.Left], b.margin[.Right] = b.margin[.Right], b.margin[.Left]
+	}
+	if b.flipped.y {
+		y = 2 * area.y + area.h - y - b.h
+		b.margin[.Top], b.margin[.Bottom] = b.margin[.Bottom], b.margin[.Top]
+	}
+	b.x, b.y = x - p.px, y - p.py
+	return
 }
 
 // Where the border box begins in one direction, between `room` or in the place that it would have had, which can begin at the right.
