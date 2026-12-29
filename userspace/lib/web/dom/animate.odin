@@ -162,7 +162,23 @@ is_animated :: proc "contextless" (key: Value) -> bool {
 	if len(text) > 2 && text[:2] == "--" {
 		return true
 	}
-	return css.is_property(property_name(key, &buffer))
+	name := property_name(key, &buffer)
+	return css.is_property(name) && !is_fixed(name)
+}
+
+// Whether a property says of itself that it is "Animation type: not animatable"
+// https://www.w3.org/TR/web-animations-1/#not-animatable
+@(private = "file")
+is_fixed :: proc "contextless" (name: string) -> bool {
+	switch name {
+	case "contain", "direction", "text-combine-upright", "text-orientation", "unicode-bidi", "will-change", "writing-mode": return true
+	}
+	for group in ([2]string{"animation", "transition"}) { // and all that they are short for
+		if len(name) >= len(group) && name[:len(group)] == group && (len(name) == len(group) || name[len(group)] == '-') {
+			return true
+		}
+	}
+	return false
 }
 
 @(private = "file")
