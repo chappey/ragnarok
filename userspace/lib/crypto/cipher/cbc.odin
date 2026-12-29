@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-// AES-128 and AES-256 in CBC and CTR mode, for PDF (ISO 32000-1, 7.6.2) and WebCrypto. Neither mode detects changed data, so
+// AES in CBC and CTR mode, for PDF (ISO 32000-1, 7.6.2) and WebCrypto. Neither mode detects changed data, so
 // no protocol here uses them. Services 12.5
 package cipher
 
@@ -12,7 +12,7 @@ Cbc :: struct {
 	before: Block, // the previous ciphertext block, at first the initialization vector
 }
 
-// The secret has 16 or 32 bytes, and `first`, the initialization vector, 16.
+// The secret has 16, 24 or 32 bytes, and `first`, the initialization vector, 16.
 cbc_begin :: proc "contextless" (c: ^Cbc, secret_key, first: []u8) {
 	k: Key
 	defer secret.wipe(&k)

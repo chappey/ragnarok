@@ -6,7 +6,7 @@ package cipher
 import "base:intrinsics"
 import "../secret"
 
-Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305, Aes_256_Gcm}
+Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305, Aes_256_Gcm, Aes_192_Gcm}
 
 // A secret made ready for one of them.
 Key :: struct {
@@ -25,7 +25,12 @@ STACK_BYTES :: 2048
 DATA_MOST :: (1 << 32 - 2) * 16
 
 secret_bytes :: proc "contextless" (kind: Kind) -> int {
-	return 16 if kind == .Aes_128_Gcm else 32
+	switch kind {
+	case .Aes_128_Gcm: return 16
+	case .Aes_192_Gcm: return 24
+	case .Aes_256_Gcm, .Chacha20_Poly1305: return 32
+	}
+	return 0
 }
 
 // False, with `k` unchanged, if the secret does not have the length of its kind.
@@ -35,7 +40,7 @@ key_set :: proc "contextless" (k: ^Key, kind: Kind, secret: []u8) -> bool {
 	}
 	k^ = {kind = kind}
 	switch kind {
-	case .Aes_128_Gcm, .Aes_256_Gcm:
+	case .Aes_128_Gcm, .Aes_192_Gcm, .Aes_256_Gcm:
 		aes_expand(k, secret)
 		ghash_key(k)
 	case .Chacha20_Poly1305:
@@ -67,7 +72,7 @@ open :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]
 
 data_xor :: proc "contextless" (k: ^Key, nonce: [12]u8, data: []u8) {
 	switch k.kind {
-	case .Aes_128_Gcm, .Aes_256_Gcm:
+	case .Aes_128_Gcm, .Aes_192_Gcm, .Aes_256_Gcm:
 		gcm_xor(k, nonce, data)
 	case .Chacha20_Poly1305:
 		chacha_xor(&k.chacha, 1, nonce, data) // RFC 8439, section 2.8: block 0 is for the tag
@@ -77,7 +82,7 @@ data_xor :: proc "contextless" (k: ^Key, nonce: [12]u8, data: []u8) {
 // The tag of the ciphertext in `data`.
 tag_make :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8) -> (tag: [16]u8) {
 	switch k.kind {
-	case .Aes_128_Gcm, .Aes_256_Gcm:
+	case .Aes_128_Gcm, .Aes_192_Gcm, .Aes_256_Gcm:
 		tag = gcm_tag(k, nonce, extra, data)
 	case .Chacha20_Poly1305:
 		tag = poly_tag(&k.chacha, nonce, extra, data)

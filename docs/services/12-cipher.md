@@ -1,14 +1,14 @@
 ## 12 AEAD Ciphers: `userspace/lib/crypto/cipher`
 
-- **12.1 Algorithms:** In-place AES-128-GCM, AES-256-GCM, and ChaCha20-Poly1305 with 16-byte authentication tags.
+- **12.1 Algorithms:** In-place AES-128-GCM, AES-192-GCM, AES-256-GCM, and ChaCha20-Poly1305 with 16-byte authentication tags.
 - **12.2 Side-channel discipline:** AES and GHASH use AES-NI / PCLMULQDQ instructions; no secret-dependent table lookups or branches here or in 13.1 and 13.5.
 - **12.3 Atomic verification:** `open` compares tags in constant time and leaves the data as it was, still encrypted, on failure.
 - **12.4 For Wi-Fi:** `ccm_seal` and `ccm_open` are AES-128-CCM with a tag of 8 bytes and lengths of 2, and `key_unwrap` is the AES key wrap. `ccm_open` has to decrypt before it can tell, so after a failure the data is worth nothing.
-- **12.5 CBC and CTR:** `cbc_begin` and `cbc_open` decrypt AES-128 and AES-256 in CBC mode, for encrypted PDF files. `cbc_seal` encrypts, and `ctr_xor` does both in CTR mode, for scripts that ask for them. Neither has authentication, so nothing of the system uses them on the network.
+- **12.5 CBC and CTR:** `cbc_begin` and `cbc_open` decrypt AES in CBC mode, for encrypted PDF files. `cbc_seal` encrypts, and `ctr_xor` does both in CTR mode, for scripts that ask for them. Neither has authentication, so nothing of the system uses them on the network.
 - **12.6 Random numbers: `userspace/lib/crypto/random`:** `fill` returns bytes of ChaCha20 under a key that every use replaces ([fast key erasure](https://blog.cr.yp.to/20170723-random.html)). The first call seeds the key with SHA-256 over 512 bits from `RDRAND` and the time stamp counter. `RDRAND` is tried 10 times; if it keeps failing, `fill` returns false, and the caller must stop rather than go on with weak keys. The kernel does not boot without `RDRAND`. `ssh`, `wasm`, `net`, `bridge` and `settings` use it.
 
 ```
-Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305, Aes_256_Gcm}
+Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305, Aes_256_Gcm, Aes_192_Gcm}
 Key  :: struct {...}
 secret_bytes :: proc(kind: Kind) -> int
 key_set :: proc(k: ^Key, kind: Kind, secret: []u8) -> bool

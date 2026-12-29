@@ -14,15 +14,15 @@ import "lib:web/js"
 promises that come back are already decided. Keys and how they are written are in subtle_key.odin.
 https://w3c.github.io/webcrypto/
 
-Left out: `wrapKey` and `unwrapKey`, Ed448, X448, all of RSA but reading and writing its keys, AES-KW, AES with 192 bits, P-521, tags of
-AES-GCM below 128 bits and nonces of it that do not have 96, HKDF with SHA-1. A key cannot be cloned, so none can be in a database or a message.
+Left out: `wrapKey` and `unwrapKey`, so keys of AES-KW can only be made, read and written, Ed448, X448, all of RSA but reading and writing
+its keys, P-521, tags of AES-GCM below 128 bits and nonces of it that do not have 96. A key cannot be cloned, so none can be in a database or a message.
 */
 
 @(private)
 Algorithm :: enum i32 {
 	None,
 	Sha1, Sha256, Sha384, Sha512,
-	Aes_Cbc, Aes_Ctr, Aes_Gcm,
+	Aes_Cbc, Aes_Ctr, Aes_Gcm, Aes_Kw,
 	Hmac, Pbkdf2, Hkdf, Ecdsa, Ecdh, Ed25519, X25519,
 	Rsa_Oaep, Rsa_Pss, Rsa_Pkcs1,
 }
@@ -30,7 +30,7 @@ Algorithm :: enum i32 {
 @(private, rodata)
 ALGORITHM_NAMES := [Algorithm]string {
 	.None = "", .Sha1 = "SHA-1", .Sha256 = "SHA-256", .Sha384 = "SHA-384", .Sha512 = "SHA-512",
-	.Aes_Cbc = "AES-CBC", .Aes_Ctr = "AES-CTR", .Aes_Gcm = "AES-GCM",
+	.Aes_Cbc = "AES-CBC", .Aes_Ctr = "AES-CTR", .Aes_Gcm = "AES-GCM", .Aes_Kw = "AES-KW",
 	.Hmac = "HMAC", .Pbkdf2 = "PBKDF2", .Hkdf = "HKDF", .Ecdsa = "ECDSA", .Ecdh = "ECDH", .Ed25519 = "Ed25519", .X25519 = "X25519",
 	.Rsa_Oaep = "RSA-OAEP", .Rsa_Pss = "RSA-PSS", .Rsa_Pkcs1 = "RSASSA-PKCS1-v1_5",
 }
@@ -43,6 +43,7 @@ Crypto_Op :: enum u8 {Digest, Generate, Import, Encrypt, Sign, Derive, Length}
 ALGORITHM_OPS := [Algorithm]bit_set[Crypto_Op] {
 	.None = {}, .Sha1 = {.Digest}, .Sha256 = {.Digest}, .Sha384 = {.Digest}, .Sha512 = {.Digest},
 	.Aes_Cbc = {.Generate, .Import, .Encrypt, .Length}, .Aes_Ctr = {.Generate, .Import, .Encrypt, .Length}, .Aes_Gcm = {.Generate, .Import, .Encrypt, .Length},
+	.Aes_Kw = {.Generate, .Import, .Length},
 	.Hmac = {.Generate, .Import, .Sign, .Length}, .Pbkdf2 = {.Import, .Derive, .Length}, .Hkdf = {.Import, .Derive, .Length},
 	.Ecdsa = {.Generate, .Import, .Sign}, .Ecdh = {.Generate, .Import, .Derive},
 	.Ed25519 = {.Generate, .Import, .Sign}, .X25519 = {.Generate, .Import, .Derive},
@@ -145,7 +146,7 @@ params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Cryp
 	}
 	switch p.algorithm {
 	case .None, .Sha1, .Sha256, .Sha384, .Sha512, .Ed25519:
-	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm:
+	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw:
 		if op == .Generate || op == .Length {
 			p.length = number_take(vm, v, "length", 0xFFFF) or_return
 		} else if op == .Encrypt {
@@ -361,7 +362,7 @@ cipher_run :: proc "contextless" (vm: ^VM, args: []Value, use: Key_Use) -> (resu
 	k: cipher.Key
 	defer secret.wipe(&k)
 	raw := bytes_of(slot(key, K_BYTES)^)
-	cipher.key_set(&k, .Aes_128_Gcm if len(raw) == 16 else .Aes_256_Gcm, raw)
+	cipher.key_set(&k, .Aes_128_Gcm if len(raw) == 16 else .Aes_192_Gcm if len(raw) == 24 else .Aes_256_Gcm, raw)
 
 	// No script runs from here on, so the bytes stay as they are.
 	data, first, room := bytes_of(args[2]), bytes_of(p.first), []u8{}
@@ -577,7 +578,7 @@ subtle_derive_key :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 		key_check(d, key, p.algorithm, .Derive_Key) or_return
 		length := into.length
 		#partial switch into.algorithm {
-		case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm:
+		case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw:
 			aes_length_check(d, length) or_return
 		case .Hmac:
 			if length < 0 {
@@ -629,15 +630,14 @@ derive :: proc "contextless" (d: ^Dom, p: Crypto_Params, key: ^js.Host, length: 
 		return js.UNDEFINED, throw_dom(d, .Operation, "There have to be iterations")
 	}
 	kind, is_there := hash_kind(p.hash)
-	if !is_there && p.algorithm == .Hkdf {
-		return js.UNDEFINED, unknown_algorithm(d)
-	}
 	result, room = room_new(d, length / 8) or_return
 	salt := bytes_of(p.first)
 	if p.algorithm == .Hkdf { // https://w3c.github.io/webcrypto/#hkdf-operations
-		middle := hash.hkdf_extract(kind, salt, raw)
-		defer secret.wipe(&middle)
-		return result, hash.hkdf_expand(kind, middle[:hash.digest_bytes(kind)], bytes_of(p.extra), room) || throw_dom(d, .Operation, "The hash cannot give so many bits")
+		into: [hash.DIGEST_BYTES_MOST]u8
+		defer secret.wipe(&into)
+		middle, info := mac_make(p.hash, salt, raw, &into), bytes_of(p.extra) // RFC 5869, 2.2: the first step is one HMAC
+		is_made := hash.hkdf_expand(kind, middle, info, room) if is_there else hash.hkdf_expand_sha1(middle, info, room)
+		return result, is_made || throw_dom(d, .Operation, "The hash cannot give so many bits")
 	}
 	// https://w3c.github.io/webcrypto/#pbkdf2-operations
 	go_on :: proc "contextless" (user_ptr: rawptr) -> bool {

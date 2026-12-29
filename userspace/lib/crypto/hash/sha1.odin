@@ -1,6 +1,6 @@
 #+vet !unused-procedures
 /*
-SHA-1, and HMAC, PBKDF2 and the PRF of 802.11 over it. Collisions of SHA-1 are known, so it is only for formats and protocols
+SHA-1, and HMAC, HKDF, PBKDF2 and the PRF of 802.11 over it. Collisions of SHA-1 are known, so it is only for formats and protocols
 that prescribe it: Wi-Fi keys, git, the WebSocket handshake, and WebCrypto. Services 11.3
 */
 package lib_crypto_hash
@@ -140,6 +140,33 @@ hmac_sha1 :: proc "contextless" (key, data: []u8) -> [SHA1_BYTES]u8 {
 		hmac_sha1_begin(&m, key)
 		sha1_add(&m.inner, data)
 		return hmac_sha1_end(&m)
+	}
+}
+
+// RFC 5869, section 2.3, with HMAC-SHA1. `key` is what hmac_sha1(salt, secret) gave. False if `out` is longer than 255 hashes.
+hkdf_expand_sha1 :: proc "contextless" (key, info, out: []u8) -> bool {
+	if len(out) > 255 * SHA1_BYTES {
+		return false
+	}
+	expand(key, info, out)
+	secret.stack_wipe(STACK_BYTES)
+	return true
+
+	expand :: #force_no_inline proc "contextless" (key, info, out: []u8) {
+		keyed: Hmac_Sha1
+		hmac_sha1_begin(&keyed, key)
+		block: [SHA1_BYTES]u8
+		for i := 0; i * SHA1_BYTES < len(out); i += 1 {
+			m := keyed
+			if i > 0 {
+				sha1_add(&m.inner, block[:])
+			}
+			sha1_add(&m.inner, info)
+			counter := [1]u8{u8(i + 1)}
+			sha1_add(&m.inner, counter[:])
+			block = hmac_sha1_end(&m)
+			copy(out[i * SHA1_BYTES:], block[:])
+		}
 	}
 }
 

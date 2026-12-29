@@ -1,4 +1,4 @@
-// AES-128 and AES-256 with the processor's AES instructions, which use no tables. Services 12.2
+// AES-128, AES-192 and AES-256 with the processor's AES instructions, which use no tables. Services 12.2
 package cipher
 
 import "base:intrinsics"
@@ -22,7 +22,7 @@ foreign _ {
 
 ROUND_KEYS_MOST :: 15 // of AES-256: 14 rounds, and one before them. FIPS 197, 5
 
-// FIPS 197, 5.2 "KeyExpansion()", with words as the bytes lie in memory. The secret has 16 or 32 bytes.
+// FIPS 197, 5.2 "KeyExpansion()", with words as the bytes lie in memory. The secret has 16, 24 or 32 bytes.
 @(enable_target_feature = "aes")
 aes_expand :: proc "contextless" (k: ^Key, secret: []u8) {
 	words := len(secret) / 4

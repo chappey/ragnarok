@@ -128,6 +128,7 @@ use_named :: proc "contextless" (vm: ^VM, v: Value) -> (use: Key_Use, is_known: 
 uses_most :: proc "contextless" (algorithm: Algorithm, type: Key_Type) -> Key_Uses {
 	#partial switch algorithm {
 	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm: return {.Encrypt, .Decrypt, .Wrap, .Unwrap}
+	case .Aes_Kw:        return {.Wrap, .Unwrap}
 	case .Hmac:          return {.Sign, .Verify}
 	case .Pbkdf2, .Hkdf: return {.Derive_Key, .Derive_Bits}
 	case .Ecdsa, .Ed25519: return {.Sign} if type == .Private else {.Verify}
@@ -148,7 +149,7 @@ uses_check :: proc "contextless" (d: ^Dom, uses, most: Key_Uses, needs_one: bool
 
 @(private)
 aes_length_check :: proc "contextless" (d: ^Dom, bits: int) -> bool {
-	return bits == 128 || bits == 256 || throw_dom(d, .Operation, "A key of AES has 128 or 256 bits here")
+	return bits == 128 || bits == 192 || bits == 256 || throw_dom(d, .Operation, "A key of AES has 128, 192 or 256 bits")
 }
 
 // Of the hash, which is how long a key of HMAC is if nobody says
@@ -208,7 +209,7 @@ crypto_key_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		text_put(vm, about, "name", ALGORITHM_NAMES[key_algorithm(key)]) or_return
 		bits := js.int_value(i32(8 * len(bytes_of(slot(key, K_BYTES)^))))
 		#partial switch key_algorithm(key) {
-		case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm:
+		case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw:
 			value_put(vm, about, "length", bits) or_return
 		case .Hmac:
 			inner := js.plain_new(vm)
@@ -428,8 +429,8 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 key_import_raw :: proc "contextless" (d: ^Dom, p: Crypto_Params, bytes: []u8, exports: bool, uses: Key_Uses) -> (key: Value, ok: bool) {
 	uses_check(d, uses, uses_most(p.algorithm, .Secret), false) or_return
 	#partial switch p.algorithm {
-	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm:
-		if len(bytes) != 16 && len(bytes) != 32 {
+	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw:
+		if len(bytes) != 16 && len(bytes) != 24 && len(bytes) != 32 {
 			return js.UNDEFINED, key_refuse(d)
 		}
 	case .Hmac:
@@ -640,9 +641,10 @@ jwk_uses :: proc "contextless" (d: ^Dom, v: Value) -> (uses: Key_Uses, ok: bool)
 @(private="file")
 jwk_algorithm :: proc "contextless" (algorithm, digest: Algorithm, bytes: int) -> string {
 	#partial switch algorithm {
-	case .Aes_Cbc: return "A128CBC" if bytes == 16 else "A256CBC"
-	case .Aes_Ctr: return "A128CTR" if bytes == 16 else "A256CTR"
-	case .Aes_Gcm: return "A128GCM" if bytes == 16 else "A256GCM"
+	case .Aes_Cbc: return "A128CBC" if bytes == 16 else "A192CBC" if bytes == 24 else "A256CBC"
+	case .Aes_Ctr: return "A128CTR" if bytes == 16 else "A192CTR" if bytes == 24 else "A256CTR"
+	case .Aes_Gcm: return "A128GCM" if bytes == 16 else "A192GCM" if bytes == 24 else "A256GCM"
+	case .Aes_Kw:  return "A128KW" if bytes == 16 else "A192KW" if bytes == 24 else "A256KW"
 	case .Hmac:
 		#partial switch digest {
 		case .Sha1:   return "HS1"
