@@ -8,6 +8,9 @@ letter, or stands behind it. https://www.unicode.org/reports/tr15/
 A text is a slice of the caller with a character in each u32, and its combining class above that, from CLASS_SHIFT on.
 `normalize` does all of it. Whoever has to stop in between takes the steps: `decompose` for each character, `mark_place` for
 each that has a class, and `compose`.
+
+`odin run meta/gen -- forms <folder>` makes forms.bin from files of the Unicode Character Database, version 18.0.0:
+https://www.unicode.org/Public/18.0.0/ucd/. LICENSE has their licence.
 */
 
 // Below these nothing changes: what is put together, unless it only looks alike, and all others

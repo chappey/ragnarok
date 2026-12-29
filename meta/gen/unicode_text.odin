@@ -1,14 +1,17 @@
 package gen
 
+import "core:fmt"
 import "core:slice"
 import "core:strings"
+
+FORMS :: "userspace/lib/text/unicode/forms.bin"
 
 /*
 What is there for changing whole texts: in unicode.bin characters that become several in another case, and in forms.bin what the
 forms of https://www.unicode.org/reports/tr15/ need. A record begins with 21 bits for its character, and all are in the order of these.
 */
 @(private)
-text_sections_put :: proc(u: ^Unicode, out: ^[Section][dynamic]u8, forms: ^[Form][dynamic]u8) {
+case_longer_put :: proc(u: ^Unicode, out: ^[Section][dynamic]u8) {
 	longer: [dynamic]Longer
 	for line in lines_read(u, "SpecialCasing.txt") {
 		if len(line) > 5 { // only in some places
@@ -22,8 +25,21 @@ text_sections_put :: proc(u: ^Unicode, out: ^[Section][dynamic]u8, forms: ^[Form
 	}
 
 	longer_put(longer[:], &out[.Longer_Units])
-	clear(&longer)
+}
 
+// Makes forms.bin from UnicodeData.txt and DerivedNormalizationProps.txt of https://www.unicode.org/Public/18.0.0/ucd/. It is apart
+// from unicode.bin as the two can be of different versions: the forms of a character never change once it is there.
+forms_make :: proc(folder: string) {
+	u := Unicode{folder = folder}
+	forms: [Form][dynamic]u8
+	forms_put(&u, &forms)
+	fmt.printfln("From %s:", u.version)
+	sections_write(FORMS, forms)
+}
+
+@(private="file")
+forms_put :: proc(u: ^Unicode, forms: ^[Form][dynamic]u8) {
+	longer: [dynamic]Longer
 	pairs: [dynamic]Pair
 	single: Run
 	class: Run // `to` is the class

@@ -8,6 +8,7 @@ import "core:os"
 USAGE :: `Commands:
   roots <file>     remake the list of trusted authorities from a PEM bundle
   unicode <folder> remake what lib:text/unicode knows of characters from the Unicode Character Database
+  forms <folder>   remake what it needs to normalize a text, from the same
   zones <folder>   remake the time zones of lib:time from the source of the tz database
   names <folder>   remake what lib:net/url needs for names of sites in all languages (see meta/gen/names.odin)
 `
@@ -22,6 +23,7 @@ main :: proc() {
 	switch command {
 	case "roots":   roots_make(argument)
 	case "unicode": unicode_make(argument)
+	case "forms":   forms_make(argument)
 	case "zones":   zones_make(argument)
 	case "names":   names_make(argument)
 	case "help", "":

@@ -1,7 +1,8 @@
 unicode.bin has the case and the properties of characters and forms.bin what their
 normalization needs, in another format. They were made by `odin run meta/gen -- unicode`
-from data files of the Unicode Character Database, version 17.0.0:
-https://www.unicode.org/Public/17.0.0/
+and `odin run meta/gen -- forms` from data files of the Unicode Character Database, versions
+17.0.0 and 18.0.0: https://www.unicode.org/Public/17.0.0/ and
+https://www.unicode.org/Public/18.0.0/
 
 UNICODE LICENSE V3
 

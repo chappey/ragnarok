@@ -6,13 +6,12 @@ import "core:strconv"
 import "core:strings"
 
 UNICODE :: "userspace/lib/text/unicode/unicode.bin"
-FORMS   :: "userspace/lib/text/unicode/forms.bin"
 
 /*
 Makes what lib:text/unicode knows of the characters of Unicode from files of the Unicode Character Database. They lie side by side in
 one folder, though the site has some of them in folders of their own: https://www.unicode.org/Public/17.0.0/ucd/, extracted/
-and emoji/ in it, and https://www.unicode.org/Public/17.0.0/emoji/ for the two with sequences. unicode.odin and forms.odin in
-userspace/lib/text/unicode read what comes out and say what is in it.
+and emoji/ in it, and https://www.unicode.org/Public/17.0.0/emoji/ for the two with sequences. unicode.odin in
+userspace/lib/text/unicode reads what comes out and says what is in it.
 
 A set of characters is a list of the places where it begins or ends, in order. The one of a property is given by what is
 different from another set, which is the general categories that are most like it or an earlier property, whichever takes
@@ -91,14 +90,12 @@ unicode_make :: proc(folder: string) {
 	pairs_put(fold, &out[.Fold])
 	pairs_put(lower, &out[.Lower])
 	pairs_put(upper, &out[.Upper])
-	forms: [Form][dynamic]u8
-	text_sections_put(&u, &out, &forms)
+	case_longer_put(&u, &out)
 	fmt.printfln("From %s:", u.version)
 	sections_write(UNICODE, out)
-	sections_write(FORMS, forms)
 }
 
-@(private="file")
+@(private)
 sections_write :: proc(path: string, out: [$E][dynamic]u8) {
 	whole: [dynamic]u8
 	at := (len(E) + 1) * 4
@@ -197,7 +194,7 @@ lines_read :: proc(u: ^Unicode, name: string) -> (lines: [][]string) {
 	all: [dynamic][]string
 	text := string(read_file(path))
 	for line in strings.split_lines_iterator(&text) {
-		if u.version == "" && strings.contains(line, "PropList-") {
+		if u.version == "" && (strings.contains(line, "PropList-") || strings.contains(line, "DerivedNormalizationProps-")) {
 			u.version = strings.trim(line, "# ")
 		}
 		end := strings.index_byte(line, '#')
