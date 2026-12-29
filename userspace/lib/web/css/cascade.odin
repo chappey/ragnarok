@@ -49,6 +49,7 @@ INITIAL :: proc "contextless" () -> (s: Style) {
 	s.look.is_auto = {.Thick}
 	s.under = UNDER_AUTO
 	s.orphans, s.widows = 2, 2
+	s.own_zoom, s.zoom = 1, 1
 	return
 }
 
@@ -109,7 +110,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	c.styles[0].size *= c.zoom
 	c.style_count = 1
 	c.rares[0], c.rare_count = {}, 1
-	c.root_size = 16 * c.zoom
+	c.root_size, c.root_zoom = 16 * c.zoom, 1
 	c.has_letters, c.has_anchored, c.has_places = false, false, false
 	c.scopes[0] = {}
 	for &q in c.queries[:c.query_count] {
@@ -123,7 +124,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 			style_make(c, id)
 			hidden = n.user == 0 || c.styles[n.user].word[.Display] == .None
 			if id == d.html && n.user != 0 {
-				c.root_size = c.styles[n.user].size
+				c.root_size, c.root_zoom = c.styles[n.user].size, c.styles[n.user].zoom
 			}
 		} else {
 			n.user = 0
@@ -463,15 +464,54 @@ custom_add :: proc "contextless" (c: ^Sheets, one: Custom) {
 	c.custom_count += 1
 }
 
+// What is inherited grows with the element, and so does what a border has by itself.
+@(private)
+zoom_put :: proc "contextless" (c: ^Sheets, s, from: ^Style) {
+	s.zoom = clamp(from.zoom * s.own_zoom, 1e-3, 1e3) // our choice
+	if s.zoom == 1 && s.own_zoom == 1 {
+		return
+	}
+	for p in Lengths.Border_Top_Width ..= Lengths.Border_Left_Width {
+		s.length[p].px *= s.zoom
+	}
+	for p in LENGTHS_INHERITED {
+		s.length[p] = len_grown(s.length[p], s.own_zoom)
+	}
+	s.size *= s.own_zoom
+	s.line *= s.own_zoom
+	s.under = under_grown(s.under, s.own_zoom)
+}
+
+@(private)
+len_grown :: #force_inline proc "contextless" (l: Len, by: f32) -> Len {
+	return {px = l.px * by, part = l.part, kind = l.kind} if l.kind == .Length else l
+}
+
+@(private)
+under_grown :: #force_inline proc "contextless" (under, by: f32) -> f32 {
+	return under if under == UNDER_AUTO else under * by
+}
+
+// What `rem` is for an element
+@(private)
+root_for :: #force_inline proc "contextless" (c: ^Sheets, s: ^Style) -> f32 {
+	return c.root_size if s.zoom == c.root_zoom || c.root_zoom <= 0 else c.root_size / c.root_zoom * s.zoom
+}
+
 // Turns the winners into a style.
 @(private)
 style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	s := &c.styles[made]
 	from := &c.styles[above]
 	// The size of the font first: other lengths can depend on it.
-	sizes := Sizes{from.size, c.root_size, line_for(from), s.near, from.color[.Color], nil, from.family, nil, false}
+	sizes := sizes_of(c, from)
+	sizes.near = s.near
+	zoom_at := int(of_other(.Zoom))
+	apply(c, s, from, zoom_at, &sizes)
+	zoom_put(c, s, from)
+	sizes.font, sizes.line, sizes.root, sizes.zoom = sizes.font * s.own_zoom, sizes.line * s.own_zoom, root_for(c, s), s.zoom
 	if id != 0 && id == c.d.html {
-		sizes.root = 16 * c.zoom
+		sizes.root = 16 * c.zoom * s.zoom
 	}
 	size_at := int(of_other(.Font_Size))
 	family_at := int(of_other(.Font_Family))
@@ -491,7 +531,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		s.color[p] = s.color[.Color]
 	}
 	for i in 0 ..< PROPERTIES {
-		if c.winners[i] != nil && i != size_at && i != family_at && i != line_at && i != color_at && !animation_is(Property(i)) {
+		if c.winners[i] != nil && i != size_at && i != family_at && i != line_at && i != color_at && i != zoom_at && !animation_is(Property(i)) {
 			apply(c, s, from, i, &sizes)
 		}
 	}
@@ -616,11 +656,12 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 	}
 	if kind == .Inherit || kind == .Initial {
 		source := from if kind == .Inherit else &c.styles[0]
+		by := s.zoom / source.zoom // so much larger is all of it here
 		switch {
-		case at < P_WORDS:  s.length[Lengths(at)] = source.length[Lengths(at)]
+		case at < P_WORDS:  s.length[Lengths(at)] = len_grown(source.length[Lengths(at)], by)
 		case at < P_COLORS: s.word[Words(at - P_WORDS)] = source.word[Words(at - P_WORDS)]
 		case at < P_OTHERS: s.color[Colors(at - P_COLORS)] = source.color[Colors(at - P_COLORS)]
-		case: other_copy(c, s, source, Others(at - P_OTHERS))
+		case: other_copy(c, s, source, Others(at - P_OTHERS), by)
 		}
 		return
 	}
@@ -759,11 +800,11 @@ outline_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, d: ^Decl, s
 		return
 	}
 	#partial switch p {
-	case .Outline_Style:  r.outline = {width = 3 * c.zoom, color = s.color[.Color], style = d.word}
+	case .Outline_Style:  r.outline = {width = 3 * c.zoom * s.zoom, color = s.color[.Color], style = d.word}
 	case .Outline_Width:  r.outline.width = max(in_pixels(c, d.number, d.unit, sizes), 0)
 	case .Outline_Offset: r.outline.offset = in_pixels(c, d.number, d.unit, sizes)
 	case .Outline_Color:  r.outline.color = d.color if d.kind == .Color else s.color[.Color]
-	case .Rule_Style:     r.rule = {width = 3 * c.zoom, color = s.color[.Color], style = d.word}
+	case .Rule_Style:     r.rule = {width = 3 * c.zoom * s.zoom, color = s.color[.Color], style = d.word}
 	case .Rule_Width:     r.rule.width = line_width(max(in_pixels(c, d.number, d.unit, sizes), 0))
 	case .Rule_Color:     r.rule.color = d.color if d.kind == .Color else s.color[.Color]
 	}
@@ -854,12 +895,13 @@ intrinsic_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, value: In
 }
 
 @(private)
-other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
+other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f32) {
 	switch p {
-	case .Font_Size:   s.size = from.size
+	case .Zoom:        s.own_zoom = from.own_zoom
+	case .Font_Size:   s.size = from.size * by
 	case .Font_Weight: s.weight = from.weight
 	case .Font_Family: s.family = from.family
-	case .Line_Height: s.line, s.line_factor = from.line, from.line_factor
+	case .Line_Height: s.line, s.line_factor = from.line * by, from.line_factor
 	case .Flex_Grow:   s.grow = from.grow
 	case .Flex_Shrink: s.shrink = from.shrink
 	case .Flex_Line_Count: flex_lines_put(c, s, rare_of(c, from).flex_lines)
@@ -870,9 +912,9 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Decoration_Color: s.look.color, s.look.has_color = from.look.color, from.look.has_color
 	case .Decoration_Style: s.look.style = from.look.style
 	case .Decoration_Thickness:
-		s.look.thick = from.look.thick
+		s.look.thick = from.look.thick * by
 		s.look.is_auto = from.look.is_auto & {.Thick}
-	case .Underline_Offset: s.under = from.under
+	case .Underline_Offset: s.under = under_grown(from.under, by)
 	case .Text_Shadow: s.text_shadow = from.text_shadow
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
@@ -884,41 +926,46 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 		s.dots = from.dots
 		rare_put(c, s, p, rare_of(c, from).block_ellipsis)
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color:
-		o := rare_of(c, from).outline if from.rare != 0 else {width = 3 * c.zoom, color = s.color[.Color]}
+		o := rare_of(c, from).outline if from.rare != 0 else {width = 3 * c.zoom * from.zoom, color = s.color[.Color]}
+		o.width, o.offset = o.width * by, o.offset * by
 		if s.rare == 0 && (p != .Outline_Style || o.style == .None) {
 			break
 		}
 		if r, ok := rare_make(c, s); ok {
 			#partial switch p {
-			case .Outline_Style:  r.outline = {3 * c.zoom, 0, s.color[.Color], o.style}
+			case .Outline_Style:  r.outline = {3 * c.zoom * s.zoom, 0, s.color[.Color], o.style}
 			case .Outline_Width:  r.outline.width = o.width
 			case .Outline_Offset: r.outline.offset = o.offset
 			case .Outline_Color:  r.outline.color = o.color
 			}
 		}
 	case .Container_Type: contain_put(c, s, rare_of(c, from).contains)
-	case .Columns_Width: columns_put(c, s, p, rare_of(c, from).column_width)
+	case .Columns_Width: columns_put(c, s, p, rare_of(c, from).column_width * by)
 	case .Columns_Count: columns_put(c, s, p, f32(rare_of(c, from).column_count))
-	case .Columns_Height: columns_put(c, s, p, rare_of(c, from).column_height)
+	case .Columns_Height: columns_put(c, s, p, rare_of(c, from).column_height * by)
 	case .Orphans:       s.orphans = from.orphans
 	case .Widows:        s.widows = from.widows
 	case .Contain:       keeps_put(c, s, rare_of(c, from).keeps)
 	case .Content_Visibility: seen_put(c, s, rare_of(c, from).seen)
-	case .Intrinsic_Width, .Intrinsic_Height: intrinsic_put(c, s, p, rare_of(c, from).intrinsic[int(p == .Intrinsic_Height)])
+	case .Intrinsic_Width, .Intrinsic_Height:
+		value := rare_of(c, from).intrinsic[int(p == .Intrinsic_Height)]
+		value.size *= by
+		intrinsic_put(c, s, p, value)
 	case .Rule_Style, .Rule_Width, .Rule_Color:
-		o := rare_of(c, from).rule if from.rare != 0 else {width = 3 * c.zoom, color = s.color[.Color]}
+		o := rare_of(c, from).rule if from.rare != 0 else {width = 3 * c.zoom * from.zoom, color = s.color[.Color]}
+		o.width, o.offset = o.width * by, o.offset * by
 		if s.rare == 0 && (p != .Rule_Style || o.style == .None || o.style == .None_Such) {
 			break
 		}
 		if r, ok := rare_make(c, s); ok {
 			#partial switch p {
-			case .Rule_Style: r.rule = {3 * c.zoom, 0, s.color[.Color], o.style}
+			case .Rule_Style: r.rule = {3 * c.zoom * s.zoom, 0, s.color[.Color], o.style}
 			case .Rule_Width: r.rule.width = o.width
 			case .Rule_Color: r.rule.color = o.color
 			}
 		}
 	case .Aspect_Ratio: ratio_put(c, s, rare_of(c, from).ratio, bool(rare_of(c, from).ratio_auto))
-	case .Shape_Margin: shape_margin_put(c, s, rare_of(c, from).shape_margin)
+	case .Shape_Margin: shape_margin_put(c, s, len_grown(rare_of(c, from).shape_margin, by))
 	case .Shape_Threshold: shape_threshold_put(c, s, rare_of(c, from).shape_threshold)
 	case .Box_Shadow:
 		s.shadowed = from.shadowed
@@ -942,21 +989,22 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		#partial switch d.kind {
 		case .Word:
 			#partial switch d.word {
-			case .Smaller:   s.size = from.size / 1.2
-			case .Larger:    s.size = from.size * 1.2
-			case .Xx_Small:  s.size = 9 * c.zoom
-			case .X_Small:   s.size = 10 * c.zoom
-			case .Small:     s.size = 13 * c.zoom
-			case .Medium:    s.size = 16 * c.zoom
-			case .Large:     s.size = 18 * c.zoom
-			case .X_Large:   s.size = 24 * c.zoom
-			case .Xx_Large:  s.size = 32 * c.zoom
-			case .Xxx_Large: s.size = 48 * c.zoom
+			case .Smaller:   s.size = from.size * s.own_zoom / 1.2
+			case .Larger:    s.size = from.size * s.own_zoom * 1.2
+			case .Xx_Small:  s.size = 9 * c.zoom * s.zoom
+			case .X_Small:   s.size = 10 * c.zoom * s.zoom
+			case .Small:     s.size = 13 * c.zoom * s.zoom
+			case .Medium:    s.size = 16 * c.zoom * s.zoom
+			case .Large:     s.size = 18 * c.zoom * s.zoom
+			case .X_Large:   s.size = 24 * c.zoom * s.zoom
+			case .Xx_Large:  s.size = 32 * c.zoom * s.zoom
+			case .Xxx_Large: s.size = 48 * c.zoom * s.zoom
 			}
-		case .Percent: s.size = from.size * d.number / 100 + transmute(f32)d.color
+		case .Percent: s.size = from.size * s.own_zoom * d.number / 100 + transmute(f32)d.color
 		case .Length:  s.size = in_pixels(c, d.number, d.unit, sizes)
 		}
 		s.size = clamp(s.size, 0, 400) // our choice
+	case .Zoom: s.own_zoom = d.number if d.number > 0 else 1
 	case .Font_Weight: // https://www.w3.org/TR/css-fonts-4/#relative-weights
 		if d.kind == .Word {
 			w := from.weight

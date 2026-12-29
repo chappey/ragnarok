@@ -586,15 +586,15 @@ style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 	n := &c.d.nodes[id]
 	old := n.user
 	if id == c.d.html {
-		c.root_size = 16 * c.zoom
+		c.root_size, c.root_zoom = 16 * c.zoom, 1
 	}
 	style_from, rare_from, scope_from, custom_from, used_from := c.style_count, c.rare_count, c.scope_count, c.custom_count, c.used
 	made := style_make(c, id)
 	if made == 0 {
 		return .Places // there is no room, and c.cut says so
 	}
-	if id == c.d.html && c.styles[made].size != c.root_size {
-		c.root_size = c.styles[made].size
+	if id == c.d.html {
+		c.root_size, c.root_zoom = c.styles[made].size, c.styles[made].zoom
 	}
 	count := c.style_count - style_from
 	from, to := &c.styles[old], &c.styles[made]

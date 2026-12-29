@@ -273,7 +273,7 @@ basic_read :: proc "contextless" (c: ^Sheets, text: Span, sizes: ^Sizes, box: [2
 	case html.same(name, "circle"):  return circle_read(&r, true, sizes, box, e)
 	case html.same(name, "ellipse"): return circle_read(&r, false, sizes, box, e)
 	case html.same(name, "polygon"): return polygon_read(&r, sizes, box, e)
-	case html.same(name, "path"):    return path_read(&r, e)
+	case html.same(name, "path"):    return path_read(&r, sizes, e)
 	case html.same(name, "shape"):   return commands_read(&r, sizes, box, e)
 	}
 	return rect_read(&r, name, sizes, box, e)
@@ -524,7 +524,7 @@ PATH_OPS :: 128 // our choice, for the stack. One with more is no good value
 
 // https://www.w3.org/TR/css-shapes-1/#funcdef-basic-shape-path
 @(private = "file")
-path_read :: #force_no_inline proc "contextless" (r: ^Reader, e: ^Edges) -> bool {
+path_read :: #force_no_inline proc "contextless" (r: ^Reader, sizes: ^Sizes, e: ^Edges) -> bool {
 	rule_skip(r, true) or_return
 	t := next_solid(r)
 	if t.kind != .String || next_solid(r).kind != .End {
@@ -534,7 +534,7 @@ path_read :: #force_no_inline proc "contextless" (r: ^Reader, e: ^Edges) -> bool
 	points: [3 * PATH_OPS][2]f64
 	p := draw.path_open(ops[:], points[:])
 	outline.path_read(&p, text_of(r.c, t.text))
-	path_add(e, &p, r.c.zoom)
+	path_add(e, &p, r.c.zoom * zoom_of(sizes))
 	return p.error == .None && p.op_count > 0
 }
 

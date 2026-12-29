@@ -7,7 +7,7 @@ import "lib:web/css"
 
 // As large as those with a size of their own are on average, or as the room if none has one
 @(private)
-fades_size :: proc "contextless" (p: ^Page, fades: []css.Fade, room: [2]f32) -> [2]f32 {
+fades_size :: proc "contextless" (p: ^Page, fades: []css.Fade, room: [2]f32, zoom: f32) -> [2]f32 {
 	sum: [2]f32
 	parts := f32(0)
 	for &one in fades {
@@ -16,7 +16,7 @@ fades_size :: proc "contextless" (p: ^Page, fades: []css.Fade, room: [2]f32) -> 
 			parts += one.part
 		}
 	}
-	return sum / parts if parts > 0 else room
+	return sum * zoom / parts if parts > 0 else room
 }
 
 // Adds them up aside, a band of rows at a time, with 16 bits for each part of a color

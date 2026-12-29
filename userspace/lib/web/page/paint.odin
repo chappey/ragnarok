@@ -504,9 +504,9 @@ tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: 
 		if fade_count = css.fades_read(&p.c, pick.fade, &fades); fade_count == 0 {
 			return
 		}
-		own = fades_size(p, fades[:fade_count], room)
+		own = fades_size(p, fades[:fade_count], room, s.zoom)
 	} else if from, whole, ok := url_picture(p, &pick); ok {
-		own = whole
+		own = whole * s.zoom
 		if from.loose { // https://www.w3.org/TR/css-images-3/#default-sizing
 			fit := min(room.x / own.x, room.y / own.y)
 			own *= fit if fit > 0 || size.count == 0 else 1 // no room says nothing about its ratio, which a size can need
@@ -657,7 +657,7 @@ picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 		at := r
 		if rare := css.rare_of(&p.c, s); rare.fit.count > 0 || rare.fit_at.count > 0 {
 			if own, known := node_picture(p, {node = node}); known && own.whole.x > 0 {
-				from, size := css.object_place(&p.c, s, {f32(r.w), f32(r.h)}, [2]f32{f32(own.whole.x), f32(own.whole.y)} * p.c.zoom, own.loose)
+				from, size := css.object_place(&p.c, s, {f32(r.w), f32(r.h)}, [2]f32{f32(own.whole.x), f32(own.whole.y)} * p.c.zoom * s.zoom, own.loose)
 				at = {r.x + int(from.x), r.y + int(from.y), clamp(int(size.x + 0.5), 1, 20_000), clamp(int(size.y + 0.5), 1, 20_000)}
 				ask.size = {at.w, at.h}
 			}

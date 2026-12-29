@@ -294,15 +294,16 @@ list_apply :: proc "contextless" (c: ^Sheets, list: Span, sizes: ^Sizes, w, h: f
 				from = r.at
 			}
 		}
-		function_apply(text_of(c, t.text), n[:count], w, h, &all) or_return
+		function_apply(text_of(c, t.text), n[:count], w, h, c.zoom * zoom_of(sizes), &all) or_return
 	}
 	m^ = matrix_join(all, m^)
 	return true
 }
 
+// `zoom` is how large a pixel of the sheet is, for numbers that stand for some.
 // https://www.w3.org/TR/css-transforms-1/#two-d-transform-functions
 @(private = "file")
-function_apply :: proc "contextless" (name: string, n: []Argument, w, h: f32, all: ^Matrix) -> bool {
+function_apply :: proc "contextless" (name: string, n: []Argument, w, h, zoom: f32, all: ^Matrix) -> bool {
 	x, y := n[0], n[1] if len(n) > 1 else Argument{}
 	one := MATRIX_ONE
 	count := len(n)
@@ -330,13 +331,13 @@ function_apply :: proc "contextless" (name: string, n: []Argument, w, h: f32, al
 			return false
 		}
 		for &v, i in one {
-			v = n[i].value
+			v = n[i].value * (zoom if i >= 4 else 1)
 		}
 	case "matrix3d": // https://www.w3.org/TR/css-transforms-2/#funcdef-matrix3d
 		if count != 16 {
 			return false
 		}
-		one = {n[0].value, n[1].value, n[4].value, n[5].value, n[12].value, n[13].value}
+		one = {n[0].value, n[1].value, n[4].value, n[5].value, n[12].value * zoom, n[13].value * zoom}
 	case: return false
 	}
 	all^ = matrix_join(one, all^) // the last one is the innermost

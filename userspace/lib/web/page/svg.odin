@@ -214,10 +214,11 @@ attributes_write :: proc "contextless" (w: ^Svg_Text, id: Id, size: [2]int, styl
 		links_find(w, value, name == "href" || name == "xlink:href")
 	}
 	if id == w.root && !has_box && size != {} { // a pixel of the sheet is one of it
+		zoom := w.p.c.zoom * w.p.styles[n.user].zoom
 		put(w, " viewBox=\"0 0 ")
-		put_number(w, int(f32(size.x) / w.p.c.zoom + 0.5))
+		put_number(w, int(f32(size.x) / zoom + 0.5))
 		put(w, " ")
-		put_number(w, int(f32(size.y) / w.p.c.zoom + 0.5))
+		put_number(w, int(f32(size.y) / zoom + 0.5))
 		put(w, "\"")
 	}
 	put(w, " style=\"")

@@ -323,6 +323,7 @@ KNOWN := [?]Known {
 	{"wrap-inside", Property(P_WORDS + int(Words.Wrap_Inside)), .None},
 	{"writing-mode", Property(P_WORDS + int(Words.Writing_Mode)), .None},
 	{"z-index", Property(P_OTHERS + int(Others.Z_Index)), .None},
+	{"zoom", Property(P_OTHERS + int(Others.Zoom)), .None},
 }
 
 @(private)

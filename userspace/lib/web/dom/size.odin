@@ -30,6 +30,13 @@ zoom_of :: #force_inline proc "contextless" (d: ^Dom) -> f32 {
 	return max(d.view.c.zoom, 0.01)
 }
 
+// The same with the zoom of an element, for what is asked in its own pixels. https://drafts.csswg.org/css-viewport/#dom-element-currentcsszoom
+@(private)
+zoom_in :: proc "contextless" (d: ^Dom, id: Id) -> f32 {
+	s := page.style_of(d.view, id)
+	return zoom_of(d) if s == nil || is_for_view(d, id) else max(zoom_of(d) * s.zoom, 1e-3)
+}
+
 @(private)
 rect_on :: proc "contextless" (d: ^Dom, proto: ^js.Object, x, y, w, h: f64) -> (v: Value, ok: bool) {
 	vm := &d.vm
@@ -155,9 +162,9 @@ size_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	}
 	value := size_of_element(d, id, what)
 	if what == .Scroll_Left || what == .Scroll_Top {
-		return js.number_value(f64(value / zoom_of(d))), true
+		return js.number_value(f64(value / zoom_in(d, id))), true
 	}
-	return js.int_value(i32(js_round(value / zoom_of(d)))), true
+	return js.int_value(i32(js_round(value / zoom_in(d, id)))), true
 }
 
 @(private)
@@ -244,7 +251,7 @@ number_in :: proc "contextless" (vm: ^VM, v: Value) -> (number: f32, ok: bool) {
 size_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	what := Size_Get(js.as_int(vm.callee.data[0]))
 	d, id := this_element(vm, this) or_return
-	to := (number_in(vm, js.arg(args, 0)) or_return) * zoom_of(d)
+	to := (number_in(vm, js.arg(args, 0)) or_return) * zoom_in(d, id)
 	at := scroll_place(d, id)
 	at[0 if what == .Scroll_Left else 1] = to
 	scroll_put(d, 0 if is_for_view(d, id) else id, at)
@@ -275,7 +282,7 @@ scroll_ask :: proc "contextless" (d: ^Dom, id: Id, args: []Value, adds: bool) ->
 			}
 		}
 		if v != js.UNDEFINED {
-			to := (number_in(vm, v) or_return) * zoom_of(d)
+			to := (number_in(vm, v) or_return) * (zoom_in(d, id) if id != 0 else zoom_of(d))
 			at[i] = at[i] + to if adds else to
 		}
 	}
@@ -451,7 +458,7 @@ computed_text :: proc "contextless" (d: ^Dom, h: ^js.Host, name: string, into: [
 			case: is_known = false
 			}
 			if is_known {
-				return css.pixels_text(c, value, into), true
+				return css.pixels_text(c, s, value, into), true
 			}
 		}
 	}

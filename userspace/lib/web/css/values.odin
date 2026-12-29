@@ -35,6 +35,7 @@ unit_find :: proc "contextless" (name: string) -> (Unit, bool) {
 Sizes :: struct {
 	font, root: f32,
 	line:   f32, // or the size of the font whose lines are as it wants them, below 0
+	zoom:   f32, // Style.zoom, or 0 for none. The three above have it in them
 	near: [2]u16, // Style.near
 	color:  u32, // what currentcolor is
 	origin: ^Source_Color, // what the names of its parts stand for in a calculation, if there is one
@@ -43,12 +44,21 @@ Sizes :: struct {
 	turns:  bool, // an angle is a part of a whole turn, as a percentage is: in a conic-gradient()
 }
 
+@(private)
+zoom_of :: #force_inline proc "contextless" (s: ^Sizes) -> f32 {
+	return s.zoom if s != nil && s.zoom > 0 else 1
+}
+
 // https://www.w3.org/TR/css-values-4/#lengths
 @(private)
 in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes) -> f32 {
 	number := number
 	if unit == .Px || unit >= .Pt {
 		number *= c.zoom
+	}
+	#partial switch unit {
+	case .Em, .Rem, .Ex, .Ch, .Lh:
+	case: number *= zoom_of(s)
 	}
 	switch unit {
 	case .Px:  return number
@@ -300,6 +310,9 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 					break
 				}
 				p.d.kind, p.d.number, p.d.unit, p.d.computed = .Number if sum.type == .Number else .Length, sum.px, .Px, true
+				if p.d.kind == .Length { // in pixels of the sheet, as all others
+					p.d.number /= max(c.zoom * zoom_of(s), 1e-6)
+				}
 				if sum.percent != 0 {
 					p.d.kind, p.d.number = .Percent, sum.percent
 					p.d.color = transmute(u32)sum.px // both of them: see length_make
@@ -797,6 +810,15 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 			d.kind, d.number = .Number, d.number / 100
 		}
 		if d.kind != .Number || (d.number < 0 && p != .Opacity) {
+			return false
+		}
+	case .Zoom: // https://drafts.csswg.org/css-viewport/#zoom-property
+		if d.kind == .Word && d.word == .Normal {
+			d = {kind = .Number, number = 1}
+		} else if d.kind == .Percent {
+			d.kind, d.number = .Number, d.number / 100
+		}
+		if len(pieces) != 1 || d.kind != .Number || d.number < 0 && !d.computed {
 			return false
 		}
 	case .Order, .Z_Index:

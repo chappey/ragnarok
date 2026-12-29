@@ -638,7 +638,7 @@ reflect_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			return js.int_value(0), true
 		}
 		size := size_of_element(d, id, .Client_Width if r.name == "width" else .Client_Height)
-		return js.int_value(i32(js_round(size / zoom_of(d)))), true
+		return js.int_value(i32(js_round(size / zoom_in(d, id)))), true
 	case .Word, .Word_Or_Null:
 		if !has && r.kind == .Word_Or_Null {
 			return js.NULL, true

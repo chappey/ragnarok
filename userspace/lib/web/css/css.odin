@@ -22,6 +22,7 @@ Animations 1, of March 2023        https://www.w3.org/TR/css-animations-1/
 Anchor Positioning 1, without position-area and @position-try   https://drafts.csswg.org/css-anchor-position-1/
 Multi-column Layout 1, Fragmentation 3        https://www.w3.org/TR/css-multicol-1/ https://www.w3.org/TR/css-break-3/
 Shapes 1, for shape-outside        https://www.w3.org/TR/css-shapes-1/
+Viewport 1, for zoom               https://drafts.csswg.org/css-viewport/
 
 The parts that pages made of text need. Left out: movement, filters, fonts from the network,
 @scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
@@ -121,6 +122,7 @@ Others :: enum u8 {
 	Columns_Width, Columns_Count, Columns_Height, Orphans, Widows, Rule_Style, Rule_Width, Rule_Color, // see lib:web/layout/columns.odin
 	Contain, Content_Visibility, Intrinsic_Width, Intrinsic_Height,
 	Shape_Outside, Shape_Margin, Shape_Threshold, // see shape.odin
+	Zoom, // worked out before all others
 }
 
 // All of them in one row
@@ -221,6 +223,8 @@ Style :: struct {
 	scope:       u32, // of custom properties
 	rare:        u32, // its place in Sheets.rares, or 0
 	near:        [2]u16, // the containers around it whose width and whose height is known, or 0
+	own_zoom:    f32, // how much larger it is than what is around it: https://drafts.csswg.org/css-viewport/#zoom-property
+	zoom:        f32, // and that of all around it with it. All lengths here have it in them, as they have Sheets.zoom
 }
 
 // What shows that there is more. https://drafts.csswg.org/css-overflow-4/#block-ellipsis
@@ -352,6 +356,7 @@ Sheets :: struct {
 	cut:          bool, // there was no room for all of it
 	width, height: f32, // of the window
 	zoom:         f32, // how large a pixel of a sheet is
+	root_zoom:    f32, // Style.zoom of the element that root_size is of
 	origin:       Origin, // of what is being read
 	layer:        u16, // and its layer, or 0
 	layers:       [LAYERS_MOST]Layer, // 0 is for all that is in none

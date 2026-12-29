@@ -20,7 +20,7 @@ CONSTANT := [?][2]string {
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
 	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"},
 	{"animation-timing-function", "ease"}, {"font-variant", "normal"}, {"font-stretch", "100%"}, {"font-kerning", "auto"}, {"color-scheme", "normal"},
-	{"overflow-anchor", "auto"}, {"zoom", "1"},
+	{"overflow-anchor", "auto"},
 }
 
 @(private = "file")
@@ -64,9 +64,9 @@ pixels_put :: proc "contextless" (t: ^Text, pixels: f32) {
 	put(t, "px")
 }
 
-// Pixels of the window as a script reads them
-pixels_text :: proc "contextless" (c: ^Sheets, pixels: f32, into: []u8) -> string {
-	t := Text{into = into, zoom = max(c.zoom, 0.01)}
+// Pixels of the window as a script reads them for an element
+pixels_text :: proc "contextless" (c: ^Sheets, s: ^Style, pixels: f32, into: []u8) -> string {
+	t := Text{into = into, zoom = max(c.zoom * s.zoom, 1e-3)}
 	pixels_put(&t, pixels)
 	return string(into[:t.count])
 }
@@ -129,7 +129,7 @@ SIDES :: [Side]string{.Top = "top", .Right = "right", .Bottom = "bottom", .Left 
 // `w` and `h` are those of the border box, for a transform. Not `known`: no property has that name, and it is as if it was
 // not asked for.
 computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, into: []u8) -> (text: string, known: bool) {
-	t := Text{into = into, zoom = max(c.zoom, 0.01)}
+	t := Text{into = into, zoom = max(c.zoom * s.zoom, 1e-3)}
 	if len(name) > 2 && name[:2] == "--" {
 		c.find_left = FIND_STEPS_MOST
 		value, _, _ := custom_find(c, name, s.scope, true)
@@ -282,6 +282,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Flex_Line_Count: number_put(t, f32(max(rare.flex_lines, 1)))
 	case .Order:       number_put(t, f32(s.order))
 	case .Opacity:     number_put(t, s.opacity)
+	case .Zoom:        number_put(t, s.own_zoom)
 	case .Z_Index:
 		if s.z_auto {
 			put(t, "auto")

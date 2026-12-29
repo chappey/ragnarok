@@ -361,7 +361,7 @@ inner_size :: proc "contextless" (l: ^Layout, b: ^Box, which: int) -> (size: f32
 	if one.remembers && r.seen == .Hidden { // https://www.w3.org/TR/css-sizing-4/#last-remembered
 		for kept in l.kept[:l.kept_count] {
 			if html.find(l.d, kept.ref) == b.node {
-				return kept.size[which] * l.c.zoom, true
+				return kept.size[which] * l.c.zoom * l.c.styles[b.style].zoom, true
 			}
 		}
 	}
@@ -401,7 +401,8 @@ sizes_keep :: proc "contextless" (l: ^Layout) {
 		if at == len(l.kept) {
 			return
 		}
-		l.kept[at] = {html.ref_of(l.d, b.node), {max(b.w - across(b.pad), 0) / l.c.zoom, max(b.h - upright(b.pad), 0) / l.c.zoom}}
+		zoom := l.c.zoom * l.c.styles[b.style].zoom
+		l.kept[at] = {html.ref_of(l.d, b.node), {max(b.w - across(b.pad), 0) / zoom, max(b.h - upright(b.pad), 0) / zoom}}
 		l.kept_count = max(l.kept_count, at + 1)
 	}
 }
@@ -924,9 +925,9 @@ picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_arou
 			attr_w, _ := html.attr(l.d, b.node, "width")
 			attr_h, _ := html.attr(l.d, b.node, "height")
 			if aw, ah := html_number(attr_w, 0), html_number(attr_h, 0); aw > 0 && ah > 0 {
-				own_w, own_h, ratio = f32(aw) * l.c.zoom, f32(ah) * l.c.zoom, true
+				own_w, own_h, ratio = f32(aw) * l.c.zoom * s.zoom, f32(ah) * l.c.zoom * s.zoom, true
 			} else if tag == .Iframe || tag == .Video || tag == .Object || tag == .Embed || tag == .Canvas || tag == .Svg {
-				own_w, own_h = 300, 150 // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
+				own_w, own_h = 300 * s.zoom, 150 * s.zoom // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
 			}
 		}
 	}
