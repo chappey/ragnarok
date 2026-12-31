@@ -401,6 +401,7 @@ KNOWN := [?]Known {
 	{"translate", Property(P_OTHERS + int(Others.Translate)), .None},
 	{"unicode-bidi", Property(P_WORDS + int(Words.Unicode_Bidi)), .None},
 	{"vertical-align", 0, .Vertical_Align},
+	{"view-transition-name", Property(P_OTHERS + int(Others.View_Transition_Name)), .None},
 	{"visibility", Property(P_WORDS + int(Words.Visibility)), .None},
 	{"white-space", Property(P_WORDS + int(Words.White_Space)), .None},
 	{"widows", Property(P_OTHERS + int(Others.Widows)), .None},

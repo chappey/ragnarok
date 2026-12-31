@@ -189,11 +189,23 @@ view_of :: proc "contextless" (c: ^Sheets, s: ^Style, w, h: f32) -> (m: Matrix, 
 	return matrix_around(matrix_view(r.perspective), at.x, at.y), true
 }
 
+// The value of view-transition-name, or an empty text for `none`.
+// https://www.w3.org/TR/css-view-transitions-1/#view-transition-name-prop
+@(private)
+view_name_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (kept: Span, ok: bool) {
+	r := Reader{c, from, to}
+	t := next_solid(&r)
+	if t.kind != .Ident || next_solid(&r).kind != .End || html.same(text_of(c, t.text), "default") {
+		return
+	}
+	return {} if html.same(text_of(c, t.text), "none") else span(from, to), true
+}
+
 // Whether those in an element share its space, and do not lie in its plane.
 // https://www.w3.org/TR/css-transforms-2/#grouping-property-values
 is_deep :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
 	return s.word[.Transform_Style] == .Preserve_3d && s.word[.Overflow_X] == .Visible && s.word[.Overflow_Y] == .Visible && s.opacity >= 1 &&
-		!s.masked && rare_of(c, s).filter.count == 0 && s.word[.Clip] == .Visible && s.word[.Clip_Path] == .Visible && .Paint not_in keeps_of(c, s)
+		!s.masked && rare_of(c, s).filter.count == 0 && rare_of(c, s).view_name.count == 0 && s.word[.Clip] == .Visible && s.word[.Clip_Path] == .Visible && .Paint not_in keeps_of(c, s)
 }
 
 // `transform` alone, as if all of it was around the corner of the box

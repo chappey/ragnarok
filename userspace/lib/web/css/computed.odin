@@ -567,6 +567,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Counter_Increment: span_put(c, t, rare.counter_increment, "none")
 	case .Counter_Set:       span_put(c, t, rare.counter_set, "none")
 	case .Filter:            span_put(c, t, rare.filter, "none")
+	case .View_Transition_Name: span_put(c, t, rare.view_name, "none")
 	case .Shape_Outside:     span_put(c, t, rare.shape, "none")
 	case .Shape_Margin:      length_put(t, rare.shape_margin)
 	case .Shape_Threshold:   number_put(t, rare.shape_threshold)

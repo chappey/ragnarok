@@ -134,7 +134,7 @@ Others :: enum u8 {
 	Max_Lines, Block_Ellipsis, Continue,
 	Text_Shadow,
 	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
-	Filter, // see move.odin
+	Filter, View_Transition_Name, // see move.odin
 	Columns_Width, Columns_Count, Columns_Height, Orphans, Widows, // see lib:web/layout/columns.odin
 	Rule_Style, Rule_Width, Rule_Color, Row_Rule_Style, Row_Rule_Width, Row_Rule_Color, // the style of each is worked out first
 	Column_Inset_Cap_Start, Column_Inset_Cap_End, Column_Inset_Junction_Start, Column_Inset_Junction_End, // see gaps.odin
@@ -304,6 +304,7 @@ Rare :: struct {
 	anchor_name, position_anchor, fallbacks: Span, // see anchor.odin
 	block_ellipsis: Span, // the text for Dots.Text
 	filter:     Span, // it changes nothing that is drawn: see holds_fixed
+	view_name:  Span, // view-transition-name, which only makes what is in the element flat: see is_deep
 	shape:      Span, // shape-outside, for shape_of
 	moving:     Span, // the variables that `transition-property` names, for custom_moving
 	anchored:   [int(Lengths.Margin_Left) + 1]Span, // by Lengths: the texts of those that go by an anchor

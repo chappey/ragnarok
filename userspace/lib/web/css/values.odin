@@ -427,6 +427,10 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		put(c, property, {kind = .Text, span = names})
 		return true
 	}
+	if short == .None && property == of_other(.View_Transition_Name) {
+		put(c, property, {kind = .Text, span = view_name_read(c, from, to) or_return})
+		return true
+	}
 	if short == .None && property == of_other(.Shape_Outside) {
 		shape := shape_read(c, from, to) or_return
 		put(c, property, {kind = .Text, span = span(from, to) if shape.kind != .None else {}})
@@ -1043,7 +1047,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play,
 	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Shape_Outside:
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .View_Transition_Name, .Shape_Outside:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)
