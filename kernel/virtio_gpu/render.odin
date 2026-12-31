@@ -10,6 +10,7 @@ import "lib:ipc"
 and supplies all addresses. It does not check the virgl command stream: that can only reach the resources of its own
 context, never the picture on the screen. Drivers 4.11
 */
+// [doc:drivers#4] (4.11)
 
 @(private="file")
 STREAMS_MOST :: CONTROL_SIZE - 2 * REQUESTS_MOST // the descriptors left over by requests, one for the words of each Submit

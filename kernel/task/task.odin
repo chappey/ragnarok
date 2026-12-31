@@ -2,6 +2,7 @@
 Tasks: programs in Ring 3, each with one thread, a vspace, handles and a memory limit. All of it is freed
 when the thread ends. main calls init, and the exception handler calls fault. Kernel ABI
 */
+// [doc:abi]
 package task
 
 import "base:intrinsics"
@@ -140,7 +141,7 @@ create :: proc "contextless" (name: string, file: ^memory.Region, pages_most: u6
 LABEL_AT :: 0x28 // offset of the program's name in the DOS header, in 20 reserved bytes
 
 // Accepts only images whose headers fit in the first page, with page-aligned sections in ascending order, no
-// imports and no relocations. Kernel ABI 5.1
+// imports and no relocations. [doc:abi#5] (5.1)
 @(private)
 image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 	first, _ := memory.region_run(file, 0, 1)
@@ -151,7 +152,7 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 	   pe.stack == 0 || pe.stack > u64(SHARED_AT - STACK_AT - memory.PAGE_SIZE) {
 		return .Bad_Image
 	}
-	if t.name == "" { // Kernel ABI 5
+	if t.name == "" { // [doc:abi#5]
 		count := copy(t.label[:], headers[LABEL_AT:])
 		for c, i in t.label {
 			if c <= ' ' || c > '~' {

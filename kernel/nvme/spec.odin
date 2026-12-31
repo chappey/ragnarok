@@ -1,25 +1,25 @@
 #+private
 package nvme
 
-// NVMe Base 2.4, 5 (Figure 143, the opcodes of admin commands)
+// [spec:nvme-base-2.4#5] (Figure 143, the opcodes of admin commands)
 ADMIN_CREATE_SQ    :: u8(0x01)
 ADMIN_GET_LOG_PAGE :: u8(0x02)
 ADMIN_CREATE_CQ    :: u8(0x05)
 ADMIN_IDENTIFY     :: u8(0x06)
 ADMIN_SET_FEATURES :: u8(0x09)
 
-// NVMe NVM Command Set 1.3, 3.3; Flush is in NVMe Base 2.4
+// [spec:nvme-cmd-1.3#3.3]; Flush is in [spec:nvme-base-2.4]
 IO_READ :: u8(0x02)
 IO_WRITE :: u8(0x01)
 IO_FLUSH :: u8(0x00)
 
-IDENTIFY_NAMESPACE  :: u32(0x00) // CNS. NVMe Base 2.4, 5.2.14
+IDENTIFY_NAMESPACE  :: u32(0x00) // CNS. [spec:nvme-base-2.4#5.2.14]
 IDENTIFY_CONTROLLER :: u32(0x01)
-FEATURE_QUEUES      :: u32(0x07) // NVMe Base 2.4, 5.2.30.1.5
+FEATURE_QUEUES      :: u32(0x07) // [spec:nvme-base-2.4#5.2.30.1.5]
 
-LOG_HEALTH :: u32(0x02) // LID. NVMe Base 2.4, 5.2.13.1.3
+LOG_HEALTH :: u32(0x02) // LID. [spec:nvme-base-2.4#5.2.13.1.3]
 
-// NVMe Base 2.4, 3.1.4
+// [spec:nvme-base-2.4#3.1.4]
 CAP  :: u64(0x00)
 CC   :: u64(0x14)
 CSTS :: u64(0x1C)
@@ -34,9 +34,9 @@ CC_SHUTDOWN_NORMAL :: u32(1 << 14)
 CSTS_SHUTDOWN      :: u32(3 << 2) // SHST
 CSTS_SHUTDOWN_DONE :: u32(2 << 2)
 
-DOORBELLS :: u64(0x1000) // NVMe PCIe Transport 1.4, 3.1.2
+DOORBELLS :: u64(0x1000) // [spec:nvme-pcie-1.4#3.1.2]
 
-// SMART / Health Information, over the lifetime of the controller. NVMe Base 2.4, 5.2.13.1.3 (Figure 213)
+// SMART / Health Information, over the lifetime of the controller. [spec:nvme-base-2.4#5.2.13.1.3] (Figure 213)
 Health_Log :: struct #packed {
 	warnings:    u8, // Critical Warning
 	kelvins:     u16, // Composite Temperature
@@ -58,7 +58,7 @@ Health_Log :: struct #packed {
 
 PAGE :: u64(4096) // the memory page size we set in CC.MPS
 
-// NVMe Base 2.4, 4.1.1
+// [spec:nvme-base-2.4#4.1.1]
 SQE :: struct #packed {
 	opcode: u8,
 	flags:  u8,
@@ -77,7 +77,7 @@ SQE :: struct #packed {
 }
 #assert(size_of(SQE) == 64)
 
-// NVMe Base 2.4, 4.2.1
+// [spec:nvme-base-2.4#4.2.1]
 CQE :: struct #packed {
 	dw0:    u32,
 	dw1:    u32,
@@ -87,6 +87,6 @@ CQE :: struct #packed {
 	status: u16, // bit 0 = Phase Tag (P), bits 1..15 = Status
 }
 
-STATUS_NO_RETRY :: u16(1 << 14) // DNR, in the Status without the tag. NVMe Base 2.4, 4.2.3
+STATUS_NO_RETRY :: u16(1 << 14) // DNR, in the Status without the tag. [spec:nvme-base-2.4#4.2.3]
 #assert(size_of(CQE) == 16)
 #assert(offset_of(CQE, status) == 14)

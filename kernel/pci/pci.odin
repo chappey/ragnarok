@@ -59,7 +59,7 @@ bar_map :: proc "contextless" (dev: ^Device, index: u8) -> u64 {
 	return address if memory.device_map(address, ~mask + 1, .Uncached) else 0
 }
 
-// Finds the first capability with an ID, or the next one after the offset `after`. NVMe over PCIe 1.4, 3.8 shows the
+// Finds the first capability with an ID, or the next one after the offset `after`. [spec:nvme-pcie-1.4#3.8] shows the
 // list, as the PCI Express specification is not public.
 capability_find :: proc "contextless" (dev: ^Device, id: u8, after: u64 = 0) -> (offset: u64, ok: bool) {
 	if arch.config_read32(dev.config + 0x04) & (1 << 20) == 0 { // no capabilities list
@@ -86,7 +86,7 @@ Msix :: struct {
 }
 
 // Enables MSI-X with every entry masked.
-// xHCI 1.2, 5.2.8.2 and 5.2.8.5 (the table); NVMe over PCIe 1.4, 3.8.4 (the registers)
+// [spec:xhci-1.2#5.2.8.2] and [spec:xhci-1.2#5.2.8.5] (the table); [spec:nvme-pcie-1.4#3.8.4] (the registers)
 msix_open :: proc "contextless" (dev: ^Device) -> (m: Msix, ok: bool) {
 	capability := capability_find(dev, 0x11) or_return
 	control := arch.config_read32(dev.config + capability)
@@ -136,7 +136,7 @@ message_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 	return true
 }
 
-// NVMe over PCIe 1.4, 3.8.3 (the registers). The layout without 64-bit addresses is only in the PCI Local Bus
+// [spec:nvme-pcie-1.4#3.8.3] (the registers). The layout without 64-bit addresses is only in the PCI Local Bus
 // Specification, which is not public.
 msi_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 	capability, ok := capability_find(dev, 0x05)
@@ -156,7 +156,7 @@ msi_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 }
 
 // Makes a PCI Express device snoop the CPU caches on every access.
-// NVMe over PCIe 1.4, 3.8.5.4 (Enable No Snoop)
+// [spec:nvme-pcie-1.4#3.8.5.4] (Enable No Snoop)
 no_snoop_disable :: proc "contextless" (dev: ^Device) {
 	if capability, ok := capability_find(dev, 0x10); ok {
 		control := arch.config_read32(dev.config + capability + 8)

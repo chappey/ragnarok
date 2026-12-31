@@ -3,10 +3,10 @@
 // returns invalid data.
 package hda
 
-NODES :: 128 // a node has a 7 bit number. High Definition Audio 1.0a, 7.1.2
+NODES :: 128 // a node has a 7 bit number. [spec:hda-1.0a#p130] (7.1.2)
 LINKS_MOST :: 32 // our choice: inputs of one widget; the rest are ignored
 
-// High Definition Audio 1.0a, 7.3.3 (verbs) and 7.3.4 (parameters)
+// [spec:hda-1.0a#p143] (7.3.3) (verbs) and [spec:hda-1.0a#p200] (7.3.4) (parameters)
 PARAMETER :: 0xF00_00
 CONNECTION_SELECT :: 0x701_00
 CONNECTION_ENTRIES :: 0xF02_00
@@ -27,21 +27,21 @@ INPUT_AMP_CAPS :: 0x0D
 LIST_LENGTH :: 0x0E
 OUTPUT_AMP_CAPS :: 0x12
 
-// Audio widget capabilities. High Definition Audio 1.0a, 7.3.4.6
+// Audio widget capabilities. [spec:hda-1.0a#p203] (7.3.4.6)
 WIDGET_IN_AMP :: 1 << 1
 WIDGET_OUT_AMP :: 1 << 2
 WIDGET_AMP_OVERRIDE :: 1 << 3
 WIDGET_DIGITAL :: 1 << 9
 WIDGET_POWER :: 1 << 10
 
-// Pin capabilities. High Definition Audio 1.0a, 7.3.4.9
+// Pin capabilities. [spec:hda-1.0a#p208] (7.3.4.9)
 PIN_PRESENCE :: 1 << 2
 PIN_HEADPHONES :: 1 << 3 // has a headphone amplifier
 PIN_OUTPUT :: 1 << 4
 
-PIN_OUT :: 1 << 6 // output enable, in the pin control. High Definition Audio 1.0a, 7.3.3.13
-JACK_OVERRIDE :: 1 << 8 // presence detection does not work. High Definition Audio 1.0a, 7.3.3.31
-SENSE_PRESENT :: 1 << 31 // High Definition Audio 1.0a, 7.3.3.15
+PIN_OUT :: 1 << 6 // output enable, in the pin control. [spec:hda-1.0a#p163] (7.3.3.13)
+JACK_OVERRIDE :: 1 << 8 // presence detection does not work. [spec:hda-1.0a#p179] (7.3.3.31)
+SENSE_PRESENT :: 1 << 31 // [spec:hda-1.0a#p167] (7.3.3.15)
 
 Widget_Type :: enum u32 {
 	Output   = 0,
@@ -50,7 +50,7 @@ Widget_Type :: enum u32 {
 	Pin      = 4,
 }
 
-FORMAT_48K_16_STEREO :: 0x0011 // High Definition Audio 1.0a, 3.7.1
+FORMAT_48K_16_STEREO :: 0x0011 // [spec:hda-1.0a#p60] (3.7.1)
 ATTENUATION :: 12 * 4 // our choice: 12 dB below full, counted in steps of 0.25 dB
 
 Path :: struct {
@@ -70,7 +70,7 @@ widget_type :: proc "contextless" (caps: u32) -> Widget_Type {
 }
 
 // Returns the range of child nodes of the root or of a function group.
-// High Definition Audio 1.0a, 7.3.4.3
+// [spec:hda-1.0a#p201] (7.3.4.3)
 children :: proc "contextless" (codec: ^Codec, node: u8) -> (first, end: int) {
 	value := parameter(codec, node, NODE_COUNT)
 	first = int((value >> 16) & 0xFF)
@@ -78,7 +78,7 @@ children :: proc "contextless" (codec: ^Codec, node: u8) -> (first, end: int) {
 	return
 }
 
-// Reads the connection list of a widget, with ranges expanded. High Definition Audio 1.0a, 7.1.2 and 7.3.3.3
+// Reads the connection list of a widget, with ranges expanded. [spec:hda-1.0a#p130] (7.1.2) and [spec:hda-1.0a#p144] (7.3.3.3)
 connections :: proc "contextless" (codec: ^Codec, node: u8, into: ^[LINKS_MOST]u8) -> (count: int) {
 	length := parameter(codec, node, LIST_LENGTH)
 	long := length & 0x80 != 0
@@ -145,13 +145,13 @@ path_find :: proc "contextless" (codec: ^Codec, first, end: int, pin: u8, path: 
 }
 
 // Replaces `best` if the codec has a path with a higher priority: speakers, then line out, then headphones, and then the
-// order in the configuration defaults. With `jack`, only considers headphone pins with presence detection. Drivers 9.2
+// order in the configuration defaults. With `jack`, only considers headphone pins with presence detection. [doc:drivers#9] (9.2)
 // and 9.4
-// High Definition Audio 1.0a, 7.3.3.31 (the default) and 7.3.4.9 (pin capabilities)
+// [spec:hda-1.0a#p179] (7.3.3.31) (the default) and [spec:hda-1.0a#p208] (7.3.4.9) (pin capabilities)
 route_find :: proc "contextless" (codec: ^Codec, best: ^Path, jack := false) -> (found: bool) {
 	group, groups_end := children(codec, 0)
 	for ; group < groups_end; group += 1 {
-		if parameter(codec, u8(group), GROUP_TYPE) & 0xFF != 0x01 { // audio. 7.3.4.4
+		if parameter(codec, u8(group), GROUP_TYPE) & 0xFF != 0x01 { // audio. [spec:hda-1.0a#p201] (7.3.4.4)
 			continue
 		}
 		first, end := children(codec, u8(group))
@@ -191,7 +191,7 @@ route_find :: proc "contextless" (codec: ^Codec, best: ^Path, jack := false) -> 
 }
 
 // Unmutes an amplifier and applies as much of the attenuation as it supports. `quarters` is in quarters of a decibel.
-// Returns the rest. High Definition Audio 1.0a, 7.3.3.7 and 7.3.4.10
+// Returns the rest. [spec:hda-1.0a#p147] (7.3.3.7) and [spec:hda-1.0a#p209] (7.3.4.10)
 amplifier_set :: proc "contextless" (codec: ^Codec, group, node: u8, caps, id, payload: u32, quarters: int) -> int {
 	amp := parameter(codec, node if caps & WIDGET_AMP_OVERRIDE != 0 else group, id)
 	zero := int(amp & 0x7F) // the step that means 0 dB
@@ -202,7 +202,7 @@ amplifier_set :: proc "contextless" (codec: ^Codec, group, node: u8, caps, id, p
 }
 
 // Powers, selects and unmutes everything on the path and binds its converter to the stream.
-// High Definition Audio 1.0a, 7.3.3 and 4.5.3
+// [spec:hda-1.0a#p143] (7.3.3) and [spec:hda-1.0a#p72] (4.5.3)
 route_apply :: proc "contextless" (codec: ^Codec, path: ^Path, stream: u32) {
 	verb_send(codec, path.group, POWER_STATE) // D0
 	quarters := ATTENUATION
@@ -237,12 +237,12 @@ route_apply :: proc "contextless" (codec: ^Codec, path: ^Path, stream: u32) {
 	pin_caps := parameter(codec, pin, PIN_CAPS)
 	headphones := (verb_send(codec, pin, CONFIG_DEFAULT) >> 20) & 0xF == 2 && pin_caps & PIN_HEADPHONES != 0
 	verb_send(codec, pin, PIN_CONTROL | PIN_OUT | (1 << 7 if headphones else 0))
-	if pin_caps & (1 << 16) != 0 { // an external amplifier, 7.3.3.16
+	if pin_caps & (1 << 16) != 0 { // an external amplifier, [spec:hda-1.0a#p169] (7.3.3.16)
 		verb_send(codec, pin, EAPD_ENABLE | 1 << 1)
 	}
 }
 
-// Whether something is plugged into the jack of a pin. High Definition Audio 1.0a, 7.3.3.15
+// Whether something is plugged into the jack of a pin. [spec:hda-1.0a#p167] (7.3.3.15)
 jack_is_plugged :: proc "contextless" (codec: ^Codec, pin: u8) -> bool {
 	return verb_send(codec, pin, PIN_SENSE) & SENSE_PRESENT != 0
 }
@@ -254,7 +254,7 @@ speakers_enable :: proc "contextless" (codec: ^Codec, path: ^Path, on: bool) {
 
 // Records the connected pins of a codec in g_pins.
 pins_record :: proc "contextless" (codec: ^Codec) {
-	vendor := parameter(codec, 0, 0x00) // 7.3.4.1
+	vendor := parameter(codec, 0, 0x00) // [spec:hda-1.0a#p200] (7.3.4.1)
 	group, groups_end := children(codec, 0)
 	for ; group < groups_end; group += 1 {
 		first, end := children(codec, u8(group))

@@ -2,6 +2,7 @@
 Reads the GUID Partition Table of a disk when it is registered. Drivers 5
 A disk without one is read by block/mbr.
 */
+// [doc:drivers#5]
 package block
 
 import "kernel:arch"
@@ -22,7 +23,7 @@ GPT_ENTRIES_MOST :: 1024 // our choice; partitioning tools make 128
 @(private)
 GPT_NAME_UNITS :: 36
 
-// Drivers 5.6. The numbers are those of ipc.Partition_Doubt.
+// [doc:drivers#5] (5.6). The numbers are those of ipc.Partition_Doubt.
 Partition_Doubt :: enum u32 {
 	None,
 	Backup,
@@ -49,7 +50,7 @@ PARTITIONS_MOST :: GPT_ENTRIES_MOST // our choice: enough for the largest table
 g_partitions: [PARTITIONS_MOST]Partition
 
 // The buffers for reading one partition table. A driver that registers disks concurrently has one for each, so that no
-// disk waits for another. Drivers 5.8
+// disk waits for another. [doc:drivers#5] (5.8)
 Scan :: struct {
 	mutex:  thread.Mutex,
 	disk:   Disk,
@@ -76,7 +77,7 @@ partition_at :: proc "contextless" (number: u64) -> (p: Partition, ok: bool) {
 	return g_partitions[number], true
 }
 
-// Counts a failed read or write of a volume, to explain why the volume is missing or incomplete. Drivers 5.9
+// Counts a failed read or write of a volume, to explain why the volume is missing or incomplete. [doc:drivers#5] (5.9)
 partition_failed :: proc "contextless" (number: u64, p: Partition) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
@@ -86,7 +87,7 @@ partition_failed :: proc "contextless" (number: u64, p: Partition) {
 }
 
 // Falls back to the backup GPT at the end of the disk if the primary is invalid, unless the MBR shows that the disk was
-// repartitioned since. Drivers 5.2 and 5.7
+// repartitioned since. [doc:drivers#5] (5.2) and [doc:drivers#5] (5.7)
 @(private)
 partitions_add :: proc "contextless" (l: ^Scan, disk: Disk) {
 	thread.mutex_lock(&l.mutex)
@@ -166,7 +167,7 @@ MBR_ENTRIES_AT :: 446 // four of 16 bytes, with the type at offset 4, then the s
 MBR_PROTECTIVE :: u8(0xEE) // as meta/disk/gpt.odin writes it
 
 // Whether the MBR has partitions but no protective entry. Then some tool repartitioned the disk and left a stale GPT.
-// Trusting the MBR over the GPT is our choice. Drivers 5.6
+// Trusting the MBR over the GPT is our choice. [doc:drivers#5] (5.6)
 @(private)
 mbr_replaced_gpt :: proc "contextless" (l: ^Scan) -> bool {
 	if !scan_read(l, 0) || l.block[510] != 0x55 || l.block[511] != 0xAA {
@@ -183,7 +184,7 @@ mbr_replaced_gpt :: proc "contextless" (l: ^Scan) -> bool {
 	return any
 }
 
-// Marks partitions that share blocks, as a write to one would corrupt the other. Drivers 5.6
+// Marks partitions that share blocks, as a write to one would corrupt the other. [doc:drivers#5] (5.6)
 @(private)
 overlaps_mark :: proc "contextless" (partitions: []Partition) -> (any: bool) {
 	for &p, i in partitions {
@@ -234,7 +235,7 @@ table_read :: proc "contextless" (l: ^Scan, dev: Device, lba: u64) -> (found, sk
 			if p.type_guid == {} { // an unused entry
 				continue
 			}
-			// Drivers 5.3
+			// [doc:drivers#5] (5.3)
 			if p.first_block < h.first_usable || p.last_block > h.last_usable || p.first_block > p.last_block {
 				skipped += 1
 			} else {

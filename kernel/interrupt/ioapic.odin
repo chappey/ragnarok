@@ -5,7 +5,7 @@ import "kernel:arch"
 import "kernel:dsa"
 import "kernel:memory"
 
-// 82093AA, 3.1 and 3.2
+// [spec:ioapic#3.1] and [spec:ioapic#3.2]
 IOAPIC_SELECT  :: u64(0x00)
 IOAPIC_WINDOW  :: u64(0x10)
 IOAPIC_VERSION :: u32(0x01)
@@ -37,6 +37,6 @@ ioapic_open :: proc "contextless" (body: dsa.Reader) -> (io: IOAPIC, ok: bool) {
 	if r.failed || !memory.device_map(io.registers, 0x20, .Uncached) {
 		return
 	}
-	io.pins = (ioapic_read(io, IOAPIC_VERSION) >> 16) & 0xFF + 1 // 82093AA, 3.2.2
+	io.pins = (ioapic_read(io, IOAPIC_VERSION) >> 16) & 0xFF + 1 // [spec:ioapic#p10] (3.2.2)
 	return io, true
 }

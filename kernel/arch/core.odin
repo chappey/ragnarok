@@ -5,7 +5,7 @@ package arch
 Core :: struct #align (64) {
 	self:  ^Core, // first: core() loads it from GS:0
 	index: u32, // 0 is the core that booted
-	ranks: u32, // of the locks it holds, one bit each. Foundations 9.3
+	ranks: u32, // of the locks it holds, one bit each. [doc:foundations#9] (9.3)
 	program_stack: u64, // the program's RSP, saved by syscall_entry
 	gdt:   [7]u64,
 	tss:   TSS,
@@ -17,11 +17,11 @@ Core :: struct #align (64) {
 g_first_core: Core
 
 @(private)
-MSR_GS_BASE :: u32(0xC000_0101) // AMD64 APM vol. 2, 4.5.3
+MSR_GS_BASE :: u32(0xC000_0101) // [spec:amd64-apm#p544] (vol. 2, 4.5.3)
 @(private)
-MSR_KERNEL_GS_BASE :: u32(0xC000_0102) // AMD64 APM vol. 2, 6.1.3
+MSR_KERNEL_GS_BASE :: u32(0xC000_0102) // [spec:amd64-apm#p640] (vol. 2, 6.1.3)
 
-// AMD64 APM vol. 2, 6.1.1
+// [spec:amd64-apm#p638] (vol. 2, 6.1.1)
 @(private)
 MSR_STAR   :: u32(0xC000_0081)
 @(private)
@@ -29,7 +29,7 @@ MSR_LSTAR  :: u32(0xC000_0082)
 @(private)
 MSR_SFMASK :: u32(0xC000_0084)
 @(private)
-SYSCALL_CLEARS :: u64(0x4_4700) // AC, NT, DF, IF and TF of RFLAGS. AMD64 APM vol. 2, 3.1.6
+SYSCALL_CLEARS :: u64(0x4_4700) // AC, NT, DF, IF and TF of RFLAGS. [spec:amd64-apm#p514] (vol. 2, 3.1.6)
 
 // Loads this core's GDT, IDT, GS base and system call entry. core() works from here on.
 core_load :: proc "contextless" (c: ^Core) {
@@ -42,7 +42,7 @@ core_load :: proc "contextless" (c: ^Core) {
 	wrmsr(MSR_GS_BASE, u64(uintptr(c)))
 	wrmsr(MSR_KERNEL_GS_BASE, 0) // the program's GS base, while the kernel runs
 
-	// AMD64 APM vol. 2, 6.1.1. SYSRET takes SS from 8 past its selector and CS from 16 past it.
+	// [spec:amd64-apm#p638] (vol. 2, 6.1.1). SYSRET takes SS from 8 past its selector and CS from 16 past it.
 	wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_SCE)
 	wrmsr(MSR_STAR, 0x23 << 48 | 0x08 << 32)
 	wrmsr(MSR_LSTAR, u64(uintptr(rawptr(syscall_entry))))
@@ -57,7 +57,7 @@ kernel_stack_set :: proc "contextless" (top: u64) {
 // The frame that stack_exchange pushes.
 @(private)
 Kept :: struct #packed {
-	fcw:                u16, // the FXSAVE area. AMD64 APM vol. 2, 11.4.4
+	fcw:                u16, // the FXSAVE area. [spec:amd64-apm#p813] (vol. 2, 11.4.4)
 	_:                  [22]u8,
 	mxcsr:              u32,
 	_:                  [484]u8,
@@ -75,7 +75,7 @@ stack_prepare :: proc "contextless" (top: u64, entry: proc "c" () -> !) -> u64 {
 	kept := (^Kept)(uintptr(top - size_of(Kept)))
 	kept^ = {
 		fcw   = 0x037F, // as after FNINIT
-		mxcsr = 0x1F80, // every exception masked. AMD64 APM vol. 1, 4.2.2
+		mxcsr = 0x1F80, // every exception masked. [spec:amd64-apm#p155] (vol. 1, 4.2.2)
 		rbx   = u64(uintptr(rawptr(entry))),
 		next  = rawptr(stack_begin),
 	}
@@ -132,7 +132,7 @@ start_prepare :: proc "contextless" (pages: u64, root: ^[512]u64) {
 }
 
 // Starts one core at `entry`. The startup pages are shared, so it must have left them before the next one starts.
-// AMD64 APM vol. 2, 16.5; the waits are those of Intel SDM vol. 3, 11.4.4
+// [spec:amd64-apm#p1135] (vol. 2, 16.5); the waits are those of [spec:intel-sdm#p3484] (vol. 3, 11.4.4)
 start_core :: proc "contextless" (pages: u64, apic: u32, c: ^Core, stack: u64, entry: proc "c" (c: ^Core) -> !) {
 	data := (^Start_Data)(uintptr(pages + 0x1000))
 	data.stack, data.core, data.entry = stack, c, entry
@@ -146,7 +146,7 @@ start_core :: proc "contextless" (pages: u64, apic: u32, c: ^Core, stack: u64, e
 	}
 }
 
-// Resends the startup IPI to a core that was not ready for it: the hardware does not. Intel SDM vol. 3, 13.6.1
+// Resends the startup IPI to a core that was not ready for it: the hardware does not. [spec:intel-sdm#p3589] (vol. 3, 13.6.1)
 start_core_again :: proc "contextless" (pages: u64, apic: u32) {
 	wrmsr(APIC_COMMAND, u64(apic) << 32 | IPI_START | pages >> 12)
 }

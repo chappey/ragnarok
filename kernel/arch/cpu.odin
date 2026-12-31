@@ -2,6 +2,7 @@
 The processor: instructions, descriptor tables, interrupt entry and the TSC.
 Follows the AMD64 APM. Imports nothing, so every package may use it.
 */
+// [spec:amd64-apm]
 package arch
 
 @(link_prefix="arch_")

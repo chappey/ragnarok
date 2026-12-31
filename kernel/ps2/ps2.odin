@@ -7,6 +7,7 @@ https://www.mirrorservice.org/sites/www.bitsavers.org/pdf/ibm/pc/ps2/84F9735_PS2
 For the pointing device: https://users.utcluj.ro/~baruch/sie/labor/PS2/PS-2_Mouse_Interface.htm
 Not supported: keyboard LEDs, passwords, and touchpad features beyond a mouse.
 */
+// [doc:drivers#15]
 package ps2
 
 import "kernel:acpi"

@@ -1,7 +1,7 @@
 package arch
 
 // This core's own interrupt controller, in x2APIC mode: its registers are MSRs.
-// AMD64 APM vol. 2, 16.11.1
+// [spec:amd64-apm#p1151] (vol. 2, 16.11.1)
 
 @(private) MSR_APIC_BASE    :: u32(0x01B)
 @(private) APIC_ID          :: u32(0x802)
@@ -20,11 +20,11 @@ package arch
 @(private) APIC_TIMER_RATE  :: u32(0x83E)
 
 @(private) LVT_MASKED :: u64(1) << 16
-@(private) LVT_MODE   :: u64(7) << 8 // Intel SDM vol. 3, 13.5.1
+@(private) LVT_MODE   :: u64(7) << 8 // [spec:intel-sdm#p3582] (vol. 3, 13.5.1)
 @(private) LVT_FIXED  :: u64(0) << 8
 @(private) LVT_NMI    :: u64(4) << 8
 
-// AMD64 APM vol. 2, 16.5
+// [spec:amd64-apm#p1135] (vol. 2, 16.5)
 @(private) IPI_NMI    :: u64(0x4400)
 @(private) IPI_INIT   :: u64(0x4500)
 @(private) IPI_START  :: u64(0x4600)
@@ -39,7 +39,7 @@ g_apic_timer_khz: u64
 g_apic_thermal := LVT_MASKED // the thermal LVT entry of every core
 
 // Enables the controller and masks every local source but the NMI and the thermal interrupt of the firmware.
-// AMD64 APM vol. 2, 16.9.1: the two mode bits are set one after the other.
+// [spec:amd64-apm#p1150] (vol. 2, 16.9.1): the two mode bits are set one after the other.
 apic_init :: proc "contextless" (timer_vector: u8) {
 	mode := rdmsr(MSR_APIC_BASE)
 	if mode & (1 << 10) == 0 {
@@ -65,7 +65,7 @@ apic_init :: proc "contextless" (timer_vector: u8) {
 	if g_apic_timer_khz != 0 { // the same for every core
 		return
 	}
-	// The timer's rate is not architectural, so measure it. AMD64 APM vol. 2, 16.4.1
+	// The timer's rate is not architectural, so measure it. [spec:amd64-apm#p1130] (vol. 2, 16.4.1)
 	wrmsr(APIC_TIMER_START, 0xFFFF_FFFF)
 	delay(10_000)
 	g_apic_timer_khz = max((0xFFFF_FFFF - rdmsr(APIC_TIMER_LEFT)) / 10, 1)

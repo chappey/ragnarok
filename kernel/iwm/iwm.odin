@@ -10,6 +10,7 @@ firmware.odin  parses the firmware file
 queue.odin     commands, responses and frames
 radio.odin     scanning, joining and leaving a network, and rate control
 */
+// [doc:drivers#16]
 package iwm
 
 import "base:intrinsics"

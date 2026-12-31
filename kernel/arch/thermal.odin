@@ -1,11 +1,11 @@
 package arch
 
 // Thermal sensors of Intel processors. Those of AMD are not read, as they are behind chipset registers that
-// differ by model. Intel SDM vol. 3, 17.8.5 and 17.9
+// differ by model. [spec:intel-sdm#p3718] (vol. 3, 17.8.5) and [spec:intel-sdm#p3721] (vol. 3, 17.9)
 
 @(private) MSR_THERM_STATUS         :: u32(0x19C)
 @(private) MSR_PACKAGE_THERM_STATUS :: u32(0x1B1)
-@(private) MSR_TEMPERATURE_TARGET   :: u32(0x1A2) // Intel SDM vol. 4, 2.11
+@(private) MSR_TEMPERATURE_TARGET   :: u32(0x1A2) // [spec:intel-sdm#p4963] (vol. 4, 2.11)
 
 Temperatures :: struct {
 	core, whole: int, // this core, and the whole package, in degrees Celsius

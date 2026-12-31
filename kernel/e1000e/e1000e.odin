@@ -3,6 +3,7 @@ Intel gigabit Ethernet: the 82574L, the 82540EM of many virtual machines, and th
 PHY. Follows the 82574 and I217 datasheets, see spec.odin. One queue per direction, no offloads, and wake-on-LAN stays as
 the firmware left it. Drivers 11
 */
+// [doc:drivers#11]
 package e1000e
 
 import "base:intrinsics"

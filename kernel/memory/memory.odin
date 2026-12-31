@@ -27,7 +27,7 @@ Run :: struct {
 	start, end: u64,
 }
 
-g_boot_arena: dsa.Arena // everything the kernel keeps forever. Foundations 1.1
+g_boot_arena: dsa.Arena // everything the kernel keeps forever. [doc:foundations#1.1]
 g_early_bytes: u64 // the part of it allocated before arena_place
 g_start_pages: u64 // arch.START_PAGES pages below 1 MiB, where other cores start, or 0
 

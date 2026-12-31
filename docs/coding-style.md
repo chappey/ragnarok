@@ -26,7 +26,7 @@ Write for someone who knows operating systems but not this file.
 - **Say why.** Also usage, units, and invariants. Never what the signature or the next line already says.
 - **Be direct.** Start with a verb or the thing itself, and use the technical term.
 - **Name what you refer to.** If `it`, `that`, or `the other one` only makes sense after reading the code below, use the name.
-- **Point, don't repeat.** Give the short reason here and cite the longer one: `Foundations 9.3`, `Drivers 8.4`.
+- **Point, don't repeat.** Give the short reason here and cite the longer one: `[doc:foundations#9] (9.3)`, `[doc:drivers#8] (8.4)`.
 - **Keep trailing comments to a phrase.** A comment that needs a second sentence goes above the line.
 - Use `/* ... */` from three lines on.
 
@@ -53,13 +53,26 @@ START_US    :: u64(1_000_000) // our choice: a core takes well under a milliseco
 
 ### Citations
 
-Cite once, above the register block, wire structure, or procedure that follows the specification, not on every field.
+Cite once, above the register block, wire structure, or procedure that follows the specification, not on every field. A citation has a formal form that `asgard-spec verify` checks:
 
-- **On the web:** the exact anchor, `// https://uefi.org/specs/UEFI/2.11/...#efi-table-header`.
-- **As a document:** name, version, and section, `// NVMe Base 2.4, 3.5.1`.
+```
+citation = "[spec:" slug [ "#" locator ] "]" | "[doc:" name [ "#" section ] "]"
+slug     = a manual listed by `asgard-spec list`, such as xhci-1.2 or rfc-894
+name     = a file of docs/ without ".md", such as foundations or services/05-wm
+locator  = section number | "p" page number | "table-" number
+section  = the number of a heading
+```
+
+`slug` and `name` are lowercase. A locator or section has only letters, digits, `.`, `_`, `:` and `-`.
+
+- **Manuals** (hardware, RFCs, FIPS, ECMA, ISO): `[spec:xhci-1.2#5.4.1.1]`, `[spec:rfc-894]`. They are the ones indexed from `thirdparty/specs`.
+- **Where a section number does not resolve to the section** (it repeats across volumes, or the manual has no outline), give the page of the file, and the section behind it: `[spec:amd64-apm#p617] (vol. 2, 5.4.1)`.
+- **Ragnarok docs:** `[doc:foundations#9]`. A numbered rule inside a section is not a heading, so it goes behind: `[doc:drivers#8] (8.4)`.
+- **On the web** (W3C, WHATWG, and others without an indexed manual): the exact anchor, `// https://uefi.org/specs/UEFI/2.11/...#efi-table-header`.
+- **Anything else:** name, version, and section, `// IEEE 802.11-2020, 9.2.3`.
 - **An algorithm:** its name and a source, and where the code deviates from it.
 
-Open the source before citing it, and never guess a section number. If a specification is not public, say so.
+Open the source before citing it, and never guess a section number. `asgard-spec "[spec:...]"` quotes what a citation resolves to; read it, as a citation that resolves may still point to the wrong place. If a specification is not public, say so.
 
 ## Procedures and Types
 
@@ -74,7 +87,7 @@ Open the source before citing it, and never guess a section number. If a specifi
 [Foundations 2](foundations.md#2-data-structure-conventions) has the rules for data structures. Beyond those:
 
 - **No hidden allocations.** The kernel and userspace build with `-default-to-panic-allocator`, so an accidental one fails loudly.
-- **Bounds are explicit.** Every fixed capacity is a named constant, and running out is handled (Foundations 1.4).
+- **Bounds are explicit.** Every fixed capacity is a named constant, and running out is handled ([doc:foundations#1.4]).
 - **Distinct types where a mix-up is silent:** handles, physical and virtual addresses, sectors.
 - **Signed counts.** Use `int` or `i64` for counts, sizes, and offsets, so that a subtraction cannot wrap. Unsigned types are for bit masks, registers, and counters that wrap on purpose.
 - **Constant globals only.** Freestanding builds do not run Odin's startup code, so a global with any other initial value silently stays zero. Set it in `init`.

@@ -21,7 +21,7 @@ import "lib:ipc"
 import "lib:sys"
 
 // Connects the drivers to init, through shared memory and events for each kind of hardware. The drivers know
-// nothing of programs, and nothing a program writes there is trusted. Kernel ABI 6
+// nothing of programs, and nothing a program writes there is trusted. [doc:abi#6]
 
 g_system:         ^ipc.System
 g_system_wake:    thread.Event
@@ -239,7 +239,7 @@ console_run :: proc "contextless" () -> ! {
 			ipc.event_push(&g_input.events, input_event(event))
 			news = true
 		}
-		if acpi.button_poll() { // reported as the keyboard's power key. HID Usage Tables 1.7, 10
+		if acpi.button_poll() { // reported as the keyboard's power key. [spec:hid-usage-1.7#p90] (10)
 			ipc.event_push(&g_input.events, {kind = .Key, code = KEY_POWER, down = true})
 			ipc.event_push(&g_input.events, {kind = .Key, code = KEY_POWER})
 			news = true
@@ -297,7 +297,7 @@ input_event :: proc "contextless" (event: input.Event) -> ipc.Event {
 	return {}
 }
 
-// -- net: frames in both directions, and no protocol. Drivers 11 --
+// -- net: frames in both directions, and no protocol. [doc:drivers#11] --
 
 #assert(ipc.SLOTS == card.SLOTS && ipc.SLOT_BYTES == card.SLOT_BYTES && ipc.FRAME_AT == card.HEADER_BYTES)
 
@@ -312,7 +312,7 @@ g_card_firmware_pages: u64
 g_card_wake:    thread.Event // raised by the card or the service
 g_card_arrived: thread.Event // raised for the service
 
-// The kernel's private counts for the two rings, as the service can write anything to the shared ones. Foundations 5
+// The kernel's private counts for the two rings, as the service can write anything to the shared ones. [doc:foundations#5]
 g_received, g_given: u64 // frames passed to the service, and how many of their slots went back to the card
 g_sent, g_done:      u64 // frames submitted to the card, and how many of them are finished, in order
 g_card_slots:        [ipc.SLOTS]u32 // the slot of each frame passed on, at its count
@@ -366,7 +366,7 @@ card_activate :: proc "contextless" (c: card.Card) {
 	g_card_is_chosen, g_card_change_us = true, 0
 }
 
-// Whether to switch cards, as the cable has been unplugged or plugged in for long enough. Drivers 16.6
+// Whether to switch cards, as the cable has been unplugged or plugged in for long enough. [doc:drivers#16] (16.6)
 card_should_switch :: proc "contextless" () -> bool {
 	GONE_US  :: 3_000_000 // our choice, as is the next: ignores a brief loss of the link
 	THERE_US :: 1_000_000
@@ -564,7 +564,7 @@ frames_move :: proc "contextless" (n: ^ipc.Net_Card) -> (news: bool) {
 	return
 }
 
-// -- host: bytes in both directions, and no protocol. Drivers 14 --
+// -- host: bytes in both directions, and no protocol. [doc:drivers#14] --
 
 g_host:         ^ipc.Host_Channel
 g_host_wake:    thread.Event // raised by the device or the program

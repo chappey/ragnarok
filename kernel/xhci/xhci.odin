@@ -1,4 +1,4 @@
-// The xHCI driver: starts every controller and adds it to usb. Follows xHCI 1.2. Call init once.
+// The xHCI driver: starts every controller and adds it to usb. Follows [spec:xhci-1.2]. Call init once.
 package xhci
 
 import "base:intrinsics"
@@ -146,7 +146,7 @@ port_event :: proc "contextless" (c: ^Controller, port: u8) {
 	usb.ports_changed()
 }
 
-// xHCI 1.2, 4.22.1 and 7.1
+// [spec:xhci-1.2#4.22.1] and [spec:xhci-1.2#7.1]
 @(private)
 firmware_handoff :: proc "contextless" (registers: u64, capabilities: u32) {
 	offset := u64(capabilities >> 16) << 2
@@ -159,7 +159,7 @@ firmware_handoff :: proc "contextless" (registers: u64, capabilities: u32) {
 			arch.mmio_write32(registers + offset, value | 1 << 24)
 			// Continue even if the firmware does not respond, as the keyboard may need this controller.
 			log.mmio_wait32("USB handoff from firmware", registers + offset, 1 << 16, 0, HANDOFF_MS)
-			arch.mmio_write32(registers + offset + 4, 0xE000_0000) // disable SMIs and clear pending ones. 7.1.2
+			arch.mmio_write32(registers + offset + 4, 0xE000_0000) // disable SMIs and clear pending ones. [spec:xhci-1.2#7.1.2]
 			return
 		}
 		next := u64((value >> 8) & 0xFF) << 2
@@ -170,7 +170,7 @@ firmware_handoff :: proc "contextless" (registers: u64, capabilities: u32) {
 	}
 }
 
-// xHCI 1.2, 4.2 (the order of steps)
+// [spec:xhci-1.2#4.2] (the order of steps)
 @(private)
 start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	registers := pci.bar_map(dev, 0)
@@ -194,14 +194,14 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	for port in 1 ..= c.ports {
 		address := port_address(c, port)
 		status := arch.mmio_read32(address)
-		if status & PORT_POWER == 0 { // xHCI 1.2, 4.19.4
+		if status & PORT_POWER == 0 { // [spec:xhci-1.2#4.19.4]
 			arch.mmio_write32(address, status & PORT_KEEP | PORT_POWER)
 		}
 	}
 	return true
 }
 
-// Locates the register sets, and reads the number of slots and ports. xHCI 1.2, 5.3
+// Locates the register sets, and reads the number of slots and ports. [spec:xhci-1.2#5.3]
 @(private)
 registers_init :: proc "contextless" (c: ^Controller, registers: u64, capabilities: u32) -> bool {
 	limits := arch.mmio_read32(registers + HCSPARAMS1)
@@ -217,7 +217,7 @@ registers_init :: proc "contextless" (c: ^Controller, registers: u64, capabiliti
 		log.line("WARN", "USB: invalid controller registers")
 		return false
 	}
-	if capabilities & 1 == 0 { // xHCI 1.2, 5.3.6 (AC64): buffers may be above 4 GiB
+	if capabilities & 1 == 0 { // [spec:xhci-1.2#5.3.6] (AC64): buffers may be above 4 GiB
 		log.line("WARN", "USB: the controller has no 64-bit addresses")
 		return false
 	}
@@ -242,7 +242,7 @@ registers_init :: proc "contextless" (c: ^Controller, registers: u64, capabiliti
 	return true
 }
 
-// Stops and resets the controller. xHCI 1.2, 4.2 and 5.4
+// Stops and resets the controller. [spec:xhci-1.2#4.2] and [spec:xhci-1.2#5.4]
 @(private)
 reset :: proc "contextless" (c: ^Controller) -> bool {
 	// Operational registers must not be written while the controller is not ready.
@@ -255,7 +255,7 @@ reset :: proc "contextless" (c: ^Controller) -> bool {
 	thread.sleep_ms(1)
 	log.mmio_wait32("USB controller reset", c.operational + USBCMD, 1 << 1, 0, RESET_MS) or_return
 	log.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) or_return
-	// Scratchpad buffers have the controller's page size. xHCI 1.2, 5.4.3
+	// Scratchpad buffers have the controller's page size. [spec:xhci-1.2#5.4.3]
 	if arch.mmio_read32(c.operational + PAGES) & 1 == 0 {
 		log.line("WARN", "USB: no support for 4 KiB pages")
 		return false
@@ -267,7 +267,7 @@ reset :: proc "contextless" (c: ^Controller) -> bool {
 @(private)
 memory_init :: proc "contextless" (c: ^Controller, buffers: u32) {
 	c.contexts = ([^]u64)(uintptr(pci.dma_alloc(c.device, 1)))
-	// The controller needs all scratchpad buffers that it requests. xHCI 1.2, 4.20
+	// The controller needs all scratchpad buffers that it requests. [spec:xhci-1.2#4.20]
 	if count := int((buffers >> 21) & 0x1F << 5 | buffers >> 27); count > 0 {
 		list := ([^]u64)(uintptr(pci.dma_alloc(c.device, int(memory.pages_of(u64(count) * 8)))))
 		for i in 0 ..< count {
@@ -281,7 +281,7 @@ memory_init :: proc "contextless" (c: ^Controller, buffers: u32) {
 	segments := (^ERST_Entry)(uintptr(pci.dma_alloc(c.device, 1)))
 	segments^ = {ring_base = u64(uintptr(c.events)), ring_size = RING_TRBS}
 
-	// xHCI 1.2, 5.4 and 5.5
+	// [spec:xhci-1.2#5.4] and [spec:xhci-1.2#5.5]
 	arch.mmio_write32(c.operational + CONFIG, u32(len(c.slots) - 1))
 	arch.mmio_write64(c.operational + DCBAAP, u64(uintptr(c.contexts)))
 	arch.mmio_write64(c.operational + CRCR, u64(uintptr(c.commands.trbs)) | 1)
@@ -289,7 +289,7 @@ memory_init :: proc "contextless" (c: ^Controller, buffers: u32) {
 	arch.mmio_write64(c.runtime + ERDP, segments.ring_base)
 	arch.mmio_write64(c.runtime + ERSTBA, u64(uintptr(segments)))
 	arch.mmio_write32(c.runtime + IMOD, 0) // no delay
-	arch.mmio_write32(c.runtime + IMAN, 3) // enable, and clear a pending interrupt. xHCI 1.2, 5.5.2.1
+	arch.mmio_write32(c.runtime + IMAN, 3) // enable, and clear a pending interrupt. [spec:xhci-1.2#5.5.2.1]
 	arch.mfence()
 }
 
@@ -304,14 +304,14 @@ port_address :: proc "contextless" (c: ^Controller, port: u8) -> u64 {
 }
 
 // Whether the link of a USB 3 port is in a state that only a warm reset ends. Never true for a USB 2 port.
-// xHCI 1.2, 4.19.8 and 5.4.8
+// [spec:xhci-1.2#4.19.8] and [spec:xhci-1.2#5.4.8]
 @(private)
 port_is_stuck :: proc "contextless" (status: u32) -> bool {
 	link := (status >> 5) & 0xF
 	return status & PORT_COLD != 0 || (status & PORT_POWER != 0 && (link == LINK_INACTIVE || link == LINK_COMPLIANCE))
 }
 
-// Clears all change bits, as the next change is reported only then. xHCI 1.2, 4.19.2
+// Clears all change bits, as the next change is reported only then. [spec:xhci-1.2#4.19.2]
 @(private)
 port_status :: proc "contextless" (host: ^usb.Host, port: u8) -> (connected, changed: bool) {
 	address := port_address((^Controller)(host), port)
@@ -327,7 +327,7 @@ port_status :: proc "contextless" (host: ^usb.Host, port: u8) -> (connected, cha
 	return status & PORT_CONNECTED != 0, status & PORT_NEW != 0
 }
 
-// xHCI 1.2, 4.3.1
+// [spec:xhci-1.2#4.3.1]
 @(private)
 port_enable :: proc "contextless" (host: ^usb.Host, port: u8, reset: bool) -> usb.Speed {
 	address := port_address((^Controller)(host), port)

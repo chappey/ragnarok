@@ -142,7 +142,7 @@ kernel_main :: proc "c" () -> ! {
 	pci.init()
 	log.line("INFO", "PCI enumerated ", u64(len(pci.g_devs)), " devices")
 
-	// Booted from a USB drive, the internal disks belong to another system, so leave their controller off. Drivers 8.7
+	// Booted from a USB drive, the internal disks belong to another system, so leave their controller off. [doc:drivers#8] (8.7)
 	if g_image.medium == .Other {
 		nvme.init()
 	} else {

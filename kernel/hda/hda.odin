@@ -2,6 +2,7 @@
 The HD Audio driver: picks the best output pin among the codecs of all controllers and plays the
 samples of `audio` there. Follows High Definition Audio 1.0a. Call init once. Drivers 9
 */
+// [spec:hda-1.0a], [doc:drivers#9]
 package hda
 
 import "kernel:arch"
@@ -31,7 +32,7 @@ STUCK_US :: 1_000_000 // our choice: a stream without progress is given up
 @(private)
 JACK_MS :: 300 // our choice: how often the headphone jack is polled
 @(private)
-STREAM_TAG :: 1 // High Definition Audio 1.0a, 3.3.35: 0 means unused
+STREAM_TAG :: 1 // [spec:hda-1.0a#p45] (3.3.35): 0 means unused
 
 @(private)
 Controller :: struct {
@@ -72,7 +73,7 @@ Jack :: struct {
 Pin :: struct {
 	codec:  u32, // vendor and device
 	node:   u8,
-	config: u32, // configuration default: location and device. High Definition Audio 1.0a, 7.3.3.31
+	config: u32, // configuration default: location and device. [spec:hda-1.0a#p179] (7.3.3.31)
 	plays:  bool, // it is in use as an output
 }
 
@@ -121,7 +122,7 @@ init :: proc "contextless" () {
 }
 
 // Resets the controller, starts its rings and returns a bitmap of its codecs.
-// High Definition Audio 1.0a, 4.2 to 4.4 and 5.5.1
+// [spec:hda-1.0a#p63] (4.2) to [spec:hda-1.0a#p64] (4.4) and [spec:hda-1.0a#p97] (5.5.1)
 @(private)
 controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (codecs: u32) {
 	c.device = dev
@@ -137,12 +138,12 @@ controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (co
 		log.line("WARN", "HDA: invalid controller registers")
 		return
 	}
-	if capabilities & 1 == 0 { // 3.3.2 (64OK): buffers may be above 4 GiB
+	if capabilities & 1 == 0 { // [spec:hda-1.0a#p30] (3.3.2) (64OK): buffers may be above 4 GiB
 		log.line("WARN", "HDA: the controller has no 64-bit addresses")
 		return
 	}
 
-	// All DMA must be stopped before a reset. 3.3.7
+	// All DMA must be stopped before a reset. [spec:hda-1.0a#p32] (3.3.7)
 	if !rings_stop(c) {
 		return
 	}
@@ -158,12 +159,12 @@ controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (co
 	if !log.mmio_wait32("HDA reset", c.registers + GCTL, 1, 0, RESET_MS) {
 		return
 	}
-	thread.sleep_ms(1) // the link stays in reset for at least 100 us, 5.5.1.2
+	thread.sleep_ms(1) // the link stays in reset for at least 100 us, [spec:hda-1.0a#p98] (5.5.1.2)
 	arch.mmio_write32(c.registers + GCTL, 1)
 	if !log.mmio_wait32("HDA start", c.registers + GCTL, 1, 1, RESET_MS) {
 		return
 	}
-	thread.sleep_ms(1) // codecs report within 521 us, 4.3
+	thread.sleep_ms(1) // codecs report within 521 us, [spec:hda-1.0a#p64] (4.3)
 	codecs = u32(arch.mmio_read16(c.registers + STATESTS) & 0x7FFF)
 	if codecs == 0 {
 		log.line("INFO", "HDA: a controller without a codec")
@@ -175,7 +176,7 @@ controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (co
 	return
 }
 
-// High Definition Audio 1.0a, 4.4.1.3
+// [spec:hda-1.0a#p66] (4.4.1.3)
 @(private)
 rings_stop :: proc "contextless" (c: ^Controller) -> bool {
 	arch.mmio_write8(c.registers + CORBCTL, 0)
@@ -184,14 +185,14 @@ rings_stop :: proc "contextless" (c: ^Controller) -> bool {
 	       log.mmio_wait32("HDA response ring stop", c.registers + RIRBCTL, 1 << 1, 0, RESET_MS)
 }
 
-// High Definition Audio 1.0a, 4.4.1.3 and 4.4.2.2
+// [spec:hda-1.0a#p66] (4.4.1.3) and [spec:hda-1.0a#p70] (4.4.2.2)
 @(private)
 rings_start :: proc "contextless" (c: ^Controller) -> bool {
 	if g_rings == 0 {
 		g_rings = memory.boot_push_pages(1) // reused for the next controller
 	}
 	pci.dma_map(c.device, g_rings, memory.PAGE_SIZE)
-	// Use the largest size that both rings support: 256, 16 or 2 entries. 3.3.24 and 3.3.31
+	// Use the largest size that both rings support: 256, 16 or 2 entries. [spec:hda-1.0a#p40] (3.3.24) and [spec:hda-1.0a#p43] (3.3.31)
 	sizes := arch.mmio_read8(c.registers + CORBSIZE) & arch.mmio_read8(c.registers + RIRBSIZE)
 	size: u8 = 2 if sizes & 0x40 != 0 else 1 if sizes & 0x20 != 0 else 0
 	c.entries = 256 if size == 2 else 16 if size == 1 else 2
@@ -225,7 +226,7 @@ rings_start :: proc "contextless" (c: ^Controller) -> bool {
 }
 
 // Sends a verb (bits 19:0) to a node and polls for the response. Returns 0 on a timeout, and from then on for that
-// codec. High Definition Audio 1.0a, 3.7, 4.4.1.4 and 4.4.2
+// codec. [spec:hda-1.0a#p59] (3.7), [spec:hda-1.0a#p67] (4.4.1.4) and [spec:hda-1.0a#p68] (4.4.2)
 @(private)
 verb_send :: proc "contextless" (k: ^Codec, node: u8, verb: u32) -> u32 {
 	c := k.controller
@@ -282,9 +283,9 @@ output_open :: proc "contextless" (out: ^Output) {
 
 	codec := &g_jack.codec
 	codec^ = {controller = c, address = out.codec}
-	vendor := parameter(codec, 0, 0x00) // 7.3.4.1
+	vendor := parameter(codec, 0, 0x00) // [spec:hda-1.0a#p200] (7.3.4.1)
 	route_apply(codec, &out.path, STREAM_TAG)
-	// Several converters may play one stream. High Definition Audio 1.0a, 2.2
+	// Several converters may play one stream. [spec:hda-1.0a#p21] (2.2)
 	has_jack := out.path.key >> 8 > 1 && route_find(codec, &g_jack.headphones, jack = true)
 	if has_jack {
 		g_jack.speakers = out.path
@@ -302,11 +303,11 @@ output_open :: proc "contextless" (out: ^Output) {
 	g_stream = c.registers + STREAMS + inputs * STREAM_STRIDE // the first output stream
 	buffer := pci.dma_alloc(c.device, PERIODS)
 	g_frames = ([^]audio.Frame)(uintptr(buffer))
-	g_list = ([^]Buffer_Descriptor)(uintptr(pci.dma_alloc(c.device, 1))) // 3.6.2
+	g_list = ([^]Buffer_Descriptor)(uintptr(pci.dma_alloc(c.device, 1))) // [spec:hda-1.0a#p57] (3.6.2)
 	for i in 0 ..< PERIODS {
 		g_list[i] = {address = buffer + u64(i) * PERIOD_BYTES, length = PERIOD_BYTES, flags = 1}
 	}
-	arch.mmio_write32(c.registers + INTCTL, 1 << 31 | 1 << uint(inputs)) // 3.3.14
+	arch.mmio_write32(c.registers + INTCTL, 1 << 31 | 1 << uint(inputs)) // [spec:hda-1.0a#p36] (3.3.14)
 
 	audio.open()
 	thread.start("audio", run, .Urgent)
@@ -343,7 +344,7 @@ jack_run :: proc "contextless" () -> ! {
 }
 
 // Resets the stream to the start of the buffer, and sets its registers again.
-// High Definition Audio 1.0a, 3.3.35 (SRST) and 4.5.3
+// [spec:hda-1.0a#p45] (3.3.35) (SRST) and [spec:hda-1.0a#p72] (4.5.3)
 @(private)
 stream_prepare :: proc "contextless" () -> bool {
 	arch.mmio_write32(g_stream + SD_CTL, SD_RESET)
@@ -368,6 +369,7 @@ Keeps the cyclic buffer filled while there are samples. It starts with silence, 
 time to get ahead. Each period that has been played is filled again.
 High Definition Audio 1.0a, 4.5.4 and 4.5.6
 */
+// [spec:hda-1.0a#p73] (4.5.4), [spec:hda-1.0a#p73] (4.5.6)
 @(private)
 run :: proc "contextless" () -> ! {
 	CONTROL :: STREAM_TAG << 20 | SD_INTERRUPT_ON_COMPLETION | SD_RUN
@@ -387,11 +389,11 @@ run :: proc "contextless" () -> ! {
 		moved := arch.tsc_us()
 		for silent < IDLE_PERIODS && arch.tsc_us() - moved < STUCK_US {
 			thread.wait(&g_interrupt, moved + STUCK_US)
-			// Clear the status before reading the position. Write it as a byte, 4.5.6: with a 32-bit write, QEMU stores the
+			// Clear the status before reading the position. Write it as a byte, [spec:hda-1.0a#p73] (4.5.6): with a 32-bit write, QEMU stores the
 			// ones instead of clearing the bits, and the interrupt never ends.
 			arch.mmio_write8(g_stream + SD_STS, SD_STATUS_ALL)
 			// A period is free once the position has passed it. The interrupt may come earlier, by the length of the FIFO;
-			// then the next interrupt handles the period. 3.3.36 and 3.3.37
+			// then the next interrupt handles the period. [spec:hda-1.0a#p47] (3.3.36) and [spec:hda-1.0a#p48] (3.3.37)
 			playing := int(arch.mmio_read32(g_stream + SD_LPIB) % BUFFER_BYTES / PERIOD_BYTES)
 			for next != playing {
 				period := g_frames[next * frames:][:frames]

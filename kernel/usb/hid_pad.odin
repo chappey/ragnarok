@@ -2,7 +2,7 @@
 package usb
 
 // Game pads. HID numbers the buttons and axes of a pad but does not say where they are. This file maps them to the
-// common layout of kernel:input. Pads that are not HID devices are not supported. Drivers 7.5
+// common layout of kernel:input. Pads that are not HID devices are not supported. [doc:drivers#7] (7.5)
 
 import "kernel:input"
 
@@ -20,7 +20,7 @@ Pad_Values :: struct {
 	valid:   bool,
 }
 
-Axis :: enum u8 { // HID Usage Tables 1.7, 4.2, in their order, and 5.3
+Axis :: enum u8 { // [spec:hid-usage-1.7#p39] (4.2), in their order, and [spec:hid-usage-1.7#p63] (5.3)
 	X, Y, Z, Rx, Ry, Rz,
 	Accelerator, Brake,
 }
@@ -116,10 +116,10 @@ pad_value :: proc "contextless" (pad: ^Pad_Values, field: ^Field, usage, value: 
 		return
 	}
 	if field.page == PAGE_DESKTOP && usage == i64(USAGE_HAT) {
-		if value < field.low || value > field.high { // a null value: not pressed. HID 1.11, 6.2.2.5
+		if value < field.low || value > field.high { // a null value: not pressed. [spec:hid-1.11#p39] (6.2.2.5)
 			return
 		}
-		// Directions are numbered clockwise from the top. HID Usage Tables 1.7, 4.2
+		// Directions are numbered clockwise from the top. [spec:hid-usage-1.7#p39] (4.2)
 		way := (value - field.low) * 8 / (span + 1)
 		if way == 7 || way <= 1 { pad.ways += {.Pad_Up} }
 		if way >= 1 && way <= 3 { pad.ways += {.Pad_Right} }

@@ -2,6 +2,7 @@
 The use of UEFI during boot: the loaded image, the framebuffer, the memory map
 and the exit from boot services. Follows UEFI 2.11. Imports nothing.
 */
+// [spec:uefi-2.11]
 package uefi
 
 MEMORY_MAP_BYTES_MOST :: 16384 // our choice, over 300 runs; a longer map stops the boot
@@ -88,7 +89,7 @@ framebuffer_open :: proc "c" (bs: ^Boot_Services) -> (fb: Framebuffer) {
 		return
 	}
 	info := gop.mode.info
-	// Only RGBX and BGRX. The other formats have custom masks or no framebuffer. UEFI 2.11, 12.9.2
+	// Only RGBX and BGRX. The other formats have custom masks or no framebuffer. [spec:uefi-2.11#p529] (12.9.2)
 	if info.pixel_format > 1 {
 		return
 	}

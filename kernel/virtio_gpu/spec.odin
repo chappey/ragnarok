@@ -1,7 +1,7 @@
 #+private
 package virtio_gpu
 
-// Structures and commands of the GPU device, Virtio 1.2, 5.7.
+// Structures and commands of the GPU device, [spec:virtio-1.2#p84] (5.7).
 
 TYPE :: 16 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3660001
 
@@ -125,7 +125,7 @@ Cursor :: struct {
 }
 #assert(size_of(Cursor) == 56)
 
-// 3D commands. Virtio 1.2 only gives their numbers; the structures are from the Linux header.
+// 3D commands. [spec:virtio-1.2] only gives their numbers; the structures are from the Linux header.
 // https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/virtio_gpu.h
 Context_Create :: struct {
 	using header: Header,

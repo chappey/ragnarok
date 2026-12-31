@@ -8,6 +8,7 @@ health.odin    the SMART / Health log
 stop.odin      shutdown before power off
 spec.odin      registers and structures
 */
+// [spec:nvme-base-2.4], [spec:nvme-cmd-1.3]
 package nvme
 
 import "base:intrinsics"
@@ -56,7 +57,7 @@ Ctrl :: struct {
 	errors:      u64, // commands completed with an error
 	scan:        ^block.Scan, // for reading its partition table
 	scanned:      thread.Event, // raised once its partitions are known
-	// Covered by recovery too. Drivers 8.9
+	// Covered by recovery too. [doc:drivers#8] (8.9)
 	health:       Health,
 	health_page:  u64, // the buffer for the log page
 	health_us:    u64, // time of the last request
@@ -73,7 +74,7 @@ g_scans: int // controllers whose scan thread has started
 // Runs one admin command, and retries transient errors, as otherwise one of them could cost the whole disk. All the
 // commands that we send are safe to repeat: a queue that failed to be created does not exist, and only the first success
 // sets the number of queues. A command that timed out is not retried, as it may still be running.
-// Drivers 8.5; NVMe Base 2.4, 4.2.3 and 5.2.30.1.5
+// [doc:drivers#8] (8.5); [spec:nvme-base-2.4#4.2.3] and [spec:nvme-base-2.4#5.2.30.1.5]
 @(private)
 admin_run :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (dw0: u32, ok: bool) {
 	began := arch.tsc_us()
@@ -138,7 +139,7 @@ pair_create :: proc "contextless" (c: ^Ctrl, i: int, depth: u16) -> bool {
 	return pair_connect(c, i)
 }
 
-// Creates the queues of a pair on the controller. They must be empty. NVMe Base 2.4, 5.3.1 and 5.3.2
+// Creates the queues of a pair on the controller. They must be empty. [spec:nvme-base-2.4#5.3.1] and [spec:nvme-base-2.4#5.3.2]
 @(private)
 pair_connect :: proc "contextless" (c: ^Ctrl, i: int) -> bool {
 	p := &c.pairs[i]
@@ -151,7 +152,7 @@ pair_connect :: proc "contextless" (c: ^Ctrl, i: int) -> bool {
 	return ok
 }
 
-// Disables the controller, and waits until it has stopped. NVMe Base 2.4, 3.1.4 (CC.EN and CSTS.RDY)
+// Disables the controller, and waits until it has stopped. [spec:nvme-base-2.4#3.1.4] (CC.EN and CSTS.RDY)
 @(private)
 ctrl_disable :: proc "contextless" (c: ^Ctrl) -> bool {
 	cc := arch.mmio_read32(c.bar0 + CC)
@@ -162,7 +163,7 @@ ctrl_disable :: proc "contextless" (c: ^Ctrl) -> bool {
 	return ready_wait(c, 0)
 }
 
-// NVMe Base 2.4, 3.1.4 (CSTS) and 9.5 (a fatal status)
+// [spec:nvme-base-2.4#3.1.4] (CSTS) and [spec:nvme-base-2.4#9.5] (a fatal status)
 @(private)
 ready_wait :: proc "contextless" (c: ^Ctrl, want: u32) -> bool {
 	end := arch.tsc_us() + c.ready_ms * 1000
@@ -200,7 +201,7 @@ ctrl_identify :: proc "contextless" (c: ^Ctrl) -> bool {
 	page := pci.dma_alloc(c.device, 1)
 	data := ([^]u8)(uintptr(page))
 	// The largest transfer, as a power of two in units of the minimum page size. 0 means no limit.
-	// NVMe Base 2.4, 5.2.14.2.1 (MDTS)
+	// [spec:nvme-base-2.4#5.2.14.2.1] (MDTS)
 	admin_run(c, {opcode = ADMIN_IDENTIFY, prp1 = page, cdw10 = IDENTIFY_CONTROLLER}) or_return
 	transfer := TRANSFER_MOST
 	if mdts := data[77]; mdts != 0 && mdts < 32 {
@@ -208,7 +209,7 @@ ctrl_identify :: proc "contextless" (c: ^Ctrl) -> bool {
 	}
 	c.stop_ms = clamp(u64((^u32)(uintptr(page + 88))^) / 1000, STOP_MS_LEAST, STOP_MS_MOST) // RTD3E, in us
 
-	// NVMe NVM Command Set 1.3, 4.1.5.1
+	// [spec:nvme-cmd-1.3#4.1.5.1]
 	admin_run(c, {opcode = ADMIN_IDENTIFY, nsid = 1, prp1 = page, cdw10 = IDENTIFY_NAMESPACE}) or_return
 	c.ns_blocks = (^u64)(uintptr(page))^
 	// The upper bits of the index are valid only with more than 16 formats.
@@ -231,7 +232,7 @@ ctrl_identify :: proc "contextless" (c: ^Ctrl) -> bool {
 // Requests a queue pair for each of c.pairs. Returns how many the controller grants.
 @(private)
 pairs_request :: proc "contextless" (c: ^Ctrl) -> int {
-	// Both numbers are 0-based. NVMe Base 2.4, 5.2.30.1.5
+	// Both numbers are 0-based. [spec:nvme-base-2.4#5.2.30.1.5]
 	want := u32(len(c.pairs) - 1)
 	granted, ok := admin_run(c, {opcode = ADMIN_SET_FEATURES, cdw10 = FEATURE_QUEUES, cdw11 = want << 16 | want})
 	if !ok {
@@ -293,7 +294,7 @@ ctrl_add :: proc "contextless" (dev: ^pci.Device) {
 	}
 }
 
-// Registers the disk of one controller with block. Runs in its own thread, as this reads from the disk. Drivers 5.8
+// Registers the disk of one controller with block. Runs in its own thread, as this reads from the disk. [doc:drivers#5] (5.8)
 @(private)
 ctrl_scan :: proc "contextless" () -> ! {
 	c := &g_ctrls[intrinsics.atomic_add(&g_scans, 1)]
@@ -307,7 +308,7 @@ ctrl_scan :: proc "contextless" () -> ! {
 	}
 }
 
-// NVMe Base 2.4, 3.5.1 (the order of steps) and 3.1.4 (the registers)
+// [spec:nvme-base-2.4#3.5.1] (the order of steps) and [spec:nvme-base-2.4#3.1.4] (the registers)
 @(private)
 ctrl_start :: proc "contextless" (c: ^Ctrl, dev: ^pci.Device) -> bool {
 	pci.device_enable(dev, "nvme")

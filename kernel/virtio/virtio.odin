@@ -2,6 +2,7 @@
 What all virtio devices share: discovery, initialization and split virtqueues. Follows Virtio 1.2. The driver fills the
 descriptors and owns the buffers. Drivers 4, 11 and 14
 */
+// [spec:virtio-1.2], [doc:drivers#4], [doc:drivers#11], [doc:drivers#14]
 package virtio
 
 import "base:intrinsics"
@@ -155,7 +156,7 @@ ready :: proc "contextless" (d: ^Device) {
 }
 
 fail :: proc "contextless" (d: ^Device) {
-	arch.mmio_write8(d.common + STATUS, arch.mmio_read8(d.common + STATUS) | FAILED) // a driver may not clear bits. 2.1.1
+	arch.mmio_write8(d.common + STATUS, arch.mmio_read8(d.common + STATUS) | FAILED) // a driver may not clear bits. [spec:virtio-1.2#p8] (2.1.1)
 	pci.dma_disable(d.pci)
 }
 

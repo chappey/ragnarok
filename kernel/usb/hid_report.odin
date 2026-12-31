@@ -1,8 +1,8 @@
 #+private
 package usb
 
-// Parses HID report descriptors, which say where keys, buttons and axes are in a report. Drivers 7
-// Follows HID 1.11 and the HID Usage Tables 1.7
+// Parses HID report descriptors, which say where keys, buttons and axes are in a report. [doc:drivers#7]
+// Follows [spec:hid-1.11] and [spec:hid-usage-1.7]
 
 import "kernel:dsa"
 
@@ -12,7 +12,8 @@ REPORT_IDS_MOST :: 8 // our choice: supported reports of one interface
 USAGE_RANGES_MOST :: 32 // our choice, for one item
 PUSH_MOST :: 4 // our choice
 
-// HID Usage Tables 1.7, 3; usages from 4.1 to 4.3, 5.3 and 10
+// [spec:hid-usage-1.7#p18] (3); usages from [spec:hid-usage-1.7#p37] (4.1) to [spec:hid-usage-1.7#p40] (4.3),
+// [spec:hid-usage-1.7#p63] (5.3) and [spec:hid-usage-1.7#p90] (10)
 PAGE_DESKTOP    :: u16(0x01)
 PAGE_SIMULATION :: u16(0x02)
 PAGE_KEYBOARD   :: u16(0x07)
@@ -70,7 +71,7 @@ Values :: struct {
 	pad:           Pad_Values,
 }
 
-// Global items. HID 1.11, 6.2.2.7
+// Global items. [spec:hid-1.11#p45] (6.2.2.7)
 @(private="file")
 Globals :: struct {
 	page:                   u16,
@@ -85,7 +86,7 @@ Usage_Range :: struct {
 	first, last: u16,
 }
 
-// Local items, reset after each main item. HID 1.11, 6.2.2.8
+// Local items, reset after each main item. [spec:hid-1.11#p49] (6.2.2.8)
 @(private="file")
 Locals :: struct {
 	ranges:       [USAGE_RANGES_MOST]Usage_Range,
@@ -99,7 +100,7 @@ Locals :: struct {
 	chosen:       bool, // a usage of the delimited set was already used
 }
 
-// One item of a descriptor. HID 1.11, 6.2.2.2
+// One item of a descriptor. [spec:hid-1.11#p36] (6.2.2.2)
 @(private="file")
 Item :: struct {
 	tag:    u8, // with its type, as in the prefix
@@ -121,7 +122,7 @@ Parser :: struct {
 	pad:     bool, // inside one of a game pad or a joystick
 }
 
-// Parses a report descriptor. False if it has no supported field. HID 1.11, 6.2.2
+// Parses a report descriptor. False if it has no supported field. [spec:hid-1.11#p33] (6.2.2)
 report_parse :: proc "contextless" (descriptor: []u8, layout: ^Layout) -> bool {
 	layout^ = {}
 	p := Parser{layout = layout}
@@ -152,7 +153,7 @@ report_parse :: proc "contextless" (descriptor: []u8, layout: ^Layout) -> bool {
 @(private="file")
 item_read :: proc "contextless" (r: ^dsa.Reader) -> (item: Item, ok: bool) {
 	prefix := dsa.reader_read(r, u8)
-	if prefix == 0xFE { // a long item, of which none are defined. HID 1.11, 6.2.2.3
+	if prefix == 0xFE { // a long item, of which none are defined. [spec:hid-1.11#p37] (6.2.2.3)
 		size := int(dsa.reader_read(r, u8))
 		dsa.reader_skip(r, 1 + size)
 		return {tag = 0x0C}, !r.failed // of the reserved type
@@ -178,9 +179,9 @@ item_read :: proc "contextless" (r: ^dsa.Reader) -> (item: Item, ok: bool) {
 @(private="file")
 main_item :: proc "contextless" (p: ^Parser, item: Item) {
 	switch item.tag {
-	case 0x80: // Input. HID 1.11, 6.2.2.5
+	case 0x80: // Input. [spec:hid-1.11#p39] (6.2.2.5)
 		input_item(p, item.data)
-	case 0xA0: // Collection. HID 1.11, 6.2.2.6
+	case 0xA0: // Collection. [spec:hid-1.11#p43] (6.2.2.6)
 		if p.depth == 0 && item.data == 1 && p.locals.count > 0 {
 			first := p.locals.ranges[0]
 			page := first.page if first.page != 0 else p.globals.page
@@ -195,7 +196,7 @@ main_item :: proc "contextless" (p: ^Parser, item: Item) {
 	}
 }
 
-// False if the stack of pushed items overflows. HID 1.11, 6.2.2.7
+// False if the stack of pushed items overflows. [spec:hid-1.11#p45] (6.2.2.7)
 @(private="file")
 global_item :: proc "contextless" (p: ^Parser, item: Item) -> bool {
 	g := &p.globals
@@ -225,7 +226,7 @@ global_item :: proc "contextless" (p: ^Parser, item: Item) -> bool {
 	return true
 }
 
-// HID 1.11, 6.2.2.8
+// [spec:hid-1.11#p49] (6.2.2.8)
 @(private="file")
 local_item :: proc "contextless" (p: ^Parser, item: Item) {
 	l := &p.locals
@@ -294,7 +295,7 @@ input_item :: proc "contextless" (p: ^Parser, flags: u32) {
 	// The report ID adds a byte.
 	count = min(count, ((REPORT_BYTES_MOST - 1) * 8 - min(at, (REPORT_BYTES_MOST - 1) * 8)) / size)
 
-	// A maximum such as 255 written in one byte reads as -1. HID 1.11, 6.2.2.7
+	// A maximum such as 255 written in one byte reads as -1. [spec:hid-1.11#p45] (6.2.2.7)
 	high := globals.high
 	if globals.low >= 0 && high < globals.low {
 		high = globals.high_unsigned
@@ -332,7 +333,7 @@ input_item :: proc "contextless" (p: ^Parser, flags: u32) {
 	}
 }
 
-// Drivers 7.3
+// [doc:drivers#7] (7.3)
 @(private="file")
 field_is_supported :: proc "contextless" (field: Field, pointer, pad: bool) -> bool {
 	switch field.page {
@@ -376,7 +377,7 @@ field_add :: proc "contextless" (layout: ^Layout, field: Field, id: u8) {
 	layout.field_count += 1
 }
 
-// Parses one report. False if it is not a supported one. HID 1.11, 8
+// Parses one report. False if it is not a supported one. [spec:hid-1.11#p65] (8)
 report_decode :: proc "contextless" (layout: ^Layout, report: []u8) -> (values: Values, ok: bool) {
 	data := report
 	id := u8(0)
@@ -418,7 +419,7 @@ report_decode :: proc "contextless" (layout: ^Layout, report: []u8) -> (values: 
 			if field.array {
 				usage = i64(field.first) + value - field.low
 				if value < field.low || value > field.high || usage > i64(field.last) {
-					continue // a null value. HID 1.11, 6.2.2.5
+					continue // a null value. [spec:hid-1.11#p39] (6.2.2.5)
 				}
 			} else {
 				usage = min(i64(field.first) + i64(i), i64(field.last))
@@ -455,7 +456,7 @@ report_decode :: proc "contextless" (layout: ^Layout, report: []u8) -> (values: 
 	return values, true
 }
 
-// Reads `size` bits at bit `at` as an unsigned number. The caller checks the bounds. HID 1.11, 5.8
+// Reads `size` bits at bit `at` as an unsigned number. The caller checks the bounds. [spec:hid-1.11#p29] (5.8)
 @(private="file")
 bits_read :: proc "contextless" (data: []u8, at, size: int) -> i64 {
 	gathered := u64(0)

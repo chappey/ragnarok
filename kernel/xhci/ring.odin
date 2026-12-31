@@ -10,7 +10,7 @@ import "kernel:usb"
 
 RING_TRBS :: u32(memory.PAGE_SIZE / size_of(TRB))
 
-// A command or transfer ring. The cycle bit of an entry says whether the controller owns it. xHCI 1.2, 4.9.2
+// A command or transfer ring. The cycle bit of an entry says whether the controller owns it. [spec:xhci-1.2#4.9.2]
 Ring :: struct {
 	trbs:  [^]TRB,
 	at:    u32,
@@ -43,13 +43,13 @@ ring_dequeue :: proc "contextless" (r: ^Ring) -> u64 {
 	return u64(uintptr(&r.trbs[r.at])) | u64(r.cycle)
 }
 
-// xHCI 1.2, 5.6
+// [spec:xhci-1.2#5.6]
 doorbell :: proc "contextless" (c: ^Controller, slot, endpoint: u32) {
 	arch.mfence()
 	arch.mmio_write32(c.doorbells + u64(slot) * 4, endpoint)
 }
 
-// xHCI 1.2, 4.9.4 and 5.5.2.3.3
+// [spec:xhci-1.2#4.9.4] and [spec:xhci-1.2#5.5.2.3.3]
 event_pop :: proc "contextless" (c: ^Controller) -> (event: TRB, ok: bool) {
 	entry := &c.events[c.event_at]
 	// The controller writes the cycle bit last, so read the rest after it.
@@ -66,7 +66,7 @@ event_pop :: proc "contextless" (c: ^Controller) -> (event: TRB, ok: bool) {
 	return event, true
 }
 
-// Dispatches an event. xHCI 1.2, 6.4.2.1 and 6.4.2.2
+// Dispatches an event. [spec:xhci-1.2#6.4.2.1] and [spec:xhci-1.2#6.4.2.2]
 event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 	code, number := u8(event.status >> 24), u8(event.control >> 24)
 	switch event.control & TRB_TYPE {
@@ -75,7 +75,7 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 		if code != RING_STOPPED && event.param == intrinsics.atomic_load(&c.command.trb) {
 			reply_complete(&c.command, code, number, 0)
 		}
-	case TRB_PORT_EVENT: // xHCI 1.2, 6.4.2.3
+	case TRB_PORT_EVENT: // [spec:xhci-1.2#6.4.2.3]
 		port_event(c, u8(event.param >> 24))
 	case TRB_TRANSFER_EVENT:
 		if int(number) >= len(c.slots) {
@@ -121,7 +121,7 @@ reply_wait :: proc "contextless" (reply: ^Reply) -> bool {
 	return false
 }
 
-// Runs one command. xHCI 1.2, 4.6.1
+// Runs one command. [spec:xhci-1.2#4.6.1]
 command :: proc "contextless" (c: ^Controller, param: u64, control: u32) -> (slot: u8, ok: bool) {
 	thread.mutex_lock(&c.mutex)
 	defer thread.mutex_unlock(&c.mutex)
@@ -138,7 +138,7 @@ command :: proc "contextless" (c: ^Controller, param: u64, control: u32) -> (slo
 
 // Aborts a command that timed out, or whose completion was lost. The next doorbell restarts the ring after it. True if
 // the completion arrived after all.
-// xHCI 1.2, 4.6.1.2
+// [spec:xhci-1.2#4.6.1.2]
 command_abort :: proc "contextless" (c: ^Controller) -> bool {
 	if arch.mmio_read32(c.operational + CRCR) & COMMAND_RUNNING != 0 {
 		arch.mmio_write64(c.operational + CRCR, u64(COMMAND_ABORT))

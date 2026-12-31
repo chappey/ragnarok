@@ -9,6 +9,7 @@ hid_report.odin  parses report descriptors and reports
 hid_pad.odin     maps the buttons and axes of game pads
 storage.odin     disks
 */
+// [spec:usb-2.0], [spec:usb-3.2], [spec:hid-1.11], [spec:usb-bot-1.0], [doc:drivers#2], [doc:drivers#6]
 package usb
 
 import "base:intrinsics"
@@ -16,12 +17,12 @@ import "kernel:dsa"
 import "kernel:log"
 import "kernel:thread"
 
-DEBOUNCE_MS :: u64(100) // USB 2.0, 7.1.7.3 (TATTDB): time for a new connection to settle
-RECOVERY_MS :: u64(10) // USB 2.0, 7.1.7.5 (TRSTRCY): a device may ignore us after a reset
+DEBOUNCE_MS :: u64(100) // [spec:usb-2.0#7.1.7.3] (TATTDB): time for a new connection to settle
+RECOVERY_MS :: u64(10) // [spec:usb-2.0#7.1.7.5] (TRSTRCY): a device may ignore us after a reset
 
-HUB_DEPTH_MOST :: 5 // USB 2.0, 4.1.1
+HUB_DEPTH_MOST :: 5 // [spec:usb-2.0#4.1.1]
 
-// The values are the port speed IDs of xHCI. xHCI 1.2, 7.2.2.1.1
+// The values are the port speed IDs of xHCI. [spec:xhci-1.2#7.2.2.1.1]
 Speed :: enum u8 {
 	None,
 	Full,
@@ -36,12 +37,12 @@ Route :: struct {
 	port:            u8, // of the controller
 	speed:           Speed,
 	depth:           u8, // number of hubs in between
-	route_string:    u32, // the port number at each hub, 4 bits each. USB 3.2, 8.9
+	route_string:    u32, // the port number at each hub, 4 bits each. [spec:usb-3.2#8.9]
 	translator:      u8, // the high-speed hub whose transaction translator serves this device, or 0
 	translator_port: u8,
 }
 
-// USB 2.0, 9.3
+// [spec:usb-2.0#9.3]
 Setup :: struct #packed {
 	type:    u8,
 	request: u8,
@@ -112,7 +113,7 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 	d.taken = CONFIGURATION_BYTES_MOST
 
 	// The first 8 bytes fit in any packet size, and the last of them is the actual one.
-	// USB 2.0, 5.5.3 and 9.6.1
+	// [spec:usb-2.0#5.5.3] and [spec:usb-2.0#9.6.1]
 	head := descriptor_read(d, DESCRIPTOR_DEVICE, 8) or_else nil
 	if len(head) < 8 || head[1] != DESCRIPTOR_DEVICE {
 		attach_warn(route, "no device descriptor")
@@ -150,12 +151,12 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 	return !d.refused
 }
 
-// Handles a completed report. They complete in order. Drivers 2.4
+// Handles a completed report. They complete in order. [doc:drivers#2] (2.4)
 report_arrived :: proc "contextless" (pipe: ^Pipe, bytes: int) {
 	report := pipe.reports[pipe.completed % len(pipe.reports)]
 	report = report[:clamp(bytes, 0, len(report))]
 	pipe.failures = 0
-	if pipe.hub_ports != nil { // USB 2.0, 11.12.4
+	if pipe.hub_ports != nil { // [spec:usb-2.0#11.12.4]
 		ports := u32(0)
 		for b, i in report[:min(len(report), 2)] {
 			ports |= u32(b) << (8 * uint(i))
@@ -203,7 +204,7 @@ descriptor_read :: proc "contextless" (d: ^Device, kind: u8, bytes: int, type :=
 	return data, request(d, type, GET_DESCRIPTOR, u16(kind) << 8, 0, data)
 }
 
-// Reads the first configuration with its interfaces and endpoints, or returns nil. USB 2.0, 9.6.3
+// Reads the first configuration with its interfaces and endpoints, or returns nil. [spec:usb-2.0#9.6.3]
 @(private)
 configuration_read :: proc "contextless" (d: ^Device) -> []u8 {
 	head := descriptor_read(d, DESCRIPTOR_CONFIGURATION, 9) or_else nil

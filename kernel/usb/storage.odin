@@ -2,7 +2,7 @@
 package usb
 
 // USB disks: SCSI commands over Bulk-Only Transport. Each logical unit is a disk of the block package. A device
-// runs one command at a time, under a mutex, with one data buffer. Drivers 6
+// runs one command at a time, under a mutex, with one data buffer. [doc:drivers#6]
 
 import "kernel:arch"
 import "kernel:block"
@@ -10,7 +10,7 @@ import "kernel:dsa"
 import "kernel:log"
 import "kernel:thread"
 
-BOUNCE_BYTES :: 64 * 1024 // the most that one bulk transfer moves. Drivers 2.3
+BOUNCE_BYTES :: 64 * 1024 // the most that one bulk transfer moves. [doc:drivers#2] (2.3)
 READY_TRIES  :: 3 // our choice: the first command after a reset always fails
 BROKEN_MOST  :: 3 // our choice: transport failures before a unit is given up
 
@@ -103,7 +103,7 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 }
 
 // Finds the first interface with a supported protocol, and its first endpoint of each direction.
-// USB Mass Storage Class Bulk-Only Transport 1.0, 4
+// [spec:usb-bot-1.0#4]
 storage_find :: proc "contextless" (configuration: []u8, super: bool) -> (found: Storage_Interface, ok: bool) {
 	inside := false // within that interface
 	last: ^Bulk_Endpoint // the endpoint that a companion descriptor describes
@@ -131,7 +131,7 @@ storage_find :: proc "contextless" (configuration: []u8, super: bool) -> (found:
 				into^ = {address = endpoint.address, packet = packet}
 				last = into
 			}
-		case DESCRIPTOR_ENDPOINT_COMPANION: // USB 3.2, 9.6.7
+		case DESCRIPTOR_ENDPOINT_COMPANION: // [spec:usb-3.2#9.6.7]
 			burst := dsa.reader_read(&body, u8)
 			if last != nil && !body.failed && super {
 				last.burst = min(burst, 15)
@@ -144,7 +144,7 @@ storage_find :: proc "contextless" (configuration: []u8, super: bool) -> (found:
 
 // Finds the logical units that are disks.
 units_find :: proc "contextless" (s: ^Storage) {
-	// A device with one unit may stall this request. Bulk-Only Transport 1.0, 3.2
+	// A device with one unit may stall this request. [spec:usb-bot-1.0#3.2]
 	d := s.device
 	highest := d.buffer[d.taken + 128:][:1]
 	d.taken += 192 // the wrappers and this byte stay ours
@@ -155,7 +155,7 @@ units_find :: proc "contextless" (s: ^Storage) {
 	}
 	for lun in 0 ..< units {
 		inquiry := [6]u8{INQUIRY, 0, 0, 0, INQUIRY_BYTES, 0}
-		// Zero is a direct access device, connected. SCSI Commands Reference Manual J, 3.6.2
+		// Zero is a direct access device, connected. [spec:scsi#3.6.2]
 		if storage_command(s, u8(lun), inquiry[:], INQUIRY_BYTES) && s.bounce[0] == 0 {
 			s.waiting += {lun}
 		}
@@ -163,7 +163,7 @@ units_find :: proc "contextless" (s: ^Storage) {
 }
 
 // Removes disks whose medium is gone, and polls the units that are not ready, such as an empty card reader. True if
-// some are still not ready. Drivers 6.4
+// some are still not ready. [doc:drivers#6] (6.4)
 storage_poll :: proc "contextless" (s: ^Storage) -> bool {
 	for lun in 0 ..< LUNS_MOST {
 		thread.mutex_lock(&s.mutex)
@@ -332,6 +332,7 @@ A command that must move all of its data, tried once more if it does not. Driver
 It does not retry if the medium of an open unit may have changed: block still has the partitions of the old medium, and
 the retry would write to the new one at those offsets. Drivers 6.4
 */
+// [doc:drivers#6] (6.3), [doc:drivers#6] (6.4)
 storage_command :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, bytes: int, direction := Direction.In) -> bool {
 	for _ in 0 ..< 2 {
 		s.sense = 0
@@ -362,6 +363,7 @@ storage_sense :: proc "contextless" (s: ^Storage, lun: u8) {
 Runs one command: command wrapper, data to or from the start of the bounce buffer, status wrapper.
 USB Mass Storage Class Bulk-Only Transport 1.0, 5.3, 6.3 and 6.5
 */
+// [spec:usb-bot-1.0#5.3], [spec:usb-bot-1.0#6.3], [spec:usb-bot-1.0#6.5]
 storage_transport :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, bytes: int, direction := Direction.In) -> (moved: int, outcome: Outcome) {
 	s.tag += 1
 	wrapper := (^Command_Wrapper)(raw_data(s.wrappers))
@@ -406,7 +408,7 @@ storage_transport :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, by
 	return moved, .Good if status.status == STATUS_PASSED else .Refused
 }
 
-// Reset recovery. USB Mass Storage Class Bulk-Only Transport 1.0, 5.3.4
+// Reset recovery. [spec:usb-bot-1.0#5.3.4]
 storage_reset :: proc "contextless" (s: ^Storage) {
 	log.line("WARN", "USB: resetting a disk")
 	request(s.device, 0x21, BULK_ONLY_RESET, 0, u16(s.interface))

@@ -1,12 +1,12 @@
 // The interface of network card drivers: whole frames in slots of memory, which are submitted to the card and reaped from
-// it. No logic. Drivers 11
+// it. No logic. [doc:drivers#11]
 package card
 
 SLOTS :: 64 // our choice, for each direction
 HEADER_BYTES :: 12 // space before each frame, only used by virtio
 SLOT_BYTES :: 2048 // HEADER_BYTES, which the card may write, then the frame
 FRAME_BYTES_LEAST :: 14 // the Ethernet header
-FRAME_BYTES_MOST :: 1514 // the header and 1500 bytes of data. RFC 894
+FRAME_BYTES_MOST :: 1514 // the header and 1500 bytes of data. [spec:rfc-894]
 
 Slot :: [SLOT_BYTES]u8
 Slots :: [SLOTS]Slot

@@ -2,10 +2,10 @@ package memory
 
 import "kernel:arch"
 
-// Regions: the shareable memory objects of programs. `task` manages `refs`. Kernel ABI 3.2
+// Regions: the shareable memory objects of programs. `task` manages `refs`. [doc:abi#3] (3.2)
 
 // The pages of a program can be scattered, so that no hole in RAM is too small to be used. Those of the kernel and of
-// devices are contiguous. Foundations 1.2
+// devices are contiguous. [doc:foundations#1.2]
 Region :: struct {
 	start:           Phys_Addr, // of the first page, if they are contiguous
 	index:           Phys_Addr, // else a page of page addresses (a leaf), or above LEAF_PAGES pages a page of leaf addresses

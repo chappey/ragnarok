@@ -19,13 +19,13 @@ Hid :: struct {
 // One HID interface in the configuration
 Interface :: struct {
 	number:     u8,
-	boot:       u8, // 1 a boot keyboard, 2 a boot mouse. HID 1.11, 4.2 and 4.3
+	boot:       u8, // 1 a boot keyboard, 2 a boot mouse. [spec:hid-1.11#p18] (4.2) and [spec:hid-1.11#p19] (4.3)
 	descriptor: u16, // bytes of its report descriptor
 	endpoint:   Endpoint_Descriptor, // zero without an interrupt IN endpoint
 	pipe:       ^Pipe,
 }
 
-// HID 1.11, B.1 and B.2: the reports of the boot protocol, as report descriptors.
+// [spec:hid-1.11#p69] (B.1) and [spec:hid-1.11#p71] (B.2): the reports of the boot protocol, as report descriptors.
 @(rodata)
 BOOT_KEYBOARD := [?]u8 {
 	0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01,
@@ -70,7 +70,7 @@ interfaces_find :: proc "contextless" (configuration: []u8, found: ^[INTERFACES_
 				current.number = interface.number
 				current.boot = interface.protocol if interface.subclass == 1 && interface.protocol <= 2 else 0
 			}
-		case DESCRIPTOR_HID: // HID 1.11, 6.2.1
+		case DESCRIPTOR_HID: // [spec:hid-1.11#p32] (6.2.1)
 			dsa.reader_skip(&body, 3)
 			for _ in 0 ..< dsa.reader_read(&body, u8) {
 				kind := dsa.reader_read(&body, u8)
@@ -103,7 +103,7 @@ interface_start :: proc "contextless" (d: ^Device, interface: Interface) {
 		for &b in data {
 			b = 0
 		}
-		// HID 1.11, 7.1.1
+		// [spec:hid-1.11#p59] (7.1.1)
 		usable = request(d, 0x81, GET_DESCRIPTOR, u16(DESCRIPTOR_REPORT) << 8, number, data) && report_parse(data, &layout) &&
 		         layout.longest <= len(free)
 	}
@@ -114,22 +114,22 @@ interface_start :: proc "contextless" (d: ^Device, interface: Interface) {
 		case 2: usable = report_parse(BOOT_MOUSE[:], &layout)
 		}
 	}
-	// The buffer must hold a whole report, even if it is longer than a packet. HID 1.11, 8.4
+	// The buffer must hold a whole report, even if it is longer than a packet. [spec:hid-1.11#p67] (8.4)
 	size := max(int(pipe.packet), layout.longest)
 	if !usable || size > len(free) {
 		return
 	}
 
 	// Only boot devices have two protocols. With the boot layout, a failure means that the reports cannot be parsed. A
-	// mouse may refuse the request for the protocol that it already uses. HID 1.11, 7.2.6
+	// mouse may refuse the request for the protocol that it already uses. [spec:hid-1.11#p64] (7.2.6)
 	if interface.boot != 0 && !request(d, 0x21, SET_PROTOCOL, u16(!boot), number) && boot {
 		attach_warn(d.route, "no boot protocol")
 		return
 	}
-	request(d, 0x21, SET_IDLE, 0, number) // reports only on a change. HID 1.11, 7.2.4
+	request(d, 0x21, SET_IDLE, 0, number) // reports only on a change. [spec:hid-1.11#p62] (7.2.4)
 
 	vendor := u16(0)
-	if layout.kind.right != {} && len(free) >= 18 { // USB 2.0, 9.6.1
+	if layout.kind.right != {} && len(free) >= 18 { // [spec:usb-2.0#9.6.1]
 		head := free[:18]
 		for &b in head {
 			b = 0
@@ -162,7 +162,7 @@ hid_report :: proc "contextless" (hid: ^Hid, report: []u8) {
 		hid.keys[values.report] = values.keys
 	}
 	after := keys_down(hid)
-	for usage in 0xE0 ..= 0xE7 { // HID Usage Tables 1.7, 10
+	for usage in 0xE0 ..= 0xE7 { // [spec:hid-usage-1.7#p90] (10)
 		if down := key_in(after, usage); down != key_in(before, usage) {
 			input.push(input.Key{usage = u8(usage), down = down})
 		}

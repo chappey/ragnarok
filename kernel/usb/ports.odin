@@ -1,7 +1,7 @@
 package usb
 
 // Hotplug. One thread handles all port changes, of controllers and hubs, and attaches and detaches the devices.
-// Drivers 2.2
+// [doc:drivers#2] (2.2)
 
 import "base:intrinsics"
 import "kernel:arch"
@@ -22,7 +22,7 @@ ROUNDS_MOST :: 5 // our choice: scans in a row while ports still change
 @(private)
 POLL_US :: u64(1_000_000) // our choice: how often a drive without a medium is polled
 
-// The memory of a device, freed as a whole when it is removed. Foundations 1.1
+// The memory of a device, freed as a whole when it is removed. [doc:foundations#1.1]
 // This part is accessible by the controller through DMA, so its contents are not trusted.
 @(private)
 Device_Memory :: struct #align (BOUNCE_BYTES) {
@@ -355,7 +355,7 @@ pipe_clear_halt :: proc "contextless" (d: ^Device, pipe: ^Pipe) {
 	d.host.pipe_refill(d.host, pipe)
 }
 
-// Clears a halt and resets the data toggle, on the host and on the device. USB 2.0, 9.4.1 and 9.4.5
+// Clears a halt and resets the data toggle, on the host and on the device. [spec:usb-2.0#9.4.1] and [spec:usb-2.0#9.4.5]
 @(private)
 endpoint_clear_halt :: proc "contextless" (d: ^Device, address: u8) -> bool {
 	return d.host.bulk_reset(d.host, d.number, address) &&

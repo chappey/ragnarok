@@ -2,6 +2,7 @@
 The virtio network card. Moves whole frames between the device and the slots of its client. One thread calls open and
 then, for each direction, submit and reap. Follows Virtio 1.2. Drivers 11
 */
+// [spec:virtio-1.2], [doc:drivers#11]
 package virtio_net
 
 import "kernel:arch"

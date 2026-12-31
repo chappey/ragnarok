@@ -7,7 +7,7 @@ import "kernel:dsa"
 import "kernel:log"
 import "kernel:thread"
 
-// Configures a hub and powers its ports. ports_explore does the rest. USB 2.0, 11.24.2; USB 3.2, 10.16.2
+// Configures a hub and powers its ports. ports_explore does the rest. [spec:usb-2.0#11.24.2]; [spec:usb-3.2#10.16.2]
 hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	route := d.route
 	if route.depth == HUB_DEPTH_MOST {
@@ -130,7 +130,7 @@ hub_port_read :: proc "contextless" (d: ^Device, port: u8) -> (status, changes: 
 hub_port_status :: proc "contextless" (d: ^Device, port: u8) -> (connected, changed, ok: bool) {
 	status, changes: u16
 	status, changes, ok = hub_port_read(d, port)
-	// USB 2.0, 11.24.2.7.2; USB 3.2, 10.16.2.6.2, which adds the last three
+	// [spec:usb-2.0#11.24.2.7.2]; [spec:usb-3.2#10.16.2.6.2], which adds the last three
 	features := [8]u16{16, 17, 18, 19, 20, 29, 25, 26}
 	for feature, i in features {
 		if changes & (1 << uint(i)) != 0 {

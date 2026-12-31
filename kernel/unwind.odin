@@ -87,7 +87,7 @@ unlisted_unwind :: proc "contextless" (w: ^Walk) {
 		if back - w.base >= w.size {
 			continue
 		}
-		call: [5]u8 // E8, then the target relative to the next instruction. AMD64 APM vol. 3, 3, CALL (Near)
+		call: [5]u8 // E8, then the target relative to the next instruction. [spec:amd64-apm#p1463] (vol. 3, 3), CALL (Near)
 		for &byte, at in call {
 			byte, _ = walk_read(w, back - 5 + u64(at), u8)
 		}
@@ -182,7 +182,7 @@ unwind_codes_apply :: proc "contextless" (w: ^Walk, f: Runtime_Function, past: u
 }
 
 // Reads an aligned value, which therefore lies in one page. Reads a program's memory through its physical address, as SMAP
-// blocks its virtual ones. Foundations 13.3
+// blocks its virtual ones. [doc:foundations#13] (13.3)
 walk_read :: proc "contextless" (w: ^Walk, at: u64, $T: typeid) -> (value: T, ok: bool) {
 	if at % size_of(T) != 0 {
 		return

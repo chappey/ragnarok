@@ -5,7 +5,7 @@ package usb
 
 import "kernel:dsa"
 
-// Reads the next descriptor. `body` starts after the length and the type. USB 2.0, 9.5
+// Reads the next descriptor. `body` starts after the length and the type. [spec:usb-2.0#9.5]
 descriptor_next :: proc "contextless" (r: ^dsa.Reader) -> (type: u8, body: dsa.Reader, ok: bool) {
 	start := r.at
 	length := int(dsa.reader_read(r, u8))
@@ -16,7 +16,7 @@ descriptor_next :: proc "contextless" (r: ^dsa.Reader) -> (type: u8, body: dsa.R
 	return type, {data = r.data[start:][:length], at = 2}, true
 }
 
-// USB 2.0, 9.6.5
+// [spec:usb-2.0#9.6.5]
 Interface_Descriptor :: struct {
 	number, alternate, class, subclass, protocol: u8,
 }
@@ -32,7 +32,7 @@ interface_read :: proc "contextless" (body: dsa.Reader) -> (d: Interface_Descrip
 	return d, !r.failed
 }
 
-// USB 2.0, 9.6.6
+// [spec:usb-2.0#9.6.6]
 Endpoint_Descriptor :: struct {
 	address:  u8, // the top bit is set for IN
 	kind:     Endpoint_Kind,

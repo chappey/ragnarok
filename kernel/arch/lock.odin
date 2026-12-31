@@ -2,7 +2,7 @@ package arch
 
 import "base:intrinsics"
 
-// Ticket spinlocks that also turn off interrupts on this core. Foundations 9
+// Ticket spinlocks that also turn off interrupts on this core. [doc:foundations#9]
 
 // A core may only take a lock of a higher rank than all it holds.
 Rank :: enum u32 {

@@ -5,7 +5,7 @@ import "kernel:memory"
 import "kernel:thread"
 import "lib:sys"
 
-// Handles, and the reference counts of the objects behind them. Kernel ABI 2 and 3
+// Handles, and the reference counts of the objects behind them. [doc:abi#2] and [doc:abi#3]
 
 // Our choices: handles for each task, including handle 0, which is none. The first task is init, which holds one for
 // each connection between two others.

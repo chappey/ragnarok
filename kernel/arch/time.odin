@@ -12,7 +12,7 @@ PM_TIMER_MASK   :: u32(0xFF_FFFF)
 @(private)
 CALIBRATE_TICKS :: u32(PM_TIMER_HZ / 50) // 20 ms
 
-// AMD64 APM vol. 2, 13.2.4
+// [spec:amd64-apm#p887] (vol. 2, 13.2.4)
 tsc_init :: proc "contextless" () {
 	g_tsc_boot = rdtsc()
 }
@@ -73,7 +73,7 @@ pm_timer_read :: proc "contextless" (port: u16) -> (count: u32, at, took: u64) {
 }
 
 // Whether the TSC keeps its rate in all power states. QEMU without a hypervisor never reports it.
-// AMD64 APM vol. 3, E.4.6
+// [spec:amd64-apm#p1981] (vol. 3, E.4.6)
 tsc_is_invariant :: proc "contextless" () -> bool {
 	most, power: [4]u32
 	cpuid(0x8000_0000, 0, &most)

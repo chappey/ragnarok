@@ -1,6 +1,6 @@
 package arch
 
-// The registers that isr_common pushes, then the processor's own frame. AMD64 APM vol. 2, 8.9.3
+// The registers that isr_common pushes, then the processor's own frame. [spec:amd64-apm#p746] (vol. 2, 8.9.3)
 Interrupt_Frame :: struct #packed {
 	rax, rbx, rcx, rdx:       u64,
 	rsi, rdi, rbp:            u64,
@@ -11,7 +11,7 @@ Interrupt_Frame :: struct #packed {
 }
 #assert(size_of(Interrupt_Frame) == 22 * 8)
 
-// AMD64 APM vol. 2, 4.8.4
+// [spec:amd64-apm#p565] (vol. 2, 4.8.4)
 @(private)
 IDT_Entry :: struct #packed {
 	offset_lo: u16,
@@ -24,7 +24,7 @@ IDT_Entry :: struct #packed {
 }
 #assert(size_of(IDT_Entry) == 16)
 
-// AMD64 APM vol. 2, 12.2.5
+// [spec:amd64-apm#p840] (vol. 2, 12.2.5)
 @(private)
 TSS :: struct #packed {
 	reserved_0: u32,
@@ -37,13 +37,13 @@ TSS :: struct #packed {
 }
 #assert(size_of(TSS) == 104)
 
-// Exceptions that get a stack of their own, as the current one may be broken. AMD64 APM vol. 2, 8.9.4
+// Exceptions that get a stack of their own, as the current one may be broken. [spec:amd64-apm#p749] (vol. 2, 8.9.4)
 IST_VECTORS :: [?]u8{2, 8, 18} // NMI, #DF, #MC
 
 @(private)
 TSS_SELECTOR :: u16(0x18)
 
-// AMD64 APM vol. 2, 4.8.1 to 4.8.3
+// [spec:amd64-apm#p561] (vol. 2, 4.8.1) to [spec:amd64-apm#p563] (vol. 2, 4.8.3)
 @(private)
 GDT :: [7]u64{
 	0,
@@ -54,7 +54,7 @@ GDT :: [7]u64{
 	0x00AF_FB00_0000_FFFF, // 0x30: code of a program
 }
 
-// AMD64 APM vol. 2, 4.6.6
+// [spec:amd64-apm#p552] (vol. 2, 4.6.6)
 @(private)
 Table_Register :: struct #packed {
 	limit: u16,

@@ -8,15 +8,15 @@ import "kernel:memory"
 import "kernel:thread"
 import "kernel:usb"
 
-// Implements usb.Host. Drivers 2.1
+// Implements usb.Host. [doc:drivers#2] (2.1)
 
 // Returns a doubleword of an input context. `part` 0 is the control context, 1 the slot, then the endpoints.
-// xHCI 1.2, 6.2.5
+// [spec:xhci-1.2#6.2.5]
 input_word :: proc "contextless" (c: ^Controller, slot: ^Slot, part: u32, word: u64) -> ^u32 {
 	return (^u32)(uintptr(slot.input + u64(part) * c.context_size + word * 4))
 }
 
-// Starts a new input context that adds the given parts. xHCI 1.2, 6.2.5.1
+// Starts a new input context that adds the given parts. [spec:xhci-1.2#6.2.5.1]
 input_begin :: proc "contextless" (c: ^Controller, slot: ^Slot, parts: u32) {
 	intrinsics.mem_zero(rawptr(uintptr(slot.input)), memory.PAGE_SIZE)
 	input_word(c, slot, 0, 1)^ = parts
@@ -30,7 +30,7 @@ input_slot :: proc "contextless" (c: ^Controller, slot: ^Slot) {
 	input_word(c, slot, 1, 2)^ = known[2]
 }
 
-// xHCI 1.2, 6.2.3: three tries, a type, a packet size, and the ring.
+// [spec:xhci-1.2#6.2.3]: three tries, a type, a packet size, and the ring.
 input_endpoint :: proc "contextless" (c: ^Controller, slot: ^Slot, endpoint, type, packet, burst: u32, ring: ^Ring) {
 	dequeue := ring_dequeue(ring)
 	input_word(c, slot, endpoint + 1, 1)^ = 3 << 1 | type << 3 | burst << 8 | packet << 16
@@ -38,7 +38,7 @@ input_endpoint :: proc "contextless" (c: ^Controller, slot: ^Slot, endpoint, typ
 	input_word(c, slot, endpoint + 1, 3)^ = u32(dequeue >> 32)
 }
 
-// xHCI 1.2, 4.3.2 to 4.3.4, and 6.2.2 for the slot
+// [spec:xhci-1.2#4.3.2] to [spec:xhci-1.2#4.3.4], and [spec:xhci-1.2#6.2.2] for the slot
 device_address :: proc "contextless" (host: ^usb.Host, route: usb.Route, storage: ^dsa.Arena) -> (device: u8, ok: bool) {
 	c := (^Controller)(host)
 	pages := dsa.arena_push(storage, 3 * memory.PAGE_SIZE, memory.PAGE_SIZE)
@@ -86,7 +86,7 @@ device_detach :: proc "contextless" (host: ^usb.Host, device: u8) {
 	thread.wait(&slot.detached)
 }
 
-// Every endpoint must have stopped before its slot is disabled. xHCI 1.2, 4.6.4
+// Every endpoint must have stopped before its slot is disabled. [spec:xhci-1.2#4.6.4]
 device_release :: proc "contextless" (host: ^usb.Host, device: u8) -> bool {
 	c := (^Controller)(host)
 	slot := &c.slots[device]
@@ -95,7 +95,7 @@ device_release :: proc "contextless" (host: ^usb.Host, device: u8) -> bool {
 			command(c, 0, TRB_STOP_ENDPOINT | endpoint << 16 | u32(device) << 24) // refused if it has stopped
 		}
 	}
-	// The second try finds the slot disabled if only the first completion was lost. xHCI 1.2, 4.6.4
+	// The second try finds the slot disabled if only the first completion was lost. [spec:xhci-1.2#4.6.4]
 	control := TRB_DISABLE_SLOT | u32(device) << 24
 	if _, ok := command(c, 0, control); !ok {
 		if _, ok = command(c, 0, control); !ok && c.command.code != NOT_ENABLED {
@@ -108,7 +108,7 @@ device_release :: proc "contextless" (host: ^usb.Host, device: u8) -> bool {
 }
 
 // Waits for the transfer that was just started. On a timeout it stops the endpoint. A late transfer event arrives
-// before the completion of that command. xHCI 1.2, 4.6.9 and 4.6.10
+// before the completion of that command. [spec:xhci-1.2#4.6.9] and [spec:xhci-1.2#4.6.10]
 transfer_wait :: proc "contextless" (c: ^Controller, slot: ^Slot, device, endpoint: u32, ring: ^Ring) -> bool {
 	doorbell(c, device, endpoint)
 	if reply_wait(&slot.reply) {
@@ -120,7 +120,7 @@ transfer_wait :: proc "contextless" (c: ^Controller, slot: ^Slot, device, endpoi
 	return false
 }
 
-// xHCI 1.2, 6.2.3.3
+// [spec:xhci-1.2#6.2.3.3]
 device_packet_size :: proc "contextless" (host: ^usb.Host, device: u8, bytes: u16) -> bool {
 	c := (^Controller)(host)
 	slot := &c.slots[device]
@@ -130,7 +130,7 @@ device_packet_size :: proc "contextless" (host: ^usb.Host, device: u8, bytes: u1
 	return ok
 }
 
-// xHCI 1.2, 6.2.2.2 and 6.2.2
+// [spec:xhci-1.2#6.2.2.2] and [spec:xhci-1.2#6.2.2]
 device_hub :: proc "contextless" (host: ^usb.Host, device: u8, ports: u8, think_time: u8) -> bool {
 	c := (^Controller)(host)
 	slot := &c.slots[device]
@@ -143,7 +143,7 @@ device_hub :: proc "contextless" (host: ^usb.Host, device: u8, ports: u8, think_
 	return ok
 }
 
-// xHCI 1.2, 4.11.2.2 and 6.4.1.2
+// [spec:xhci-1.2#4.11.2.2] and [spec:xhci-1.2#6.4.1.2]
 device_control :: proc "contextless" (host: ^usb.Host, device: u8, setup: usb.Setup, data: []u8) -> bool {
 	c := (^Controller)(host)
 	slot := &c.slots[device]
@@ -171,14 +171,14 @@ device_control :: proc "contextless" (host: ^usb.Host, device: u8, setup: usb.Se
 	return false
 }
 
-// Restarts a halted endpoint after the failed transfer. xHCI 1.2, 4.6.8 and 4.6.10
+// Restarts a halted endpoint after the failed transfer. [spec:xhci-1.2#4.6.8] and [spec:xhci-1.2#4.6.10]
 endpoint_reset :: proc "contextless" (c: ^Controller, slot: ^Slot, device, endpoint: u32, ring: ^Ring) -> bool {
 	command(c, 0, TRB_RESET_ENDPOINT | endpoint << 16 | device << 24)
 	_, ok := command(c, ring_dequeue(ring), TRB_SET_DEQUEUE | endpoint << 16 | device << 24)
 	return ok
 }
 
-// xHCI 1.2, 4.6.6 and 6.2.3
+// [spec:xhci-1.2#4.6.6] and [spec:xhci-1.2#6.2.3]
 endpoint_open :: proc "contextless" (c: ^Controller, device, endpoint, type, packet, burst, first_word, last_word: u32) -> bool {
 	slot := &c.slots[device]
 	if endpoint < 2 || slot.rings[endpoint].trbs != nil {
@@ -215,7 +215,7 @@ pipe_open :: proc "contextless" (host: ^usb.Host, pipe: ^usb.Pipe) -> bool {
 	return true
 }
 
-// Converts an endpoint address, whose top bit is set for IN, to the endpoint's device context index. xHCI 1.2, 4.5.1
+// Converts an endpoint address, whose top bit is set for IN, to the endpoint's device context index. [spec:xhci-1.2#4.5.1]
 endpoint_index :: proc "contextless" (address: u8) -> u32 {
 	return u32(address & 0xF) * 2 + u32(address >> 7)
 }
@@ -225,7 +225,7 @@ bulk_open :: proc "contextless" (host: ^usb.Host, device, address: u8, packet: u
 	return endpoint_open((^Controller)(host), u32(device), endpoint_index(address), type, u32(packet), u32(burst), 0, 4096)
 }
 
-// xHCI 1.2, 6.4.1.1
+// [spec:xhci-1.2#6.4.1.1]
 bulk :: proc "contextless" (host: ^usb.Host, device, address: u8, data: []u8) -> (moved: int, result: usb.Result) {
 	c := (^Controller)(host)
 	slot := &c.slots[device]
@@ -254,7 +254,7 @@ bulk_reset :: proc "contextless" (host: ^usb.Host, device, address: u8) -> bool 
 		return endpoint_reset(c, slot, u32(device), endpoint, &slot.rings[endpoint])
 	}
 	// The data toggle of an endpoint that is not halted is only reset by dropping and adding the
-	// endpoint. xHCI 1.2, 4.6.8
+	// endpoint. [spec:xhci-1.2#4.6.8]
 	command(c, 0, TRB_STOP_ENDPOINT | endpoint << 16 | u32(device) << 24) // refused if it has stopped
 	input_begin(c, slot, 1 << 0 | 1 << endpoint)
 	input_word(c, slot, 0, 0)^ = 1 << endpoint
@@ -271,7 +271,7 @@ bulk_reset :: proc "contextless" (host: ^usb.Host, device, address: u8) -> bool 
 }
 
 // Queues all free report buffers. With at least two, a lost event is noticed when the next report arrives, and the
-// device keeps working. xHCI 1.2, 6.4.1.1
+// device keeps working. [spec:xhci-1.2#6.4.1.1]
 pipe_refill :: proc "contextless" (host: ^usb.Host, pipe: ^usb.Pipe) {
 	c := (^Controller)(host)
 	endpoint := u32(pipe.endpoint) * 2 + 1
@@ -285,7 +285,7 @@ pipe_refill :: proc "contextless" (host: ^usb.Host, pipe: ^usb.Pipe) {
 }
 
 // The interval is 2^n * 125 us. Low and full speed devices count in milliseconds and are rounded
-// down; faster ones already give the exponent, plus one. xHCI 1.2, 6.2.3.6
+// down; faster ones already give the exponent, plus one. [spec:xhci-1.2#6.2.3.6]
 interval :: proc "contextless" (speed: usb.Speed, given: u8) -> u32 {
 	if speed >= .High {
 		return u32(clamp(given, 1, 16)) - 1

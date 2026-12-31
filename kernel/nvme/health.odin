@@ -5,15 +5,15 @@ import "kernel:arch"
 import "kernel:thread"
 
 // The SMART / Health log of a disk. Read periodically and never waited for, as the telemetry must not block on a disk
-// that does not respond. Drivers 8.9
+// that does not respond. [doc:drivers#8] (8.9)
 
 @(private)
 HEALTH_US :: u64(60_000_000) // our choice: the wear changes once an hour at most, the temperature sooner
 
 Health :: struct {
 	is_known:           bool,
-	is_lost:            bool, // the disk is offline. Drivers 8.6
-	warnings:           u8, // the bits of Critical Warning. NVMe Base 2.4, 5.2.13.1.3
+	is_lost:            bool, // the disk is offline. [doc:drivers#8] (8.6)
+	warnings:           u8, // the bits of Critical Warning. [spec:nvme-base-2.4#5.2.13.1.3]
 	degrees:            u32, // Celsius, or 0 if not reported
 	spare, spare_least: u32, // percent
 	used:               u32, // percent; may be more than 100

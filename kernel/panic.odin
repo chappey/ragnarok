@@ -9,7 +9,7 @@ import "kernel:task"
 
 // The exception handler: a breakpoint resumes, an exception in a program ends its task, and any other is a panic.
 
-// AMD64 APM vol. 2, 8.2
+// [spec:amd64-apm#p709] (vol. 2, 8.2)
 g_exc_names := [32]string{
 	"#DE Divide Error",
 	"#DB Debug",

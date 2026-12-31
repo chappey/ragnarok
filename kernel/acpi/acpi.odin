@@ -5,6 +5,7 @@ Call init before ExitBootServices.
 button.odin  the fixed power button
 ec.odin      the embedded controller, for batteries
 */
+// [spec:acpi-6.6]
 package acpi
 
 import "kernel:arch"

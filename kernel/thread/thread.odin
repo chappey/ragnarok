@@ -3,6 +3,7 @@ The scheduler: preemptive, by priority, round robin among equals. Call init once
 after interrupt.init, then start. Threads wait with an Event, a Mutex or sleep_ms.
 Foundations 11
 */
+// [doc:foundations#11]
 package thread
 
 import "base:intrinsics"
@@ -31,10 +32,10 @@ State :: enum u8 {
 // Index into g_threads. 0 is none. The idle thread of core i has i + 1.
 Id :: distinct u32
 
-// The fields that scheduling needs. The others are in Thread_Cold. Foundations 2.3
+// The fields that scheduling needs. The others are in Thread_Cold. [doc:foundations#2] (2.3)
 @(private)
 Thread :: struct #align (64) {
-	next, previous: Id, // links of the queue it is in. Foundations 7.1
+	next, previous: Id, // links of the queue it is in. [doc:foundations#7] (7.1)
 	stack:          u64, // the stack pointer while it does not run; its registers are saved there
 	deadline_us:    u64, // 0 is none
 	queue:          ^Queue, // the wait queue it is in, or nil

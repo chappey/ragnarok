@@ -2,11 +2,12 @@
 Data structures shared by several packages. They do not depend on the kernel or the hardware, and import only
 base:intrinsics. Foundations 3, 5 and 8
 */
+// [doc:foundations#3], [doc:foundations#5], [doc:foundations#8]
 package dsa
 
 import "base:intrinsics"
 
-// A bump allocator: single blocks are never freed. Foundations 3
+// A bump allocator: single blocks are never freed. [doc:foundations#3]
 
 Arena :: struct {
 	memory: []u8,

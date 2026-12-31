@@ -60,7 +60,7 @@ cores_start :: proc "contextless" (pages: u64) {
 			}
 			arch.pause()
 		}
-		// Cores compare each other's deadlines, so their TSCs must agree. AMD64 APM vol. 2, 13.2.4
+		// Cores compare each other's deadlines, so their TSCs must agree. [spec:amd64-apm#p887] (vol. 2, 13.2.4)
 		if g_start_clock < before || g_start_clock > arch.rdtsc() {
 			log.line("WARN", "Cores: the clocks of two cores differ")
 		}

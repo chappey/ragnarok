@@ -7,11 +7,12 @@ import "kernel:arch"
 The power button, if it is a fixed feature. One that needs AML, or a hardware-reduced machine, is not supported: there
 only the four-second override works, which is done by the hardware. ACPI 6.6, 4.8.2.2.1
 */
+// [spec:acpi-6.6#4.8.2.2.1]
 
 @(private)
-SCI_ENABLED :: u16(1 << 0) // SCI_EN in PM1_CNT: events raise an SCI, not an SMI. ACPI 6.6, table 4.13
+SCI_ENABLED :: u16(1 << 0) // SCI_EN in PM1_CNT: events raise an SCI, not an SMI. [spec:acpi-6.6#p153] (table 4.13)
 @(private)
-BUTTON      :: u16(1 << 8) // PWRBTN in PM1_STS and PM1_EN. ACPI 6.6, tables 4.11 and 4.12
+BUTTON      :: u16(1 << 8) // PWRBTN in PM1_STS and PM1_EN. [spec:acpi-6.6#p150] (table 4.11) and [spec:acpi-6.6#p152] (table 4.12)
 @(private)
 OTHER_EVENTS      :: u16(1 << 0 | 1 << 5 | 1 << 9 | 1 << 10) // timer, global lock, sleep button, RTC
 
@@ -40,6 +41,7 @@ Takes ownership of ACPI events from the firmware if there is a fixed power butto
 Runs before the other cores start. ACPI 6.6, 4.8.2.5 and table 5.9 (SMI_CMD)
 https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/hwacpi.c
 */
+// [spec:acpi-6.6#p148] (4.8.2.5), [spec:acpi-6.6#p183] (table 5.9)
 button_open :: proc "contextless" () {
 	if !g_has_button || g_pm1a_cnt == 0 || g_events[0].port == 0 || g_events[0].bytes < 4 {
 		return

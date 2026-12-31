@@ -57,7 +57,7 @@ cancel :: proc "contextless" (id: Id) {
 }
 
 // Returns once no core has stale TLB entries for these page tables. The caller must hold no lock and have
-// interrupts on, or two cores that wait for each other would deadlock. AMD64 APM vol. 2, 5.5.3
+// interrupts on, or two cores that wait for each other would deadlock. [spec:amd64-apm#p623] (vol. 2, 5.5.3)
 tlb_shootdown :: proc "contextless" (vspace: memory.Phys_Addr) {
 	shootdown(vspace, .Flush)
 }

@@ -9,7 +9,7 @@ import "kernel:memory"
 import "kernel:thread"
 
 // The AMD IOMMU. With one, a device can access only the pages that its driver maps, at their physical addresses.
-// Without one, dma_map does nothing. Drivers 12
+// Without one, dma_map does nothing. [doc:drivers#12]
 
 @(private)
 g_iommu: struct {
@@ -44,7 +44,7 @@ dma_map :: proc "contextless" (dev: ^Device, start, bytes: u64) {
 	number := u64(requester_id(dev))
 	entry := &m.devices[number]
 	if entry.pages & IO_ADDRESS == 0 {
-		// The requester ID serves as the domain ID. The first word is written last and atomically. 2.2.2.2
+		// The requester ID serves as the domain ID. The first word is written last and atomically. [spec:amd-iommu-3.11#2.2.2.2]
 		entry.domain = number
 		intrinsics.atomic_store(&entry.pages, memory.boot_push_pages(1) | IO_ACCESS | IO_LEVELS << 9 | ENTRY_VALID)
 	}
@@ -92,7 +92,7 @@ command_submit :: proc "contextless" (first: u64, second: u64 = 0) {
 	arch.mmio_write64(m.registers + COMMAND_TAIL, m.at * 16)
 }
 
-// Waits until the IOMMU has completed all submitted commands. AMD IOMMU 3.11, 2.4.1
+// Waits until the IOMMU has completed all submitted commands. [spec:amd-iommu-3.11#2.4.1]
 @(private)
 commands_wait :: proc "contextless" () {
 	m := &g_iommu
@@ -112,7 +112,7 @@ commands_wait :: proc "contextless" () {
 	}
 }
 
-// Finds the IOMMU and blocks DMA from every device. AMD IOMMU 3.11, 2.3.1 and 5.2
+// Finds the IOMMU and blocks DMA from every device. [spec:amd-iommu-3.11#2.3.1] and [spec:amd-iommu-3.11#5.2]
 @(private)
 iommu_init :: proc "contextless" () {
 	m := &g_iommu
@@ -152,7 +152,7 @@ iommu_init :: proc "contextless" () {
 			message_enable(&dev, thread.vector_alloc("IOMMU", &m.happened))
 		}
 	}
-	// The IVHD flags give the values of four bus control bits. 5.2.2.1, table 92
+	// The IVHD flags give the values of four bus control bits. [spec:amd-iommu-3.11#5.2.2.1], table 92
 	f := u64(flags)
 	bus := (f & 1) << 1 | (f >> 1 & 3) << 8 | (f >> 3 & 1) << 11 | (f >> 5 & 1) << 10
 	arch.mmio_write64(registers + CONTROL, bus | CONTROL_ON)
@@ -185,7 +185,7 @@ events_run :: proc "contextless" () -> ! {
 			}
 			arch.mmio_write64(m.registers + EVENT_HEAD, tail)
 		}
-		if status & STATUS_FULL != 0 { // logging stops until it is restarted. 2.5.1
+		if status & STATUS_FULL != 0 { // logging stops until it is restarted. [spec:amd-iommu-3.11#2.5.1]
 			log.mmio_wait32("IOMMU event log", m.registers + IOMMU_STATUS, STATUS_LOGGING, 0, 100) // our choice
 			control := arch.mmio_read64(m.registers + CONTROL)
 			arch.mmio_write64(m.registers + CONTROL, control &~ CONTROL_LOG)

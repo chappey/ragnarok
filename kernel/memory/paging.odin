@@ -45,6 +45,7 @@ Maps whole pages, replacing earlier mappings. `flags` of 0 unmaps. Returns false
 The kernel (nil `v`) uses the largest pages that fit, and splits a large page that is replaced only in part. Programs only
 get 4 KiB pages, so unmapping never has to split one and cannot run out of memory. AMD64 APM vol. 2, 5.3.3 to 5.3.5
 */
+// [spec:amd64-apm#p605] (vol. 2, 5.3.3), [spec:amd64-apm#p613] (vol. 2, 5.3.5)
 @(private)
 map_to :: proc "contextless" (v: ^Vspace, start: Virt_Addr, physical: Phys_Addr, size, flags: u64) -> bool {
 	root := g_root if v == nil else ([^]u64)(uintptr(v.root))
@@ -143,7 +144,7 @@ stack_push :: proc "contextless" (pages: int) -> u64 {
 }
 
 // Writes the startup code of other cores to the first start page and calls `start` with its address. The page stays
-// executable: a core that starts late has no IDT yet, so a fault there would reset the machine. AMD64 APM vol. 2, 8.2.9
+// executable: a core that starts late has no IDT yet, so a fault there would reset the machine. [spec:amd64-apm#p715] (vol. 2, 8.2.9)
 start_pages_use :: proc "contextless" (start: proc "contextless" (pages: u64)) {
 	map_range(g_start_pages, PAGE_SIZE, DATA)
 	arch.start_prepare(g_start_pages, (^[512]u64)(g_root))

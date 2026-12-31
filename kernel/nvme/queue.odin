@@ -45,7 +45,7 @@ Slot :: struct {
 Pair :: struct #align (64) {
 	lock:         arch.Lock,
 	queue:        Queue,
-	slots:        []Slot, // one less than the depth, so that the queue never overflows. NVMe Base 2.4, 3.3.1.5
+	slots:        []Slot, // one less than the depth, so that the queue never overflows. [spec:nvme-base-2.4#3.3.1.5]
 	leader:       int, // 1 + the slot whose thread waits for the interrupt, or 0
 	dead:         bool, // the controller is being reset or is lost: do not touch the queue
 	closed:       bool, // accepts no new commands, but completes those in flight
@@ -58,7 +58,7 @@ Pair :: struct #align (64) {
 	bounce_mutex: thread.Mutex,
 }
 
-// NVMe PCIe Transport 1.4, 3.1.2 (the doorbells)
+// [spec:nvme-pcie-1.4#3.1.2] (the doorbells)
 @(private)
 queue_open :: proc "contextless" (c: ^Ctrl, qid: u64, depth: u16) -> Queue {
 	return { // a new page is all zeroes
@@ -94,7 +94,7 @@ queue_pop :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
 	return cqe, true
 }
 
-// Takes the next completion without ringing the doorbell. NVMe Base 2.4, 4.2.4 (the phase tag)
+// Takes the next completion without ringing the doorbell. [spec:nvme-base-2.4#4.2.4] (the phase tag)
 @(private)
 cqe_next :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
 	entry := &q.cq[q.cq_head]
@@ -111,7 +111,7 @@ cqe_next :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
 	return cqe, true
 }
 
-// Sets the PRPs for a physically contiguous buffer. NVMe Base 2.4, 4.3.1
+// Sets the PRPs for a physically contiguous buffer. [spec:nvme-base-2.4#4.3.1]
 @(private)
 prp_set :: proc "contextless" (cmd: ^SQE, list: [^]u64, address, bytes: u64) {
 	page := address &~ (PAGE - 1)
@@ -128,7 +128,7 @@ prp_set :: proc "contextless" (cmd: ^SQE, list: [^]u64, address, bytes: u64) {
 }
 
 // Submits a command if a slot is free. Needs the lock.
-// NVMe NVM Command Set 1.3, 3.3.4 and 3.3.6; NVMe Base 2.4, 7.2 (Flush)
+// [spec:nvme-cmd-1.3#3.3.4] and [spec:nvme-cmd-1.3#3.3.6]; [spec:nvme-base-2.4#7.2] (Flush)
 @(private)
 slot_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> (id: int, ok: bool) {
 	for &slot, i in p.slots {
@@ -219,6 +219,7 @@ wait for the event of their slot, which is raised by the thread that reaps it. I
 it wakes another one to take over, so that no completion is missed. `ended` if a reset aborted the command. Either way
 the controller no longer uses the buffer. Drivers 8.2
 */
+// [doc:drivers#8] (8.2)
 @(private)
 pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (status: u16, ended: bool) {
 	slot := &p.slots[id]
@@ -267,7 +268,7 @@ RETRY_MS :: u64(1_000) // our choice: no retry after this, as a disk that takes 
 
 // Whether a retry may succeed. Reads are safe to repeat, and so are writes, as nobody else writes to the same blocks while
 // the caller waits. A flush is not: the disk may have dropped the data that it failed to write, and a second flush would
-// then succeed. NVMe Base 2.4, 4.2.3 (DNR). We do not enable retry delays (5.2.30.1.15), so CRD is not used.
+// then succeed. [spec:nvme-base-2.4#4.2.3] (DNR). We do not enable retry delays ([spec:nvme-base-2.4#5.2.30.1.15]), so CRD is not used.
 @(private)
 is_retryable :: proc "contextless" (opcode: u8, status: u16, tries: int, began: u64) -> bool {
 	#assert(IO_FLUSH == 0) // not the opcode of any admin command that we send, as admin_run calls this too
@@ -282,7 +283,7 @@ error_log :: proc "contextless" (c: ^Ctrl, opcode: u8, lba, blocks: u64, status:
 		return
 	}
 	disk := (uintptr(c) - uintptr(&g_ctrls)) / size_of(Ctrl)
-	type, code := u64(status >> 8 & 7), log.Hex_Byte(status & 0xFF) // SCT and SC. NVMe Base 2.4, 4.2.3
+	type, code := u64(status >> 8 & 7), log.Hex_Byte(status & 0xFF) // SCT and SC. [spec:nvme-base-2.4#4.2.3]
 	if opcode == IO_FLUSH {
 		log.line("WARN", "NVMe disk ", u64(disk), ": error ", number, ", flush: status ", type, " ", code)
 		return
@@ -291,7 +292,7 @@ error_log :: proc "contextless" (c: ^Ctrl, opcode: u8, lba, blocks: u64, status:
 	log.line("WARN", "NVMe disk ", u64(disk), ": error ", number, what, lba, " to ", lba + blocks - 1, ": status ", type, " ", code, end)
 }
 
-// Runs one command and retries transient errors. One that a reset aborted runs once more. Drivers 8.5
+// Runs one command and retries transient errors. One that a reset aborted runs once more. [doc:drivers#8] (8.5)
 @(private)
 pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> bool {
 	began := arch.tsc_us()
@@ -344,7 +345,7 @@ block_write :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf
 	return transfer(dev, IO_WRITE, lba, count, buf)
 }
 
-// Drivers 8.3
+// [doc:drivers#8] (8.3)
 @(private)
 transfer :: proc "contextless" (dev: ^block.Device, opcode: u8, lba: u64, count: u32, buf: rawptr) -> bool {
 	c := (^Ctrl)(dev.driver_data)
@@ -352,13 +353,13 @@ transfer :: proc "contextless" (dev: ^block.Device, opcode: u8, lba: u64, count:
 		return false
 	}
 	bs := u64(c.block_size)
-	// NVMe Base 2.4, 4.3.1: an offset is a multiple of 4
+	// [spec:nvme-base-2.4#4.3.1]: an offset is a multiple of 4
 	direct := uintptr(buf) & 3 == 0 && pci.dma_is_mapped(c.device, u64(uintptr(buf)), u64(count) * bs)
 	most := c.blocks_most if direct else PAGE / bs
 	for done := u64(0); done < u64(count); {
 		blocks := min(u64(count) - done, most)
 		bytes := blocks * bs
-		// The pair of this core. If the thread migrates, the interrupt just arrives on another core. Drivers 8.1
+		// The pair of this core. If the thread migrates, the interrupt just arrives on another core. [doc:drivers#8] (8.1)
 		p := &c.pairs[int(arch.core().index) % len(c.pairs)]
 		rest := ([^]u8)(buf)[done * bs:]
 		if direct {

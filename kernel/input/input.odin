@@ -2,6 +2,7 @@
 The queue of input events from all keyboards, mice and game pads. Drivers push, and one reader pops.
 Call init before any driver starts. Drivers 3
 */
+// [doc:drivers#3]
 package input
 
 import "kernel:dsa"
@@ -12,12 +13,12 @@ import "kernel:thread"
 EVENTS_MOST :: 256 // our choice: two seconds of a mouse at 125 Hz
 
 Key :: struct {
-	usage: u8, // HID Usage Tables 1.7, 10
+	usage: u8, // [spec:hid-usage-1.7#p90] (10)
 	down:  bool,
 }
 
 Button :: struct {
-	number: u8, // 1 is the primary button. HID Usage Tables 1.7, 12
+	number: u8, // 1 is the primary button. [spec:hid-usage-1.7#p111] (12)
 	down:   bool,
 }
 
@@ -26,7 +27,7 @@ Motion :: struct {
 }
 
 Wheel :: struct {
-	lines: i16, // up, away from the user. HID Usage Tables 1.7, 4.3
+	lines: i16, // up, away from the user. [spec:hid-usage-1.7#p40] (4.3)
 }
 
 // Game pad buttons by position, as the labels differ between makers

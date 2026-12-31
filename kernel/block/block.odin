@@ -11,7 +11,7 @@ import "kernel:uefi"
 
 DISKS_MOST :: 16 // our choice
 
-// A reference to a disk. The generation tells it from a later disk in the same row. Foundations 4
+// A reference to a disk. The generation tells it from a later disk in the same row. [doc:foundations#4]
 Disk :: struct {
 	row, generation: u32,
 }
@@ -97,7 +97,7 @@ read :: proc "contextless" (disk: Disk, lba: u64, count: u32, buf: rawptr) -> bo
 }
 
 // Our partition type. Only these partitions are writable, and for init the one that we booted from, to update the
-// system. A partition with any doubt is not. Drivers 5.6
+// system. A partition with any doubt is not. [doc:drivers#5] (5.6)
 OUR_TYPE :: uefi.GUID{0x211EF76E, 0x3128, 0x47EE, {0x8C, 0x92, 0x6C, 0xD7, 0x2A, 0x22, 0x21, 0x31}}
 
 // The GUID of the boot partition, or zeroes if unknown.
@@ -114,7 +114,7 @@ is_ours :: proc "contextless" (p: Partition, system: bool) -> bool {
 }
 
 // Writes to partition `number` if it is still `p` and writable. `first` is relative to the partition.
-// A count of 0 flushes the write cache. Drivers 13
+// A count of 0 flushes the write cache. [doc:drivers#13]
 write :: proc "contextless" (number: u64, p: Partition, first: u64, count: u32, buf: rawptr, system := false) -> bool {
 	now := partition_at(number) or_return
 	size := now.last_block - now.first_block + 1
@@ -151,7 +151,7 @@ buffer_allow :: proc "contextless" (start, bytes: u64) {
 	}
 }
 
-// Whether the row has a disk whose partition table could not be read. Drivers 5.9
+// Whether the row has a disk whose partition table could not be read. [doc:drivers#5] (5.9)
 is_unread :: proc "contextless" (row: u64) -> bool {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)

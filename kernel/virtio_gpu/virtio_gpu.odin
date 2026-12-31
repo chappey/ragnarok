@@ -3,6 +3,7 @@ The virtio GPU driver: copies a picture from memory to the device and shows it w
 shows a part of the same picture. render.odin has the 3D part.
 Follows Virtio 1.2. One thread calls everything here except stop. Drivers 4
 */
+// [spec:virtio-1.2], [doc:drivers#4]
 package virtio_gpu
 
 import "kernel:arch"

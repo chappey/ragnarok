@@ -2,6 +2,7 @@
 The virtio console: a byte channel to the host. Moves bytes between the device and the buffers of its client. One thread
 calls open and then, for each direction, submit and reap. Follows Virtio 1.2. Drivers 14
 */
+// [spec:virtio-1.2], [doc:drivers#14]
 package virtio_console
 
 import "kernel:log"

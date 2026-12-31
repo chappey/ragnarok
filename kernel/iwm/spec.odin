@@ -6,6 +6,7 @@ Intel publishes no datasheet for these cards. The only public description is Ope
 sys/dev/pci/if_iwmreg.h and if_iwm.c (https://cvsweb.openbsd.org/src/sys/dev/pci/if_iwmreg.h). This file
 describes the same interface in our own words, and only for these two cards. Drivers 16
 */
+// [doc:drivers#16]
 package iwm
 
 // -- Registers --

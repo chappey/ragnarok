@@ -2,7 +2,7 @@ package dsa
 
 import "base:intrinsics"
 
-// A bounds-checked cursor over untrusted bytes. Foundations 8
+// A bounds-checked cursor over untrusted bytes. [doc:foundations#8]
 
 Reader :: struct {
 	data:   []u8,

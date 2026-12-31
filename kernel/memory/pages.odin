@@ -9,11 +9,12 @@ import "kernel:log"
 The page allocator: a bitmap over all RAM that the firmware left us. The boot arena grows up from the bottom of the
 longest run and pages are allocated from the top down, so neither needs a fixed size. Foundations 1.2
 */
+// [doc:foundations#1.2]
 
 @(private)
 Page_Run :: struct {
 	using run: Run,
-	taken:     []u64, // a bit for each page, set while it is allocated. Foundations 6
+	taken:     []u64, // a bit for each page, set while it is allocated. [doc:foundations#6]
 }
 
 @(private)
@@ -55,7 +56,7 @@ arena_set :: proc "contextless" (run: Run) {
 }
 
 // Moves the boot arena to the longest run and builds the bitmaps. The firmware's page tables and stack can lie there, so
-// neither may be in use any more. No page can be allocated before this. Foundations 1.2
+// neither may be in use any more. No page can be allocated before this. [doc:foundations#1.2]
 arena_place :: proc "contextless" () {
 	early := Run{start = u64(uintptr(raw_data(g_boot_arena.memory)))}
 	g_early_bytes = u64(g_boot_arena.used)
@@ -89,7 +90,7 @@ arena_place :: proc "contextless" () {
 	}
 }
 
-MEMORY_LEAST :: u64(72) << 20 // our choice: enough for the desktop to start. Drivers 13.6
+MEMORY_LEAST :: u64(72) << 20 // our choice: enough for the desktop to start. [doc:drivers#13] (13.6)
 
 // Logs the amount of memory, and stops the boot if it is below MEMORY_LEAST.
 memory_check :: proc "contextless" () {
@@ -210,7 +211,7 @@ pages_mark :: proc "contextless" (first_page: Phys_Addr, count: u64, taken: bool
 }
 
 // Allocates zeroed, contiguous pages that are never freed, also suited for DMA. Stops the boot if there are none.
-// Foundations 3.5
+// [doc:foundations#3] (3.5)
 boot_push_pages :: proc "contextless" (count: int) -> u64 {
 	return u64(uintptr(raw_data(boot_push_bytes(count * PAGE_SIZE, PAGE_SIZE))))
 }

@@ -2,7 +2,7 @@ package arch
 
 // Page table entries, and the registers that turn protection on.
 
-// AMD64 APM vol. 2, 5.4.1
+// [spec:amd64-apm#p617] (vol. 2, 5.4.1)
 PAGE_PRESENT    :: u64(1) << 0
 PAGE_WRITE      :: u64(1) << 1
 PAGE_PROGRAM    :: u64(1) << 2 // user-accessible; must be set at every level
@@ -12,27 +12,27 @@ PAGE_NO_EXECUTE :: u64(1) << 63
 PAGE_ADDRESS    :: u64(0x000F_FFFF_FFFF_F000)
 
 // PWT and PCD, which select an entry of PAT_TYPES and sit at the same bits for every page size. With
-// neither, a page is write-back. AMD64 APM vol. 2, 7.8.2
+// neither, a page is write-back. [spec:amd64-apm#p692] (vol. 2, 7.8.2)
 PAGE_WRITE_COMBINING :: u64(1) << 3
 PAGE_UNCACHED        :: u64(3) << 3
 
-// From entry 0: write-back, write-combining, UC-, uncached, then the same again. AMD64 APM vol. 2, 7.8.1
+// From entry 0: write-back, write-combining, UC-, uncached, then the same again. [spec:amd64-apm#p691] (vol. 2, 7.8.1)
 @(private)
 PAT_TYPES :: u64(0x0007_0106_0007_0106)
 
 @(private)
-MSR_PAT  :: u32(0x277) // Intel SDM vol. 3, 14.12.2, with the types of its Table 14-10
+MSR_PAT  :: u32(0x277) // [spec:intel-sdm#p3656] (vol. 3, 14.12.2), with the types of its Table 14-10
 @(private)
 MSR_EFER :: u32(0xC000_0080)
 
 @(private)
-EFER_SCE :: u64(1) << 0 // AMD64 APM vol. 2, 3.1.7
+EFER_SCE :: u64(1) << 0 // [spec:amd64-apm#p518] (vol. 2, 3.1.7)
 @(private)
-EFER_NXE :: u64(1) << 11 // AMD64 APM vol. 2, 3.1.7
+EFER_NXE :: u64(1) << 11 // [spec:amd64-apm#p518] (vol. 2, 3.1.7)
 @(private)
-CR0_WP   :: u64(1) << 16 // AMD64 APM vol. 2, 3.1.1
+CR0_WP   :: u64(1) << 16 // [spec:amd64-apm#p504] (vol. 2, 3.1.1)
 
-// AMD64 APM vol. 2, 3.1.3
+// [spec:amd64-apm#p509] (vol. 2, 3.1.3)
 @(private)
 CR4_PGE  :: u64(1) << 7
 @(private)
@@ -51,7 +51,7 @@ CR4_SMAP :: u64(1) << 21
 CR4_CET  :: u64(1) << 23
 
 // The processor brand string, NUL-terminated. Empty if the processor does not report one.
-// AMD64 APM vol. 3, E.4.1 and E.4.3
+// [spec:amd64-apm#p1973] (vol. 3, E.4.1) and [spec:amd64-apm#p1977] (vol. 3, E.4.3)
 cpu_name :: proc "contextless" () -> (name: [48]u8) {
 	most: [4]u32
 	cpuid(0x8000_0000, 0, &most)
@@ -66,7 +66,7 @@ cpu_name :: proc "contextless" () -> (name: [48]u8) {
 }
 
 // Returns the name of a required processor feature that is missing, or "".
-// AMD64 APM vol. 3, E.3.2, E.3.6 and E.4.2
+// [spec:amd64-apm#p1955] (vol. 3, E.3.2), [spec:amd64-apm#p1960] (vol. 3, E.3.6) and [spec:amd64-apm#p1973] (vol. 3, E.4.2)
 cpu_missing_feature :: proc "contextless" () -> string {
 	standard, structured, extended: [4]u32
 	cpuid(1, 0, &standard)
@@ -92,7 +92,7 @@ paging_levels :: proc "contextless" () -> int {
 }
 
 // Switches to our page tables. Flushes the caches and the TLB, as neither may keep types of the old PAT.
-// AMD64 APM vol. 2, 7.8.7
+// [spec:amd64-apm#p695] (vol. 2, 7.8.7)
 paging_enable :: proc "contextless" (root: u64) {
 	wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_NXE)
 	// OSXSAVE off: programs cannot use AVX, whose registers we do not save. FSGSBASE off: WRGSBASE faults.
@@ -105,6 +105,6 @@ paging_enable :: proc "contextless" (root: u64) {
 	write_cr0(read_cr0() | CR0_WP)
 	structured: [4]u32
 	cpuid(7, 0, &structured)
-	umip := CR4_UMIP if structured[2] & (1 << 2) != 0 else 0 // Security 4.5
+	umip := CR4_UMIP if structured[2] & (1 << 2) != 0 else 0 // [doc:security#4] (4.5)
 	write_cr4(cr4 | CR4_PGE | umip | CR4_SMEP | CR4_SMAP)
 }

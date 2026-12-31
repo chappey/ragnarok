@@ -1,5 +1,5 @@
 #+private
-// The queues: commands and frames to the card, and messages from it. Drivers 16.3
+// The queues: commands and frames to the card, and messages from it. [doc:drivers#16] (16.3)
 package iwm
 
 import "base:intrinsics"

@@ -9,13 +9,13 @@ import "kernel:thread"
 // may lose data that was never flushed.
 
 @(private)
-STOP_MS_LEAST :: 1_000 // for a controller that reports no RTD3E. NVMe Base 2.4, 3.6.1
+STOP_MS_LEAST :: 1_000 // for a controller that reports no RTD3E. [spec:nvme-base-2.4#3.6.1]
 @(private)
 STOP_MS_MOST  :: 10_000 // our choice
 @(private)
 DRAIN_MS      :: 2_000 // our choice: for commands in flight
 
-// No disk can be used after this. NVMe Base 2.4, 3.6.1
+// No disk can be used after this. [spec:nvme-base-2.4#3.6.1]
 stop :: proc "contextless" () {
 	for &c in g_ctrls[:g_count] {
 		intrinsics.atomic_store(&c.stopping, true)

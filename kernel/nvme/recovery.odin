@@ -7,7 +7,7 @@ import "kernel:pci"
 import "kernel:thread"
 
 // Recovery from a command timeout. The controller may still write to the buffers of commands in flight, so it is disabled
-// before any thread gets its buffer back, and then restarted. NVMe Base 2.4, 3.7.2; Drivers 8.4
+// before any thread gets its buffer back, and then restarted. [spec:nvme-base-2.4#3.7.2]; [doc:drivers#8] (8.4)
 
 @(private)
 RESETS_MOST :: 3 // our choice: in a row, without a successful command

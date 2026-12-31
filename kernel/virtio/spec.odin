@@ -1,7 +1,7 @@
 #+private
 package virtio
 
-// Structures and registers of Virtio 1.2.
+// Structures and registers of [spec:virtio-1.2].
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1180001
 VENDOR :: 0x1AF4

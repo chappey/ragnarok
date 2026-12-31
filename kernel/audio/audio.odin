@@ -2,6 +2,7 @@
 Audio output: a ring of 48 kHz 16-bit stereo frames that a program fills and one driver reads. For the
 driver: open, wait_readable, read, close. For the rest of the kernel: ring. Drivers 9
 */
+// [doc:drivers#9]
 package audio
 
 import "base:intrinsics"
@@ -9,7 +10,7 @@ import "kernel:memory"
 import "kernel:thread"
 import "lib:ipc"
 
-Frame :: ipc.Frame // Drivers 9.1
+Frame :: ipc.Frame // [doc:drivers#9] (9.1)
 
 @(private)
 g_ring: ^ipc.Audio_Ring // nil without an output

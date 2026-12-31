@@ -5,7 +5,7 @@ import "kernel:memory"
 import "kernel:thread"
 import "lib:sys"
 
-// The system calls. Arguments are untrusted: a bad one returns an error and changes nothing. Kernel ABI 4
+// The system calls. Arguments are untrusted: a bad one returns an error and changes nothing. [doc:abi#4]
 
 Error :: sys.Error
 
@@ -59,7 +59,7 @@ event_raise :: proc "contextless" (t: ^Task, handle: u64) -> Error {
 	return .None
 }
 
-// Waits for events and tasks. A task counts as raised once it has ended. Kernel ABI 3.4
+// Waits for events and tasks. A task counts as raised once it has ended. [doc:abi#3] (3.4)
 @(private)
 event_wait :: proc "contextless" (t: ^Task, list, count, deadline_us: u64) -> i64 {
 	if count > thread.WAITS_MOST || (count == 0 && deadline_us == 0) || list % size_of(u32) != 0 {
@@ -104,7 +104,7 @@ wait_handles_lookup :: proc "contextless" (t: ^Task, handles: []u32, events: []^
 }
 
 // The region never gets the Execute right: only create maps code, from an image it has checked.
-// Kernel ABI 3.3, Security 4.1
+// [doc:abi#3] (3.3), [doc:security#4] (4.1)
 @(private)
 region_new :: proc "contextless" (t: ^Task, pages: u64) -> i64 {
 	r, error := region_create(t, pages)

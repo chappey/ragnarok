@@ -2,7 +2,7 @@ package dsa
 
 import "base:intrinsics"
 
-// A lock-free queue for one producer and one consumer, which may be on different cores. Foundations 5
+// A lock-free queue for one producer and one consumer, which may be on different cores. [doc:foundations#5]
 
 Ring :: struct($T: typeid) {
 	items: []T, // the length is a power of two

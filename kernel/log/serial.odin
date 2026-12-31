@@ -25,6 +25,7 @@ Detects and configures the port, by a byte sent in loopback mode. PC16550D, 8.1 
 Interrupts stay off throughout: the firmware still runs, and one with a console on this port polls it from its timer
 interrupt, which would take the test byte.
 */
+// [spec:uart-16550#p15] (8.1), [spec:uart-16550#p18] (8.8)
 serial_init :: proc "contextless" () {
 	interrupts := arch.interrupts_off()
 	defer if interrupts {
@@ -62,7 +63,7 @@ serial_wait :: proc "contextless" (status: u8) -> bool {
 	}
 }
 
-// Enables the interrupt for received data, on line 4. PC16550D, 8.7
+// Enables the interrupt for received data, on line 4. [spec:uart-16550#p18] (8.7)
 serial_interrupts_on :: proc "contextless" () {
 	arch.outb(COM1 + 1, 0x01)
 }

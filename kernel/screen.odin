@@ -10,7 +10,7 @@ import "kernel:virtio_gpu"
 import "lib:ipc"
 
 // The screen as programs see it: pixels, and a page that says which parts changed. virtio-gpu is told of every
-// frame; without it, the pixels are the firmware's framebuffer. Kernel ABI 6.3, Drivers 4
+// frame; without it, the pixels are the firmware's framebuffer. [doc:abi#6] (6.3), [doc:drivers#4]
 
 SCREEN_PIXELS_MOST :: 3840 * 2160 // our choice
 GPU_DATA_MOST :: 40 << 20 // our choice: a frame of SCREEN_PIXELS_MOST and the commands sent with it

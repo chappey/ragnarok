@@ -137,7 +137,7 @@ vectors_free :: proc "contextless" () -> int {
 // number and which line_close masks again.
 line_route :: proc "contextless" (line: u16, vector: u8, shared := false) -> bool {
 	// Unless overridden, an ISA IRQ keeps its number and is active high and edge-triggered. The SCI is active low and
-	// level-triggered. ACPI 6.6, table 5.9 (SCI_INT)
+	// level-triggered. [spec:acpi-6.6#p183] (table 5.9) (SCI_INT)
 	// https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#interrupt-source-override-structure
 	global, flags := u32(line), u16(0)
 	table := acpi.g_madt
@@ -175,7 +175,7 @@ line_route :: proc "contextless" (line: u16, vector: u8, shared := false) -> boo
 		pin := IOAPIC_PINS + 2 * (global - io.first)
 		ioapic_write(io, pin, IOAPIC_MASKED)
 		ioapic_write(io, pin + 1, arch.apic_id() << 24)
-		ioapic_write(io, pin, entry) // 82093AA, 3.2.4
+		ioapic_write(io, pin, entry) // [spec:ioapic#p11] (3.2.4)
 		if shared {
 			g_shared, g_shared_pin = io, pin
 		}
@@ -195,7 +195,7 @@ line_close :: proc "contextless" () {
 
 // Returns the MSI address and data for a vector on a core: edge-triggered, fixed delivery. The core is an
 // index into g_cores, and its APIC ID must fit in 8 bits.
-// Intel SDM vol. 3, 13.11.1 and 13.11.2
+// [spec:intel-sdm#p3605] (vol. 3, 13.11.1) and [spec:intel-sdm#p3606] (vol. 3, 13.11.2)
 msi_compose :: proc "contextless" (vector: u8, core: u32) -> (address: u64, data: u32) {
 	return 0xFEE0_0000 | u64(g_cores[core] & 0xFF) << 12, u32(vector)
 }
@@ -203,7 +203,7 @@ msi_compose :: proc "contextless" (vector: u8, core: u32) -> (address: u64, data
 @(export, link_name="interrupt_handler")
 interrupt_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	g_counts[arch.core().index][f.vector] += 1
-	if f.vector == u64(arch.VECTOR_SPURIOUS) { // AMD64 APM vol. 2, 16.4.7
+	if f.vector == u64(arch.VECTOR_SPURIOUS) { // [spec:amd64-apm#p1134] (vol. 2, 16.4.7)
 		return
 	}
 	arch.apic_eoi() // before the handler, which may switch threads

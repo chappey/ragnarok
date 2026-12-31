@@ -5,6 +5,7 @@ the disk. Nothing here has a checksum, so every number is checked against the si
 The Master Boot Record is as in Microsoft's "How Basic Disks and Volumes Work":
 https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2003/cc739412(v=ws.10)
 */
+// [doc:drivers#5] (5.7)
 package mbr
 
 import "base:intrinsics"

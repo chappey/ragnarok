@@ -245,7 +245,7 @@ arch_load_idt:
     ret
 
 ; One stub per vector. Those without an error code push 0, so every frame has the same shape.
-; AMD64 APM vol. 2, 8.2 (which vectors have one) and 8.9.3
+; [spec:amd64-apm#p709] (vol. 2, 8.2) (which vectors have one) and [spec:amd64-apm#p746] (vol. 2, 8.9.3)
 align 16
 isr_stubs:
 %assign vector 0
@@ -362,7 +362,7 @@ arch_program_enter:
 
 ; Where SYSCALL arrives, with interrupts off: the number in eax, up to three arguments in r10, rdx and r8.
 ; The stack is still the program's. Returns the result in rax and zeroes the other volatile registers.
-; AMD64 APM vol. 2, 6.1.1
+; [spec:amd64-apm#p638] (vol. 2, 6.1.1)
 global arch_syscall_entry
 arch_syscall_entry:
     swapgs
@@ -424,7 +424,7 @@ arch_mfence:
     ret
 
 ; Makes earlier stores visible before a WRMSR to the x2APIC, which does not serialize. MFENCE alone is
-; enough on AMD (APM vol. 2, 16.11.2), but not on Intel (SDM vol. 3, 13.12.3)
+; enough on AMD ([spec:amd64-apm#p1153] (vol. 2, 16.11.2)), but not on Intel ([spec:intel-sdm#p3611] (vol. 3, 13.12.3))
 global arch_msr_fence
 arch_msr_fence:
     mfence
@@ -464,7 +464,7 @@ arch_trap:
     ud2
 
 ; Startup code of the other cores, copied to a page below 1 MiB. Everything that depends on the address
-; is in Start_Data, on the next page. AMD64 APM vol. 2, 14.6.1
+; is in Start_Data, on the next page. [spec:amd64-apm#p974] (vol. 2, 14.6.1)
 bits 16
 start_16:
     cli

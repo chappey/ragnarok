@@ -1,6 +1,6 @@
 #+private
 // The requests of the net service: scan, join and leave. The driver supports one network, so all IDs for the firmware
-// are 0. Drivers 16.4
+// are 0. [doc:drivers#16] (16.4)
 package iwm
 
 import "base:intrinsics"

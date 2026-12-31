@@ -4,11 +4,11 @@ import "kernel:arch"
 import "kernel:interrupt"
 
 // A binary signal that stays raised until a wait consumes it, so a raise before the wait is not lost.
-// Check the state, wait, check again. Foundations 11.3
+// Check the state, wait, check again. [doc:foundations#11] (11.3)
 Event :: struct {
 	raised:       bool,
 	stays_raised: bool, // no wait consumes it, and raise wakes every waiter
-	refs:         u32, // handles and waits of programs. Kernel ABI 2.2
+	refs:         u32, // handles and waits of programs. [doc:abi#2] (2.2)
 	first, last:  u32, // its waits, as indices into g_waits; 0 is none
 }
 
@@ -114,7 +114,7 @@ sleep_ms :: proc "contextless" (ms: u64) {
 	block(nil, end)
 }
 
-// A lock that may be held while its owner waits, unlike a spinlock. Foundations 11.4
+// A lock that may be held while its owner waits, unlike a spinlock. [doc:foundations#11] (11.4)
 Mutex :: struct {
 	taken:    bool,
 	handoffs: u32, // waiters at the front that lost the race once; unlock hands them the mutex
