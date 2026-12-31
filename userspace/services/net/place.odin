@@ -3,7 +3,7 @@ package net
 /*
 Whether an address is on the internet, at home, or neither. Scripts of a page run on this machine, so they could reach the
 router and other hosts at home. So a program can restrict a request to public addresses, and learns whether an answer
-came from home. Services 4.27, Security 3.34
+came from home. [doc:services/04-net#4] (4.27), [doc:security#3] (3.34)
 */
 
 Place :: enum u8 {

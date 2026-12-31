@@ -1,5 +1,5 @@
 /*
-Minesweeper. Services 34
+Minesweeper. [doc:services/34-mines#34]
 
   mines.odin   the window, the keys and the mouse
   rules.odin   the game

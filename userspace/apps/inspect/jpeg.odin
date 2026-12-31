@@ -189,7 +189,7 @@ jpeg_part_step :: proc "contextless" (index: u32) {
 	}
 }
 
-// JFIF 1.02, "JPEG File Interchange Format Specification"
+// [spec:jfif-1.02], "JPEG File Interchange Format Specification"
 @(private="file", rodata)
 g_jfif := [?]Field {
 	{"Identifier", 5, .Characters, .None},

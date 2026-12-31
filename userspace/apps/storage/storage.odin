@@ -1,5 +1,5 @@
 /*
-What takes the space on a disk: every folder with all that is in it, the largest first. Services 45
+What takes the space on a disk: every folder with all that is in it, the largest first. [doc:services/45-storage#45]
 
   tree.odin   the table of folders and their sums    scan.odin  fills it from the disk
   kind.odin   what files are for, and the largest    tiles.odin  a map of all that as rectangles

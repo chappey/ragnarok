@@ -7,7 +7,7 @@ import "lib:net/url"
 Certificates that a server should have sent and did not. Its own says where that of its issuer is. That is fetched
 without TLS, so anybody on the way can answer. What comes only counts if it has signed the one below it, whether it was
 fetched now or kept from before. So where it came from says nothing, and nobody can put a false one in its place.
-https://www.rfc-editor.org/rfc/rfc5280.html#section-4.2.2.1. Services 10.10
+[spec:rfc-5280#4.2.2.1]. [doc:services/10-tls#10] (10.10)
 */
 
 ISSUERS           :: 8 // our choice: servers that need this are few

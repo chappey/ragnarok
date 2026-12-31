@@ -5,7 +5,7 @@ import "lib:ipc"
 
 /*
 GIFs that move. Each frame is drawn over those before it, so what is needed for that stays in memory for as long as the
-picture is in sight, up to half of what a picture may take while it is unpacked. Services 65.27
+picture is in sight, up to half of what a picture may take while it is unpacked. [doc:services/65-browse#65] (65.27)
 */
 
 @(private = "file")

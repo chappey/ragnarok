@@ -1,6 +1,6 @@
 /*
 The service of an exFAT volume, after Microsoft's specification: it reads for many clients, and
-writes one whole file at a time. Services 3
+writes one whole file at a time. [doc:services/03-file-systems#3]
 */
 package exfat
 

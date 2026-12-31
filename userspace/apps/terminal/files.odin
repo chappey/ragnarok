@@ -5,7 +5,8 @@ import "lib:ipc"
 import "lib:strconv"
 import "lib:system/registry"
 
-// Files, by way of the services of their volumes. Their responses are not trusted either. Services 3
+// Files, by way of the services of their volumes. Their responses are not trusted either.
+// [doc:services/03-file-systems#3]
 
 CAT_BYTES_MOST :: 64 * 1024 // our choice: more than anybody reads on the screen
 
@@ -258,7 +259,7 @@ files_copy :: proc "contextless" (args: []string, move: bool) {
 }
 
 // Removes what was copied, but only if it is that still: any program can save there at any time, and nobody has a copy of
-// that. Services 3.9
+// that. [doc:services/03-file-systems#3] (3.9)
 source_remove :: proc "contextless" (from: ^Walk) -> bool {
 	#partial switch error := change(&from.path, .Reopen); error {
 	case .None:     return check_status(change(&from.path, .Remove), walk_name(from))

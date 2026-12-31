@@ -1,11 +1,11 @@
 package net
 
 // What TCP does when segments are lost, both ways: selective acknowledgments, RFC 2018, and which data goes out again,
-// RFC 6675, or RFC 6582 for a host that does not know them. Services 4.32
+// RFC 6675, or RFC 6582 for a host that does not know them. [doc:services/04-net#4] (4.32)
 
 RANGES       :: 32 // our choice: chunks that came too early, or that the other side has beyond a hole
 SACK_BLOCKS  :: 4 // https://www.rfc-editor.org/rfc/rfc2018.html#section-3
-REPEATS_LOST :: 3 // DupThresh, https://www.rfc-editor.org/rfc/rfc5681.html#section-3.2
+REPEATS_LOST :: 3 // DupThresh, [spec:rfc-5681#3.2]
 
 // The sequence numbers from `from` up to but not `to`. Empty if both are equal.
 Range :: struct {
@@ -197,7 +197,7 @@ repeated :: proc "contextless" (c: ^Connection) {
 	c.repeats += 1
 	if c.recovering {
 		if !c.sacks {
-			c.congestion = min(c.congestion + c.mss, OUT_BYTES) // https://www.rfc-editor.org/rfc/rfc5681.html#section-3.2, 4
+			c.congestion = min(c.congestion + c.mss, OUT_BYTES) // [spec:rfc-5681#3.2], 4
 		}
 		return
 	}

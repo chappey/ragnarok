@@ -21,7 +21,7 @@ names in a folder or an archive. It is only made when the picked entry has staye
 is given up when it does not any more; a picture is finished, but the list goes on moving meanwhile.
 
 This reads files that come from anywhere, in a program that holds all volumes. So all of them have bounds here, and
-nothing is decoded that is not on show. Services 23.18, Security 3.12
+nothing is decoded that is not on show. [doc:services/23-files#23] (23.18), [doc:security#3] (3.12)
 */
 
 // Our choices

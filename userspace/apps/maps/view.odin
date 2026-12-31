@@ -285,7 +285,7 @@ credit_text :: proc "contextless" () -> string {
 	return STREAM_CREDIT if g_streams else ""
 }
 
-// At the left, as the raven of the guide sits at the right, and this has to be seen. Services 51.10
+// At the left, as the raven of the guide sits at the right, and this has to be seen. [doc:services/51-maps#51] (51.10)
 attribution_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	g_credit = {}
 	text := credit_text()

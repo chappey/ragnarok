@@ -7,7 +7,7 @@ import "lib:strconv"
 import "lib:sys"
 
 // Requests of programs. A program's name and origin count for nothing: it can delegate what it holds
-// itself, and nothing else. Security 3
+// itself, and nothing else. [doc:security#3]
 
 FILES_MOST :: 16 // our choice: files and folders passed to one program at its start
 
@@ -61,7 +61,7 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 		return r.error
 	case .Run:
 		return run(number, r) if .Launch in p.grants else .Refused
-	case .App: // Security 3.8
+	case .App: // [doc:security#3] (3.8)
 		if p.kind != .Wm || id > u32(max(ipc.App)) {
 			return .Refused
 		}
@@ -139,7 +139,7 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 		at := 0
 		word, _ := ipc.word_next(path[:copy(path[:], r.text[:min(intrinsics.volatile_load(&r.text_count), len(path))])], &at)
 		return backdrop_set(word)
-	case .Font: // for any program, read-only. Security 3.17
+	case .Font: // for any program, read-only. [doc:security#3] (3.17)
 		if id > u32(max(ipc.Font_Name)) {
 			return .Refused
 		}
@@ -164,7 +164,7 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 			return .Refused
 		}
 		return .None if message_push_optional(g_wm, &{kind = .Leave, id = id}) else .Full
-	case .Update: // Security 3.25
+	case .Update: // [doc:security#3] (3.25)
 		if p.kind not_in BRIDGES || id > 2 {
 			return .Refused
 		}
@@ -191,7 +191,8 @@ GIVEN_MOST :: 2 * ipc.DROPS_MOST
 
 // Gives files to a running program, after the user dropped them on its window or picked them in the chooser. The
 // window manager vouches for the user and the target. The source program names the files, and can only name what it
-// holds itself. A file need not exist: the target can then create it, and nothing beside it. Security 3.19, 3.32
+// holds itself. A file need not exist: the target can then create it, and nothing beside it.
+// [doc:security#3] (3.19, 3.32)
 files_delegate :: proc "contextless" (r: ^ipc.Request, how: ipc.Given) -> ipc.Fs_Error {
 	from, to := -1, -1
 	for link in g_links {
@@ -246,7 +247,7 @@ App :: struct {
 	overlay: bool, // its window is centred above the tiles
 	corner:  bool, // its window is in the corner above the tiles; it can write the settings
 	shows:   string, // one file on the system volume, read-only
-	cells:   [2]u16, // the size of a floating window, in characters. Services 5.18
+	cells:   [2]u16, // the size of a floating window, in characters. [doc:services/05-wm#5] (5.18)
 	finds:   bool, // also the whole first writable volume, to search it
 	keeps:   string, // its folder on the first writable volume
 	screen:  bool, // no window: gets a screenshot
@@ -258,8 +259,8 @@ App :: struct {
 	chooses: bool, // writes the settings, with chooser_connect
 }
 
-READ_STATE_FILE :: "read_state.ini" // `read` finds it by this name. Services 50.17
-SCORES_FILE     :: "scores.ini" // shared by the games. Services 35.8
+READ_STATE_FILE :: "read_state.ini" // `read` finds it by this name. [doc:services/50-read#50] (50.17)
+SCORES_FILE     :: "scores.ini" // shared by the games. [doc:services/35-tetris#35] (35.8)
 
 @(rodata)
 APPS := [ipc.App]App {
@@ -412,7 +413,7 @@ first_link :: proc "contextless" (number: int, file: string, writable: bool) -> 
 }
 
 // For `settings`: the settings file, the wallpapers, the master volume, and the status of the network.
-// Security 3.8
+// [doc:security#3] (3.8)
 chooser_connect :: proc "contextless" (number: int) -> bool {
 	p := &g_programs[number]
 	p.told = true
@@ -437,7 +438,7 @@ chooser_connect :: proc "contextless" (number: int) -> bool {
 }
 
 // For `browse`: the network, its bookmarks, cookies, history and site data, which no other app gets,
-// the settings file, and the welcome page read-only. Security 3.22
+// the settings file, and the welcome page read-only. [doc:security#3] (3.22)
 browser_connect :: proc "contextless" (number: int) -> bool {
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
@@ -461,7 +462,7 @@ system_link :: proc "contextless" (number: int, file: string) -> bool {
 }
 
 // For `record`: the screen, all sound, the settings file, and a second connection to its folder, as it
-// writes two files at once. That one can also ask for the free space. Security 3.18
+// writes two files at once. That one can also ask for the free space. [doc:security#3] (3.18)
 recorder_connect :: proc "contextless" (number: int, folder: string) -> bool {
 	return first_link(number, ipc.SETTINGS_FILE, writable = true) &&
 	       keeping_connect(number, folder, room = true) &&
@@ -482,7 +483,7 @@ keeping_connect :: proc "contextless" (number: int, folder: string, room := fals
 
 // -- Programs that other programs start --
 
-// What a program can delegate. Security 3.4
+// What a program can delegate. [doc:security#3] (3.4)
 flags_held :: proc "contextless" (number: int) -> ipc.Run_Flags {
 	held := g_programs[number].grants - NEVER_PASSED + {.Pipes, .Read_Only} // these give nothing beyond the caller
 	for &link in g_links {
@@ -571,7 +572,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		// These get the clipboard by name, as `browse` and `bridge` start them without holding it.
 		grants += {.Clipboard} if name == "edit" || name == "view" || name == "read" || name == "browse" || name == "sheet" else {}
 		image = image_named(name)
-		recalls = name == "read" // only it gets the file with the reading positions. Security 3.28
+		recalls = name == "read" // only it gets the file with the reading positions. [doc:security#3] (3.28)
 	}
 	if image == 0 {
 		return -1, g_start_error
@@ -654,7 +655,7 @@ stage_connect :: proc "contextless" (number: int, delegations: []Delegation, fla
 /*
 Resolves "<mark><connection id>:<path below it>" of a caller. The id only counts for the caller's own
 connections. The path is appended to the root of that connection and cannot contain "..", so it never
-leads out of it. Security 3.3
+leads out of it. [doc:security#3] (3.3)
 */
 delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) -> (found: Delegation, error: ipc.Fs_Error) {
 	id, digits := strconv.read_u64(word[1:])
@@ -684,7 +685,7 @@ delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) ->
 	return {}, .Refused
 }
 
-// Sends a request to the kernel and waits for the response. Kernel ABI 6.4
+// Sends a request to the kernel and waits for the response. [doc:abi#6] (6.4)
 kernel_request :: proc "contextless" (op: ipc.System_Op) -> bool {
 	s.op = op
 	intrinsics.atomic_store(&s.turn, .Requested)

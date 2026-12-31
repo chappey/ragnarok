@@ -1,6 +1,6 @@
 /*
 A music studio in one window: notes are written into patterns, row by row on 16 tracks, and the patterns are put in an order.
-lib:media/song has the song and plays it with lib:media/synth. Services 89
+lib:media/song has the song and plays it with lib:media/synth. [doc:services/89-tracker#89]
 
   tracker.odin    the window, the keys, and what is asked before something is lost
   edit.odin       the cursor, writing into a pattern and into the order, changing a sound, undo

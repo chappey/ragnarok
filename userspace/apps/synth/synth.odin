@@ -1,6 +1,6 @@
 /*
 An instrument to play with the keys of the computer: 14 sounds to begin with, all that makes them up to turn, and phrases that
-repeat while one plays over them. lib:media/synth makes the sound. Services 83
+repeat while one plays over them. lib:media/synth makes the sound. [doc:services/83-synth#83]
 
   synth.odin  the window, the keys, and what is asked before something is lost
   piano.odin  from keys to notes, chords and arpeggios

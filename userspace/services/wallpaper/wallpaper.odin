@@ -1,6 +1,6 @@
 /*
 Puts one picture, PNG, JPEG, GIF or SVG, behind the windows, and ends. It has that file, memory for a picture as large as
-the screen, and nothing else: whatever a bad file does to it stays here. Services 17
+the screen, and nothing else: whatever a bad file does to it stays here. [doc:services/17-image#17]
 */
 package wallpaper
 

@@ -11,8 +11,8 @@ import "lib:web/dom"
 /*
 What the scripts of the page ask servers for, with `fetch` and XMLHttpRequest, and the files of <audio> and <video>. Each is a resource like the parts of a page,
 but nothing else ever finds it, and it goes as soon as the script has the answer. `fetch` has that as soon as its head is
-there, and gets the body in pieces while it reads. What no script waits for stays here until all of it has come. Services
-65.34, Security 3.22
+there, and gets the body in pieces while it reads. What no script waits for stays here until all of it has come.
+[doc:services/65-browse#65] (65.34), [doc:security#3] (3.22)
 
 - Another server than that of the page has to allow what no form could send before it is asked for, and has to say that the
   page may see the answer. Of the fields of an answer the script sees only those that the server names.

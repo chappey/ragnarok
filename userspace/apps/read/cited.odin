@@ -12,7 +12,7 @@ import "lib:ui/app"
 /*
 Our own documents cite each other, as in "Services 22.13", and here that becomes a link. A document is one of ours if it has
 the name of one, and only sections that it really has are links in it. Those to the others are there if they are in the
-folder that we were given; without a folder nothing else can be opened. Services 50.21
+folder that we were given; without a folder nothing else can be opened. [doc:services/50-read#50] (50.21)
 */
 
 SECTIONS_MOST :: 4096 // our choice. The longest document has 1400

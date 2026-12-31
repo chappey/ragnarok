@@ -9,7 +9,7 @@ import "lib:ui/app"
 /*
 Tiles from the server of OpenStreetMap, as its policy asks: only those in sight, few at a time, with a name that says who
 asks, and asked for again only once the server's own time for them is over.
-https://operations.osmfoundation.org/policies/tiles/ and Services 51.15
+https://operations.osmfoundation.org/policies/tiles/ and [doc:services/51-maps#51] (51.15)
 */
 
 STREAM_URL        :: "https://tile.openstreetmap.org/"
@@ -210,7 +210,7 @@ fetch_begin :: proc "contextless" (f: ^Fetch, tile: Tile, now: u64) {
 	count += len(tile_path(url[count:], tile))
 	fields: [256]u8
 	used := copy(fields[:], "User-Agent: " + STREAM_AGENT + "\r\nAccept: image/png\r\n")
-	// https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.2: only if there still is the picture that it is about
+	// [spec:rfc-9110#13.1.2]: only if there still is the picture that it is about
 	i, slot := store_find(tile), cache_find(&g_cache, tile)
 	if i >= 0 && slot >= 0 && g_cache.slots[slot].is_old && g_records[i].tag.count > 0 {
 		used += copy(fields[used:], "If-None-Match: ")
@@ -266,7 +266,7 @@ answer_take :: proc "contextless" (f: ^Fetch) -> (news: bool) {
 // False if there is no picture to come.
 @(private = "file")
 head_take :: proc "contextless" (f: ^Fetch, head: string, status: u32) -> bool {
-	switch status { // https://www.rfc-editor.org/rfc/rfc9110.html#section-15
+	switch status { // [spec:rfc-9110#15]
 	case 200:
 	case 304: f.unchanged = true
 	case 404, 410:

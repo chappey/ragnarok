@@ -2,14 +2,14 @@ package net
 
 import "base:intrinsics"
 
-// IPv4 addresses are stored as IPv4-mapped IPv6 addresses, https://www.rfc-editor.org/rfc/rfc4291.html#section-2.5.5.2
+// IPv4 addresses are stored as IPv4-mapped IPv6 addresses, [spec:rfc-4291#2.5.5.2]
 Address :: [16]u8
 
-HOPS :: 64 // https://www.rfc-editor.org/rfc/rfc1122.html, 3.2.1.7, leaves the number to us
+HOPS :: 64 // [spec:rfc-1122#3.2.1.7], leaves the number to us
 
 BROADCAST :: [4]u8{255, 255, 255, 255}
 
-// The lease from DHCP, RFC 2131
+// The lease from DHCP, [spec:rfc-2131]
 V4 :: struct {
 	address: [4]u8, // 0: none
 	mask:    [4]u8,
@@ -77,7 +77,7 @@ packet_begin_from :: proc "contextless" (p: ^Packet, from, to: Address, mac: [6]
 		p.body = p.frame[ETHERNET_BYTES + size_of(Ipv4):]
 		(^Ipv4)(raw_data(p.frame[ETHERNET_BYTES:]))^ = {
 			version_words = 0x45,
-			id            = u16be(random()), // a router may fragment it, https://www.rfc-editor.org/rfc/rfc6864.html#section-4
+			id            = u16be(random()), // a router may fragment it, [spec:rfc-6864#4]
 			hops          = hops,
 			protocol      = protocol,
 			from          = v4_of(from),
@@ -107,7 +107,7 @@ packet_send :: proc "contextless" (p: ^Packet, length: int) {
 	field := (^u16be)(raw_data(body[at:][:2]))
 	field^ = 0
 	sum := transport_checksum(p.from, p.to, p.protocol, body)
-	field^ = 0xFFFF if sum == 0 && p.protocol == PROTOCOL_UDP else sum // RFC 768: 0 would mean none
+	field^ = 0xFFFF if sum == 0 && p.protocol == PROTOCOL_UDP else sum // [spec:rfc-768]: 0 would mean none
 	if is_v4(p.to) {
 		header := (^Ipv4)(raw_data(p.frame[ETHERNET_BYTES:]))
 		header.length = u16be(size_of(Ipv4) + length)
@@ -118,7 +118,7 @@ packet_send :: proc "contextless" (p: ^Packet, length: int) {
 	frame_send(len(p.frame) - len(p.body) + length)
 }
 
-// https://www.rfc-editor.org/rfc/rfc1071.html#section-1
+// [spec:rfc-1071#1]
 checksum_add :: proc "contextless" (sum: u64, bytes: []u8) -> u64 {
 	sum, rest := sum, bytes
 	for len(rest) >= 4 {
@@ -139,7 +139,7 @@ checksum_end :: proc "contextless" (sum: u64) -> u16be {
 	return u16be(~u16(sum))
 }
 
-// Includes the pseudo header, https://www.rfc-editor.org/rfc/rfc8200.html#section-8.1. RFC 768 and RFC 9293 define the
+// Includes the pseudo header, [spec:rfc-8200#8.1]. [spec:rfc-768] and [spec:rfc-9293] define the
 // same one for IPv4, without the mapped prefix. ICMP for IPv4 has none.
 transport_checksum :: proc "contextless" (from, to: Address, protocol: u8, body: []u8) -> u16be {
 	sum := checksum_add(0, body)
@@ -151,7 +151,7 @@ transport_checksum :: proc "contextless" (from, to: Address, protocol: u8, body:
 	return checksum_end(sum)
 }
 
-// https://www.rfc-editor.org/rfc/rfc1122.html, 3.2.1. Fragments are dropped: nothing we ask for comes in them.
+// [spec:rfc-1122#3.2.1]. Fragments are dropped: nothing we ask for comes in them.
 ipv4_in :: proc "contextless" (packet: []u8) {
 	if len(packet) < size_of(Ipv4) {
 		return
@@ -218,7 +218,7 @@ Icmp_Types :: struct {
 	request, reply, unreachable, exceeded: u8,
 }
 
-// https://www.rfc-editor.org/rfc/rfc1122.html, 3.2.2; https://www.rfc-editor.org/rfc/rfc4443.html
+// [spec:rfc-1122#3.2.2]; [spec:rfc-4443]
 icmp_in :: proc "contextless" (from, to: Address, body: []u8, types: Icmp_Types, from_link: bool) {
 	header := (^Icmp)(raw_data(body))
 	switch header.type {

@@ -8,7 +8,8 @@ import "lib:ui"
 import "lib:ui/keys"
 import "lib:ui/theme"
 
-// The mode with graphs: a line for the picked function, all of them as buttons, and the picture. Services 43
+// The mode with graphs: a line for the picked function, all of them as buttons, and the picture.
+// [doc:services/43-calc#43]
 
 // Our choices
 DRAW_US      :: u64(12_000) // for working out columns between two pictures

@@ -6,7 +6,7 @@ import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 
-// Taking entries to other windows by the mouse, and what others let go here. Services 5.21
+// Taking entries to other windows by the mouse, and what others let go here. [doc:services/05-wm#5] (5.21)
 
 DRAG_LEAST :: 6 // our choice: pixels from where the button went down
 

@@ -7,7 +7,7 @@ import "lib:strings"
 /*
 Functions of x: what is typed becomes a text for lib:document/formulas, in which `ans` is the x, and that is worked out once for each
 column of pixels. Columns are numbered from where x is 0, so those that are known stay as the picture moves. It knows
-nothing of a window. Services 43
+nothing of a window. [doc:services/43-calc#43]
 */
 
 FUNCTIONS_MOST :: 6 // our choice, as is the next one

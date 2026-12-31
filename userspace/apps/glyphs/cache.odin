@@ -8,7 +8,7 @@ import "lib:ui/theme"
 /*
 The font that the characters are from, and the coverage of glyphs that were drawn, so that the pointer, the keys and the
 wheel move over them without a look at an outline. A Renderer keeps characters too, but some share one place there, all
-have one width, and marks and the preview have none. Services 48.7
+have one width, and marks and the preview have none. [doc:services/48-glyphs#48] (48.7)
 */
 
 Face :: enum u8 {

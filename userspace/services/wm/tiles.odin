@@ -79,7 +79,7 @@ node_replace :: proc "contextless" (from, to, workspace: int) {
 	}
 }
 
-// The size below which the picture of no window goes, if the screen allows. Services 5.3
+// The size below which the picture of no window goes, if the screen allows. [doc:services/05-wm#5] (5.3)
 window_least :: proc "contextless" () -> [2]int {
 	return {max(LEAST_COLUMNS * g_text.width, LEAST_WIDTH), max(LEAST_ROWS * g_text.height, LEAST_HEIGHT)}
 }

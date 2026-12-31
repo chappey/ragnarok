@@ -6,7 +6,7 @@ import "lib:sys"
 import "lib:system/manifest"
 
 // Volumes: each partition gets a file service of its own. init reads files only through these.
-// Services 2.4
+// [doc:services/02-init#2] (2.4)
 
 Volume :: struct {
 	state:     enum {
@@ -35,7 +35,7 @@ g_again_us: u64 // when to probe partitions again after a disk did not respond
 READY_US :: u64(20_000_000) // our choice: how long the services wait for the other volumes
 BROKEN_MOST :: 3 // our choice: tries for a volume that cannot be read
 BROKEN_US :: u64(5_000_000) // our choice: the pause between them
-CALL_US  :: u64(120_000_000) // our choice: for one response. A disk may take 30 s for a command. Drivers 8.4
+CALL_US  :: u64(120_000_000) // our choice: for one response. A disk may take 30 s for a command. [doc:drivers#8] (8.4)
 
 // Attaches new partitions, detaches those that are gone, and retries failed ones.
 volumes_update :: proc "contextless" () {
@@ -57,7 +57,7 @@ volumes_update :: proc "contextless" () {
 	// detached again, so that they cannot use up the channels.
 	for number in u32(0) ..< ipc.PARTITIONS_MOST {
 		p := intrinsics.volatile_load(&g_telemetry.partitions[number])
-		if g_boot < 0 && p.doubt == .No_Gpt { // the system always is on a GPT disk. Drivers 5.7
+		if g_boot < 0 && p.doubt == .No_Gpt { // the system always is on a GPT disk. [doc:drivers#5] (5.7)
 			continue
 		}
 		if p.block_size == 0 || volume_is_known(number) || (!g_began && g_boot < 0 && g_looked_at[number] == p.serial) {
@@ -165,7 +165,7 @@ volumes_pending :: proc "contextless" () -> bool {
 
 // The service of a volume ended before it was Ready, or could not start. `broken`: it could not read the disk or the
 // volume is damaged, rather than of another format. That may pass, so it is probed a few times before the user is told,
-// and until the system is found for as long as it takes. Services 2.4
+// and until the system is found for as long as it takes. [doc:services/02-init#2] (2.4)
 volume_start_failed :: proc "contextless" (number: int, broken := false) {
 	v := &g_volumes[number]
 	v.state = .Unread
@@ -286,7 +286,7 @@ volume_end :: proc "contextless" (number: int) {
 }
 
 // Like ipc.fs_call, but restarts the service itself if it ends, and stops one that does not respond in
-// time, so that it cannot block init. Security 1.2
+// time, so that it cannot block init. [doc:security#1] (1.2)
 volume_call :: proc "contextless" (number: int, op: ipc.Fs_Op, path := "") -> ipc.Fs_Error {
 	v := &g_volumes[number]
 	if v.state != .Ready || v.files.channel == nil {
@@ -356,7 +356,7 @@ pages_of :: proc "contextless" (bytes: u64) -> u64 {
 }
 
 // Loads a whole file into a new region. 0 if it cannot be read, or is on the system volume and fails its
-// signature check. The check is done on our private copy. Security 5.1
+// signature check. The check is done on our private copy. [doc:security#5] (5.1)
 file_load :: proc "contextless" (volume: int, path: string) -> (region: sys.Handle, size: u64) {
 	bytes: []u8
 	g_start_error = .Not_Found
@@ -397,7 +397,7 @@ folder_make :: proc "contextless" (volume: int, path: string) {
 /*
 Work for a volume in the background, one at a time: reading a whole file, or making a folder. A request that needs it is
 retried from the start after each event until the load is done. So a waiting request has no state here, and its program can
-end at any time. Services 2.12
+end at any time. [doc:services/02-init#2] (2.12)
 */
 Load :: struct {
 	state:      enum {
@@ -546,7 +546,7 @@ loads_discard :: proc "contextless" () {
 	}
 }
 
-// Loads the firmware of the wireless card, if the kernel asks for it. It has to be signed. Drivers 16.2
+// Loads the firmware of the wireless card, if the kernel asks for it. It has to be signed. [doc:drivers#16] (16.2)
 firmware_load :: proc "contextless" () {
 	if s.firmware == 0 {
 		return

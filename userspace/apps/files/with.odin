@@ -8,7 +8,7 @@ import "lib:ui/app"
 import "lib:ui/keys"
 import "lib:ui/theme"
 
-// Opening a file with another app than the usual one, once or from now on. Services 23.21
+// Opening a file with another app than the usual one, once or from now on. [doc:services/23-files#23] (23.21)
 
 WITH_MOST :: 24 // our choice
 

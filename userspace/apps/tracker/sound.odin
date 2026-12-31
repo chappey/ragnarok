@@ -6,8 +6,8 @@ import "lib:media/song"
 import "lib:media/synth"
 import "lib:ui/app"
 
-// What is heard: the song, and the notes that are being written. It is heard some 170 ms after it is made (Services 6.3), so
-// whatever shows the place in the song goes by `row_heard`.
+// What is heard: the song, and the notes that are being written. It is heard some 170 ms after it is made
+// ([doc:services/06-audio#6] (6.3)), so whatever shows the place in the song goes by `row_heard`.
 
 g_voices: synth.Synth
 g_player: song.Player

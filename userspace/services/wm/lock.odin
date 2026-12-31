@@ -15,7 +15,8 @@ import "lib:ui/theme"
 /*
 The lock: a dark screen with the time, over everything and also in pictures of the screen. Until it opens no key and no
 button goes anywhere else. It opens at a key, or with the passphrase that `settings.ini` has under [lock]. That is for
-somebody who comes by: the file is plain text on a disk that is plain text. Services 5.27, Security 5.2
+somebody who comes by: the file is plain text on a disk that is plain text. [doc:services/05-wm#5] (5.27),
+[doc:security#5] (5.2)
 
 It has to come up without any memory left. So the card is drawn into the pixels of the menus, which are there from the
 start and which no menu needs meanwhile, and without memory for the time that is left out.

@@ -6,7 +6,8 @@ import "lib:sys"
 
 /*
 Asks a program what its window shows, for the bridge, and passes the answer on. Only a Remote can ask, which init gives to
-the bridge alone, and only for what a screenshot could show at that moment. Security 3.33, Services 24.15
+the bridge alone, and only for what a screenshot could show at that moment. [doc:security#3] (3.33),
+[doc:services/24-bridge#24] (24.15)
 */
 
 @(private = "file")

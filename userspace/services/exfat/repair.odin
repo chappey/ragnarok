@@ -10,7 +10,7 @@ import "lib:text/utf16"
 /*
 Repairs what a check has found where nothing can be lost by it. It frees no cluster and overwrites no file.
 After each repair the whole volume is checked again, and only a check that finds nothing clears VolumeDirty.
-So it can be interrupted at any time and run again. Services 3.12
+So it can be interrupted at any time and run again. [doc:services/03-file-systems#3] (3.12)
 
   - A chain that goes on behind the end of its file ends there.
   - Lost clusters become files in a new folder. All of that is on the disk before the folder gets its name, in one step.

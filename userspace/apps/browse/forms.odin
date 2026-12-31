@@ -415,7 +415,7 @@ options_open :: proc "contextless" (node: html.Id) {
 	}
 }
 
-// The files that one can be chosen of: those in downloads/, as this program can read no others. Security 3.22
+// The files that one can be chosen of: those in downloads/, as this program can read no others. [doc:security#3] (3.22)
 @(private = "file")
 files_open :: proc "contextless" (node: html.Id) {
 	if g_saves == nil {

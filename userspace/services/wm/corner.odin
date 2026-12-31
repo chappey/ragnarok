@@ -9,7 +9,7 @@ import "lib:system/settings"
 /*
 The corner of the screen, where `guide` stands above the windows. It is none of them: it gets no keys, no tile and no
 place in any list, and a click on it takes the focus from nobody. What it leaves clear can be seen and clicked
-through. Services 75
+through. [doc:services/75-guide#75]
 */
 
 CORNER_AGAIN_US :: u64(3_000_000) // our choice: for one that was asked for to come
@@ -162,7 +162,7 @@ corner_follow :: proc "contextless" () {
 }
 
 // What the user does, as far as a guide needs it: the name of the program with the keys, and how often some things
-// were done. No title, no key and no text. Security 3.27
+// were done. No title, no key and no text. [doc:security#3] (3.27)
 @(private = "file")
 corner_tell :: proc "contextless" () {
 	for &w in g_windows {

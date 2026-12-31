@@ -11,7 +11,7 @@ import "lib:web/page"
 
 /*
 Following links without the mouse: each thing in sight that a click does something to gets a few letters, and typing them
-is that click. Services 65.19
+is that click. [doc:services/65-browse#65] (65.19)
 */
 
 HINTS_MOST  :: 1024 // our choice: things in sight

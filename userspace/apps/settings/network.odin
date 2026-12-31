@@ -11,7 +11,7 @@ import "lib:ui/keys"
 import "lib:ui/theme"
 
 // How this machine is connected, and who can drive it from elsewhere. `init` has the key and does what is said here.
-// Services 24.12, 40.8, Security 3.24
+// [doc:services/24-bridge#24] (24.12), [doc:services/40-settings#40] (40.8), [doc:security#3] (3.24)
 
 KEY_BYTES :: 32
 

@@ -8,7 +8,8 @@ import "lib:sys"
 import "lib:system/hardware"
 import "lib:ui/keys"
 
-// Keys and the mouse, as if somebody sat there, and what the machine says about itself. Services 24.11
+// Keys and the mouse, as if somebody sat there, and what the machine says about itself.
+// [doc:services/24-bridge#24] (24.11)
 
 TAKE_US      :: u64(5_000_000) // our choice: for the window manager to take what there is
 HOLD_MS_MOST :: 10_000 // our choice

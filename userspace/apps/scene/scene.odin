@@ -1,5 +1,5 @@
 /*
-Shows 3D models, and three scenes of its own that try out lib:draw/gpu. Services 78
+Shows 3D models, and three scenes of its own that try out lib:draw/gpu. [doc:services/78-scene#78]
 
   scene.odin     the window, the keys and the mouse, and what is written over the picture
   stage.odin     what is there to see, and how it is drawn

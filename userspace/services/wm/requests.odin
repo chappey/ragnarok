@@ -9,7 +9,7 @@ import "lib:system/settings"
 /*
 Requests to init, which go out one after another while everything here goes on. One can wait for a disk that hangs, so
 another may overtake it: we cancel the first and send it again later. init keeps nothing of it but what it is reading,
-so nothing is lost. Services 5.33
+so nothing is lost. [doc:services/05-wm#5] (5.33)
 */
 
 // Our choices

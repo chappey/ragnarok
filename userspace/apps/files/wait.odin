@@ -10,7 +10,8 @@ import "lib:ui/theme"
 /*
 A disk that fails can take two minutes for one request. Until then the window is drawn, says which volume it waits for, and
 can be closed, and whatever only reads can be given up. What the user types meanwhile is not kept, but for what leads
-elsewhere: it would be done to a list that nobody has seen yet. Services 3.14, 23.22
+elsewhere: it would be done to a list that nobody has seen yet. [doc:services/03-file-systems#3] (3.14),
+[doc:services/23-files#23] (23.22)
 */
 
 // Our choices

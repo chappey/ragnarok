@@ -1,5 +1,5 @@
 /*
-The mixer: it has the sound card's ring to itself, and adds up what all programs play. Services 6
+The mixer: it has the sound card's ring to itself, and adds up what all programs play. [doc:services/06-audio#6]
 */
 package audio
 

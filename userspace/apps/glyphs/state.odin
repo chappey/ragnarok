@@ -8,7 +8,7 @@ import "lib:ui/app"
 /*
 What stays after the window is closed: the characters that the user keeps, those that were copied last, and the font. All
 of it is in one file, and lasts as long as the window without that. Another window may write it too, so each change is
-made again to what is there by then. Services 48
+made again to what is there by then. [doc:services/48-glyphs#48]
 */
 
 STATE_FILE   :: "glyphs.ini" // at the top of the first volume that can be written

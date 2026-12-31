@@ -2,7 +2,7 @@ package net
 
 // The packet headers. All numbers are big endian.
 
-ETHERNET_BYTES :: 14 // https://www.rfc-editor.org/rfc/rfc894.html
+ETHERNET_BYTES :: 14 // [spec:rfc-894]
 Ethernet :: struct #packed {
 	to:   [6]u8,
 	from: [6]u8,
@@ -11,9 +11,9 @@ Ethernet :: struct #packed {
 #assert(size_of(Ethernet) == ETHERNET_BYTES)
 TYPE_IPV4 :: 0x0800
 TYPE_ARP  :: 0x0806
-TYPE_IPV6 :: 0x86DD // https://www.rfc-editor.org/rfc/rfc8200.html#section-3
+TYPE_IPV6 :: 0x86DD // [spec:rfc-8200#3]
 
-// https://www.rfc-editor.org/rfc/rfc826.html, for IPv4 on Ethernet
+// [spec:rfc-826], for IPv4 on Ethernet
 Arp :: struct #packed {
 	hardware:       u16be,
 	protocol:       u16be,
@@ -27,7 +27,7 @@ Arp :: struct #packed {
 }
 #assert(size_of(Arp) == 28)
 
-// https://www.rfc-editor.org/rfc/rfc791.html#section-3.1
+// [spec:rfc-791#3.1]
 Ipv4 :: struct #packed {
 	version_words: u8,
 	service:       u8,
@@ -42,7 +42,7 @@ Ipv4 :: struct #packed {
 }
 #assert(size_of(Ipv4) == 20)
 
-// https://www.rfc-editor.org/rfc/rfc8200.html#section-3
+// [spec:rfc-8200#3]
 Ipv6 :: struct #packed {
 	version_flow: u32be,
 	length:       u16be,
@@ -58,7 +58,7 @@ PROTOCOL_TCP    :: 6
 PROTOCOL_UDP    :: 17
 PROTOCOL_ICMPV6 :: 58
 
-// https://www.rfc-editor.org/rfc/rfc768.html
+// [spec:rfc-768]
 Udp :: struct #packed {
 	from:     u16be,
 	to:       u16be,
@@ -67,7 +67,7 @@ Udp :: struct #packed {
 }
 #assert(size_of(Udp) == 8)
 
-// An echo, https://www.rfc-editor.org/rfc/rfc792.html and https://www.rfc-editor.org/rfc/rfc4443.html#section-4.1
+// An echo, [spec:rfc-792] and [spec:rfc-4443#4.1]
 Icmp :: struct #packed {
 	type:     u8,
 	code:     u8,
@@ -77,7 +77,7 @@ Icmp :: struct #packed {
 }
 #assert(size_of(Icmp) == 8)
 
-// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.1
+// [spec:rfc-9293#3.1]
 Tcp :: struct #packed {
 	from:     u16be,
 	to:       u16be,
@@ -96,7 +96,7 @@ RST :: 0x04
 PSH :: 0x08
 ACK :: 0x10
 
-// https://www.rfc-editor.org/rfc/rfc2131.html#section-2, with the cookie of section 3
+// [spec:rfc-2131#2], with the cookie of section 3
 Dhcp :: struct #packed {
 	operation:      u8, // 1 to the server, 2 from it
 	hardware:       u8,
@@ -116,7 +116,7 @@ Dhcp :: struct #packed {
 }
 #assert(size_of(Dhcp) == 240)
 
-// https://www.rfc-editor.org/rfc/rfc4330.html#section-4. Times are in 1/2^32 seconds since 1900
+// [spec:rfc-4330#4]. Times are in 1/2^32 seconds since 1900
 Ntp :: struct #packed {
 	leap_version_mode: u8, // 2, 3 and 3 bits
 	stratum:           u8,
@@ -132,7 +132,7 @@ Ntp :: struct #packed {
 }
 #assert(size_of(Ntp) == 48)
 
-// https://www.rfc-editor.org/rfc/rfc1035.html#section-4.1.1
+// [spec:rfc-1035#4.1.1]
 Dns :: struct #packed {
 	id:          u16be,
 	flags:       u16be,

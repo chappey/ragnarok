@@ -2,7 +2,7 @@
 Puts a new system in place of the one that the machine started from. init gives it the folder with the new files, and
 the partition, if it is meant to write. What is not in the folder is as the system that runs has it, and is taken from
 there. It takes nothing, from either, that is not in the signed list, and writes the bytes that it has checked, so
-nobody can exchange anything in between. Services 73
+nobody can exchange anything in between. [doc:services/73-deploy#73]
 
   update.odin the signed list, and what is done with it
   source.odin where each file is read from

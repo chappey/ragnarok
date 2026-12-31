@@ -5,7 +5,7 @@ import "lib:ipc"
 import "lib:strings"
 
 // Where a file of the new system is read from: the folder that it was brought to, or, if it is not there, the system that
-// runs. Neither is trusted: whoever reads here compares the hash. Services 73.8
+// runs. Neither is trusted: whoever reads here compares the hash. [doc:services/73-deploy#73] (73.8)
 
 Source :: struct {
 	size, at:  u64,
@@ -63,7 +63,7 @@ staged_open :: proc "contextless" (path: string) -> (bytes: u64, error: ipc.Fs_E
 /*
 While we write, the volume has no service, so we read it ourselves, with the table that the replacer has in memory. It
 never gives a cluster that something leads to to a new file, so the old files are whole until it commits.
-Microsoft FAT 1.03, "FAT 32 Byte Directory Entry Structure" and "FAT Long Directory Entries"
+[spec:fat32-1.03], "FAT 32 Byte Directory Entry Structure" and "FAT Long Directory Entries"
 */
 
 g_folder: [fat.CLUSTER_BYTES_MOST]u8 // one cluster of a folder

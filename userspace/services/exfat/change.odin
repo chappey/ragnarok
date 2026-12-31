@@ -2,7 +2,8 @@ package exfat
 
 import "lib:ipc"
 
-// Changes to directories. As with files, a power cut never loses what was not to go. Services 3.4
+// Changes to directories. As with files, a power cut never loses what was not to go.
+// [doc:services/03-file-systems#3] (3.4)
 
 // Removes a file or an empty directory.
 remove :: proc "contextless" (path: string) -> ipc.Fs_Error {

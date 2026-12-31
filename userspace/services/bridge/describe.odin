@@ -6,7 +6,7 @@ import "lib:ipc"
 import "lib:system/registry"
 
 // All that somebody needs to know who has never seen this system. It comes from the registry, so it is
-// always what the prompt has as well. Services 22, 24.4
+// always what the prompt has as well. [doc:services/22-registry#22], [doc:services/24-bridge#24] (24.4)
 
 describe :: proc "contextless" (_: []json.Value) -> bool {
 	ipc.telemetry_refresh(g_telemetry)

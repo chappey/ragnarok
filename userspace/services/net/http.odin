@@ -13,11 +13,11 @@ import "lib:strings"
 import "lib:sys"
 
 /*
-HTTP/1.1 for a client: RFC 9112 (June 2022) for how it is written, and RFC 9110 for what it means. A connection is used
-again if it can be: keep.odin. A server that has HTTP/2 is asked with that: session.odin. Left out: pipelining (9.3.2),
-what trailers say (7.1.2), all codings but chunked, gzip and Brotli, and proxies. Cookies and what was asked before are
-the client's business. Services 4.13
-https://www.rfc-editor.org/rfc/rfc9112.html
+HTTP/1.1 for a client: [spec:rfc-9112] (June 2022) for how it is written, and [spec:rfc-9110] for what it means. A
+connection is used again if it can be: keep.odin. A server that has HTTP/2 is asked with that: session.odin. Left out:
+pipelining ([spec:rfc-9112#9.3.2]), what trailers say ([spec:rfc-9112#7.1.2]), all codings but chunked, gzip and Brotli,
+and proxies. Cookies and what was asked before are the client's business. [doc:services/04-net#4] (4.13)
+[spec:rfc-9112]
 */
 
 HEADER_BYTES_MOST :: 48 * 1024 // our choice: all of a response's header
@@ -165,7 +165,7 @@ line_next :: proc "contextless" (rest: ^string) -> (line: string, ok: bool) {
 }
 
 // Whether these can go into a header without changing where it ends or what the rest of it means. The names that say
-// how the message is put together are ours alone. https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5
+// how the message is put together are ours alone. [spec:rfc-9110#5.5]
 fields_check :: proc "contextless" (fields: string) -> bool {
 	rest := fields
 	for line in line_next(&rest) {
@@ -173,7 +173,7 @@ fields_check :: proc "contextless" (fields: string) -> bool {
 		if colon <= 0 {
 			return false
 		}
-		for c in transmute([]u8)line[:colon] { // https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.2
+		for c in transmute([]u8)line[:colon] { // [spec:rfc-9110#5.6.2]
 			switch c {
 			case '0' ..= '9', 'a' ..= 'z', 'A' ..= 'Z', '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
 			case:
@@ -210,7 +210,7 @@ number_parse :: proc "contextless" (text: string, base: u64) -> (value: u64, dig
 Gets one page and hands it over, or says where it moved. A server may end a connection that waits at any time, also just
 when we use it again, and it may have forgotten its ticket. So if nothing at all comes back then, that did not count, and
 all is new the second time. Only what can be asked twice goes over an old connection. PUT and DELETE could be, too, but
-the second answer would be another one: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2
+the second answer would be another one: [spec:rfc-9110#9.2.2]
 */
 fetch :: proc "contextless" (from: url.Url, address: string, notes: bool) -> (problem, leads: string, status: u64) {
 	r := &g_job.response
@@ -309,7 +309,7 @@ out_put :: proc "contextless" (r: ^Response, count: ^int, text: string) {
 	count^ += copy(r.out[count^:], text)
 }
 
-// The host with its port, unless that is the usual one. https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2
+// The host with its port, unless that is the usual one. [spec:rfc-9110#7.2]
 authority_put :: proc "contextless" (r: ^Response, count: ^int, to: url.Url) {
 	bracket := find(to.host, ':') >= 0
 	for part in ([?]string{"[" if bracket else "", to.host, "]" if bracket else ""}) {
@@ -341,12 +341,12 @@ fields_put :: proc "contextless" (r: ^Response, count: ^int) {
 		return
 	}
 	number: [40]u8
-	// The first three expect a body, even an empty one. https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6
+	// The first three expect a body, even an empty one. [spec:rfc-9110#8.6]
 	if q.method == .Post || q.method == .Put || q.method == .Patch || q.body_bytes > 0 {
 		out_put(r, count, fmt.bprintf(number[:], "Content-Length: %i\r\n", q.body_bytes))
 	}
 	// A part from the middle of something packed cannot be unpacked, as it is one of the packed bytes.
-	// https://www.rfc-editor.org/rfc/rfc9110.html#section-14.1.2
+	// [spec:rfc-9110#14.1.2]
 	at = 0
 	_, is_part := ipc.http_field(fields, "Range", &at)
 	out_put(r, count, "Accept-Encoding: identity\r\n" if is_part else "Accept-Encoding: gzip, br\r\n")
@@ -433,7 +433,7 @@ fill :: proc "contextless" (r: ^Response) -> bool {
 }
 
 // A line without its end. It stays until the next one is read. A field can go on in lines that begin with a space.
-// https://www.rfc-editor.org/rfc/rfc9112.html#section-5.2
+// [spec:rfc-9112#5.2]
 line_read :: proc "contextless" (r: ^Response, is_field := false) -> (line: string, ok: bool) {
 	count := 0
 	for {
@@ -493,13 +493,13 @@ response_read :: proc "contextless" (r: ^Response, address: string, notes: bool)
 		return
 	}
 	switch status {
-	case 301, 302, 303, 307, 308: // https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4
+	case 301, 302, 303, 307, 308: // [spec:rfc-9110#15.4]
 		if head.location != "" && notes {
 			body_skip(r, &head)
 			return "", head.location, status
 		}
 	}
-	// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3, 1
+	// [spec:rfc-9112#6.3], 1
 	is_bare := g_job.request.method == .Head || status == 204 || status == 304
 	if notes {
 		if status / 100 != 2 {
@@ -523,7 +523,7 @@ response_read :: proc "contextless" (r: ^Response, address: string, notes: bool)
 }
 
 head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) {
-	for head.status < 200 && head.status != 101 { // the others only announce one. https://www.rfc-editor.org/rfc/rfc9110.html#section-15.2
+	for head.status < 200 && head.status != 101 { // the others only announce one. [spec:rfc-9110#15.2]
 		head, r.head_count = {length = -1}, 0
 		line, ok := line_read(r)
 		if !ok {
@@ -533,7 +533,7 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 		if len(line) < 12 || line[:7] != "HTTP/1." || line[8] != ' ' {
 			return head, BROKEN
 		}
-		// https://www.rfc-editor.org/rfc/rfc9112.html#section-9.3. Older ones say if it stays, and we do not ask them to
+		// [spec:rfc-9112#9.3]. Older ones say if it stays, and we do not ask them to
 		r.stays &&= line[7] != '0'
 		digits: int
 		head.status, digits = number_parse(line[9:12], 10)
@@ -552,7 +552,7 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 			if line == "" {
 				break
 			}
-			for &c in r.line[:len(line)] { // https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5
+			for &c in r.line[:len(line)] { // [spec:rfc-9110#5.5]
 				c = ' ' if c == '\r' || c == 0 else c
 			}
 			colon := find(line, ':')
@@ -560,7 +560,7 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 				r.stays = false
 				continue
 			}
-			if name := strings.trim(line[:colon]); len(name) < colon { // https://www.rfc-editor.org/rfc/rfc9112.html#section-5.1
+			if name := strings.trim(line[:colon]); len(name) < colon { // [spec:rfc-9112#5.1]
 				r.stays = false
 				line = line[:len(name) + copy(r.line[len(name):], line[colon:])]
 			}
@@ -573,7 +573,7 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 		}
 	}
 	// The chunks count, but who says both may want what follows to be taken for the next answer.
-	// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
+	// [spec:rfc-9112#6.3]
 	r.stays &&= !head.chunked || head.length < 0
 	return
 }
@@ -596,17 +596,17 @@ field_in :: proc "contextless" (r: ^Response, head: ^Head, line: string) -> (pro
 		if !strings.equal_fold(value, "chunked") {
 			return PACKED
 		}
-		if head.chunked { // https://www.rfc-editor.org/rfc/rfc9112.html#section-6.1
+		if head.chunked { // [spec:rfc-9112#6.1]
 			return BROKEN
 		}
 		head.chunked = true
-	case strings.equal_fold(name, "Connection"): // https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6
+	case strings.equal_fold(name, "Connection"): // [spec:rfc-9112#9.6]
 		for rest := value; rest != ""; {
 			end := find(rest, ',')
 			r.stays &&= !strings.equal_fold(strings.trim(rest[:end] if end >= 0 else rest), "close")
 			rest = rest[end + 1:] if end >= 0 else ""
 		}
-	case strings.equal_fold(name, "Content-Encoding"): // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4
+	case strings.equal_fold(name, "Content-Encoding"): // [spec:rfc-9110#8.4]
 		switch {
 		case strings.equal_fold(value, "identity"):
 		case head.packing == .None && (strings.equal_fold(value, "gzip") || strings.equal_fold(value, "x-gzip")):
@@ -637,7 +637,7 @@ Body :: struct {
 
 // Hands the page over. Nobody hears of a problem once the job is dropped. What is packed comes later than the rest, as a
 // decoder only gives what it has once that fills a chunk of its own.
-// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
+// [spec:rfc-9112#6.3]
 body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 	b := &g_job.body
 	b^ = {chunked = head.chunked, to_end = !head.chunked && head.length < 0, room = PAGE_BYTES_MOST}
@@ -786,7 +786,7 @@ body_next :: proc "contextless" (_: rawptr = nil) -> []u8 {
 }
 
 // Sets how long the next chunk is, which is 0 behind the last one.
-// https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1
+// [spec:rfc-9112#7.1]
 body_chunk_begin :: proc "contextless" (r: ^Response) -> (problem: string) {
 	b := &g_job.body
 	r.header_left = HEADER_BYTES_MOST
@@ -806,7 +806,7 @@ body_chunk_begin :: proc "contextless" (r: ^Response) -> (problem: string) {
 	}
 	b.room -= i64(size)
 	b.left = i64(size)
-	for size == 0 { // trailers, up to an empty line. https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1.2
+	for size == 0 { // trailers, up to an empty line. [spec:rfc-9112#7.1.2]
 		if line, ok = line_read(r); !ok || line == "" {
 			r.stays &&= ok
 			break

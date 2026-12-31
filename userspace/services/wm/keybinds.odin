@@ -47,7 +47,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 	event := event
 	#partial switch event.kind {
 	case .Key:
-		if event.code == KEY_POWER { // no program hears of it. Services 5.29
+		if event.code == KEY_POWER { // no program hears of it. [doc:services/05-wm#5] (5.29)
 			if event.down {
 				leave_begin(.Halt)
 			}

@@ -7,7 +7,8 @@ import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/theme"
 
-// What is above the page and never comes from one: the tabs, and the bar with the address. Services 65.17
+// What is above the page and never comes from one: the tabs, and the bar with the address.
+// [doc:services/65-browse#65] (65.17)
 
 @(private = "file")
 TAB_COLUMNS :: 26 // our choice, like the next one: the widest that a tab gets

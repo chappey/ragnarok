@@ -1,7 +1,7 @@
 /*
 Shows a PDF, a Markdown file, a plain text, an EPUB book or a file of an office program to read. It follows the
 file: a new version takes the place of the old one at the same place, so it can stand beside whatever writes it. It
-cannot change what it reads, and saves a text as a PDF where the user wants it. Services 50
+cannot change what it reads, and saves a text as a PDF where the user wants it. [doc:services/50-read#50]
 Try: run --file /a.pdf read
 
   read.odin      the keys, the mouse, and following the file

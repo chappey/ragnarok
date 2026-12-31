@@ -267,7 +267,7 @@ run_looks :: proc "contextless" (looks: []string) -> bool {
 // Gives a utility the nearest folder that has something of the name it asks for, from the current one or the one that its
 // words name upward, and then the way down from there. It never looks above what was given to us. To read, that can be a
 // whole volume. To write, for a verb that says so, it is always a folder in one, and one that we can write ourselves.
-// Security 3.12
+// [doc:security#3] (3.12)
 run_near :: proc "contextless" (entry: ^registry.Utility, words: []string) -> bool {
 	@(static) from, at: Path
 	start := ""
@@ -414,7 +414,7 @@ command_irq :: proc "contextless" (_: []string) {
 }
 
 // For scripts: each number stands behind its name, and each interrupt and window has a row. What is counted
-// only rises, so what something costs is the difference between two of these. Services 5.14
+// only rises, so what something costs is the difference between two of these. [doc:services/05-wm#5] (5.14)
 command_perf :: proc "contextless" (_: []string) {
 	t := telemetry()
 	count_put("now_us", t.now_us)
@@ -562,7 +562,7 @@ command_parts :: proc "contextless" (_: []string) {
 	}
 }
 
-// -- The network. Services 4 --
+// -- The network. [doc:services/04-net#4] --
 
 NET_US :: u64(60_000_000) // our choice: for one response
 WGET_BYTES_MOST :: 64 * 1024 // our choice: more than anybody reads on the screen

@@ -10,7 +10,7 @@ import "lib:web/dom"
 import "lib:web/html"
 
 /*
-The workers of the page on show. Services 65.36, Security 3.23
+The workers of the page on show. [doc:services/65-browse#65] (65.36), [doc:security#3] (3.23)
 
 Each has its own Dom, VM and heap, and nothing of the page: they only give each other bytes. They run in this program and take
 turns with the page, so one that is busy still holds up the window, for as long as a script of the page may.

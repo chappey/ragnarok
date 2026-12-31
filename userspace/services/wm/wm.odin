@@ -1,6 +1,6 @@
 /*
 The window manager: it has the screen, the keyboard and the mouse, and shows the pictures of all
-other programs as tiles. It trusts none of them, and can start again at any time. Services 5
+other programs as tiles. It trusts none of them, and can start again at any time. [doc:services/05-wm#5]
 */
 package wm
 
@@ -485,13 +485,13 @@ clip_paste :: proc "contextless" (number: int) {
 	}
 }
 
-// -- Programs, and the launcher: it sees what there is and says what the user chose. Services 5 --
+// -- Programs, and the launcher: it sees what there is and says what the user chose. [doc:services/05-wm#5] --
 
 g_scratch_until_us: u64 // the next window goes to the scratchpad if it comes before that
 g_launching: bool // the last request started a launcher
 g_launcher: u32 // the number of its run
 
-// What it gets is up to init. Security 3.8
+// What it gets is up to init. [doc:security#3] (3.8)
 app_open :: proc "contextless" (app: ipc.App) {
 	request_add({op = .App, id = u32(app)})
 }
@@ -610,7 +610,7 @@ key_window :: proc "contextless" () -> int {
 }
 
 // The window that holds the mouse, or -1. It asks for that, and the user has turned to it: a pointer that only comes
-// by is not caught. Services 5.15
+// by is not caught. [doc:services/05-wm#5] (5.15)
 captor :: proc "contextless" () -> int {
 	w := key_window()
 	holds := w >= 0 && w == g_engaged && g_menu == .None && bool(intrinsics.volatile_load(&g_windows[w].shared.captures))

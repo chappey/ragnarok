@@ -5,14 +5,14 @@ import "lib:ipc"
 
 import "base:intrinsics"
 
-// Gets an IPv4 address and keeps it. https://www.rfc-editor.org/rfc/rfc2131.html#section-4.4
+// Gets an IPv4 address and keeps it. [spec:rfc-2131#4.4]
 
 DHCP_SERVER :: 67
 DHCP_CLIENT :: 68
 DHCP_COOKIE :: 0x6382_5363
-DHCP_BYTES  :: 300 // as BOOTP had it. The fixed fields of https://www.rfc-editor.org/rfc/rfc2131.html#section-2 take 236
+DHCP_BYTES  :: 300 // as BOOTP had it. The fixed fields of [spec:rfc-2131#2] take 236
 
-// https://www.rfc-editor.org/rfc/rfc2132.html#section-9.6
+// [spec:rfc-2132#9.6]
 Dhcp_Kind :: enum u8 {
 	Discover = 1,
 	Offer    = 2,
@@ -84,7 +84,7 @@ dhcp_tick :: proc "contextless" () -> (due: u64) {
 	}
 	d.requested = at
 	dhcp_send(.Discover if d.state == .Selecting else .Request)
-	if d.state == .Renewing { // https://www.rfc-editor.org/rfc/rfc2131.html#section-4.4.5
+	if d.state == .Renewing { // [spec:rfc-2131#4.4.5]
 		next := d.rebind if at < d.rebind else d.end
 		d.due = min(at + max((next - at) / 2, 60 * SECOND), max(next, at + SECOND))
 	} else { // 4 seconds, doubled up to 64, give or take one. Section 4.1
@@ -96,7 +96,7 @@ dhcp_tick :: proc "contextless" () -> (due: u64) {
 
 // Retries at once, at most every 10 s, because somebody waits for the network. The cable may have been unplugged, or be in
 // another network now. An address that we have is confirmed with any server, and stays until one refuses it.
-// https://www.rfc-editor.org/rfc/rfc2131.html#section-3.7
+// [spec:rfc-2131#3.7]
 dhcp_retry :: proc "contextless" () {
 	d := &g_dhcp
 	at := now()
@@ -186,7 +186,7 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 	}
 }
 
-// Reads the options we use. The address is in the fixed header instead. https://www.rfc-editor.org/rfc/rfc2132.html#section-2
+// Reads the options we use. The address is in the fixed header instead. [spec:rfc-2132#2]
 dhcp_options_read :: proc "contextless" (data: []u8) -> (offer: Dhcp_Offer, ok: bool) {
 	options := data
 	for len(options) > 0 && options[0] != 255 {

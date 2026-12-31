@@ -1,6 +1,6 @@
-// Tetris, and the larger example of lib:ui/game in docs/program.md: the loop and the keys are here, what is heard in
+// Tetris, and the larger example of lib:ui/game in [doc:program]: the loop and the keys are here, what is heard in
 // sound.odin, what is seen in view.odin, the best games in results.odin and scores.odin, and the game itself in
-// rules.odin. Services 35
+// rules.odin. [doc:services/35-tetris#35]
 package tetris
 
 import "lib:ipc"

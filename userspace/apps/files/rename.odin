@@ -8,7 +8,7 @@ import "lib:ui/keys"
 import "lib:ui/theme"
 
 // The window for renaming many files: it shows what each would be called while the rule is typed. If something goes wrong
-// on the way, it stays and says what every one of them is called now. Services 23.15
+// on the way, it stays and says what every one of them is called now. [doc:services/23-files#23] (23.15)
 
 @(rodata)
 RULE_LABELS := [Rule_Part]string {

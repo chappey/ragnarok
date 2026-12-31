@@ -12,7 +12,7 @@ import "lib:ui/app"
 import "lib:ui/keys"
 
 // What is done with several files and folders at once, or with all that is in a folder. It is done in one go, and
-// job_breathe looks at the window now and then, so that the user can stop it. Services 23.7
+// job_breathe looks at the window now and then, so that the user can stop it. [doc:services/23-files#23] (23.7)
 
 // Our choices
 JOB_BYTES     :: 64 << 10 // the least for the names of what it is done with
@@ -364,7 +364,7 @@ free_name :: proc "contextless" (files: ^ipc.Files, folder, name: string, into: 
 }
 
 // Whether all that a file had when it was opened was read, so an early end is never taken for that of the file. One that
-// another program replaced meanwhile is an error of the read itself. Services 3.9
+// another program replaced meanwhile is an error of the read itself. [doc:services/03-file-systems#3] (3.9)
 is_whole :: proc "contextless" (read, size: u64, path: string) -> bool {
 	return read >= size || job_changed("It changed while it was read, so try again: ", path)
 }

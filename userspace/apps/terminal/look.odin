@@ -8,7 +8,8 @@ import "lib:system/registry"
 import "lib:ui/keys"
 import "lib:ui/theme"
 
-// Looking through all that was printed, and opening addresses and paths in it with a click. Services 9.17, 9.18
+// Looking through all that was printed, and opening addresses and paths in it with a click.
+// [doc:services/09-terminal#9] (9.17, 9.18)
 
 g_find: struct {
 	on:      bool,

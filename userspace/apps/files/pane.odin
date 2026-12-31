@@ -5,7 +5,8 @@ import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 
-// Two folders side by side, what others change in them, and going to a path that is typed. Services 23.10, 23.12
+// Two folders side by side, what others change in them, and going to a path that is typed.
+// [doc:services/23-files#23] (23.10, 23.12)
 
 pane_show :: proc "contextless" (index: int) {
 	if g_archive_memory == nil { // that covers the one that it is in

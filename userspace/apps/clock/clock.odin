@@ -1,5 +1,5 @@
 /*
-World clocks, alarms, a stopwatch and timers. Services 44
+World clocks, alarms, a stopwatch and timers. [doc:services/44-clock#44]
 
   clock.odin   the loop, the keys, and when to wake
   view.odin    the window, the stopwatch, and the timers

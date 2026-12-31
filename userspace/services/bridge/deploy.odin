@@ -5,7 +5,7 @@ import "lib:ipc"
 import "lib:system/manifest"
 
 // Brings the files of another system, and has init put it in place of this one. What is not signed gets no further
-// than the folder that it is brought to. Services 73
+// than the folder that it is brought to. [doc:services/73-deploy#73]
 
 g_part: [FRAME_BYTES_MOST * 3 / 4]u8
 

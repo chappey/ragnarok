@@ -10,7 +10,7 @@ import "lib:sys"
 /*
 What a request needs while it is served, and a stack of its own. So each is written from top to bottom as if it were
 the only one, and where it has to wait, `pump` goes on with the others. They change only there, so nothing is locked.
-Services 4.4
+[doc:services/04-net#4] (4.4)
 */
 
 JOBS        :: 16 // our choice: requests at the same time. More wait for their turn

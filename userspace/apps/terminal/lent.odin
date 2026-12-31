@@ -12,7 +12,7 @@ import "lib:ui/theme"
 /*
 A program that `talks` can have the whole screen and all keys, until it gives them back or ends. The title says which
 one it is, since it could draw a prompt like ours. What it leaves goes behind our own lines, as plain text.
-Services 9.14
+[doc:services/09-terminal#9] (9.14)
 */
 
 LENT       :: u64(1) << 63 // in g_places: the rest is a cell of its screen, and not one of our own characters

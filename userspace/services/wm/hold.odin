@@ -10,7 +10,8 @@ import "lib:ui/theme"
 /*
 Whoever opens a program goes on typing before its window is there, and means that window. So from then on the keys wait
 here, and the window of that very run gets them, as `init` names it. If it does not come, or the user turns to something
-else, nobody gets them: a line that was meant for one program could do harm in another. Services 5.32, Security 3.36
+else, nobody gets them: a line that was meant for one program could do harm in another. [doc:services/05-wm#5] (5.32),
+[doc:security#3] (3.36)
 */
 
 // Our choices

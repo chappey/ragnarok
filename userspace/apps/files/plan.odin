@@ -8,7 +8,7 @@ import "lib:ui"
 
 /*
 Renaming many files at once, as far as it needs no window and no volume: the new names, what is wrong with them, and an
-order in which each name is free by the time that it is taken. Services 23.15
+order in which each name is free by the time that it is taken. [doc:services/23-files#23] (23.15)
 */
 
 Rule_Part :: enum u8 {

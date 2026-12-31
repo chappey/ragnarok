@@ -14,7 +14,7 @@ import "lib:ui/app"
 /*
 What stays after the window is closed: bookmarks, whether they have a bar, the cookies that are meant to, where the user
 was, and files that the user saves. Init gives this program just these places, and only if the window manager starts
-it. Security 3.22
+it. [doc:security#3] (3.22)
 */
 
 BOOKMARKS_FILE :: "bookmarks.ini"
@@ -148,7 +148,8 @@ shelf_flip :: proc "contextless" () {
 
 UNKEPT :: "unkept" // behind an address that stays out of the history of the next window too
 
-// Opens another window, which gets just what this one was given. Security 3.22. If not, there is a note that says why.
+// Opens another window, which gets just what this one was given. [doc:security#3] (3.22). If not, there is a note that
+// says why.
 window_new :: proc "contextless" (address := START, unkept := false) -> bool {
 	cookies_save() // it reads them when it starts
 	ipc.run_begin({.Launch, .Net} if app.g_net != nil else {.Launch})

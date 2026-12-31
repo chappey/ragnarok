@@ -9,7 +9,8 @@ import "lib:ui/theme"
 
 /*
 Ctrl+R in a window: the lines that were typed before, here and in other windows, of which those that fit what is typed
-stand above that, the best one lowest. At COM1, lib:terminal/line looks for one after another instead. Services 9.20
+stand above that, the best one lowest. At COM1, lib:terminal/line looks for one after another instead.
+[doc:services/09-terminal#9] (9.20)
 */
 
 RECALL_ROWS :: 12 // our choice: lines on show at most

@@ -10,7 +10,7 @@ import "lib:ui/theme"
 
 /*
 What programs have to say to a user who may not look at them: for a while at the top right of the screen, and in a
-list that Super+N shows. One that has no window says it by its status when it ends. Services 5.17
+list that Super+N shows. One that has no window says it by its status when it ends. [doc:services/05-wm#5] (5.17)
 */
 
 // Our choices

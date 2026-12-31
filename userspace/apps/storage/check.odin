@@ -6,7 +6,7 @@ import "lib:ui/app"
 
 /*
 A volume on which a change was cut short, as by a power cut, is marked. This says so, has its service look over all of it,
-and asks before anything is put right. The terminal's `check` tells more. Services 45.13
+and asks before anything is put right. The terminal's `check` tells more. [doc:services/45-storage#45] (45.13)
 */
 
 g_marked: [app.FOLDERS_MOST]bool

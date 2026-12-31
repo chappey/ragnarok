@@ -7,7 +7,7 @@ import "lib:strings"
 /*
 What stays after a page, so that the next one from the same server comes sooner: the connection for a while, and after
 that a ticket, with which TLS begins without certificates. A connection goes back and forth between here and a job.
-https://www.rfc-editor.org/rfc/rfc9112.html#section-9.3
+[spec:rfc-9112#9.3]
 */
 
 IDLE_MOST          :: 12 // our choice: far fewer than CONNECTIONS, as these are the first to go
@@ -32,7 +32,7 @@ Idle :: struct {
 	until:  u64,
 }
 
-// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6.1
+// [spec:rfc-8446#4.6.1]
 Ticket :: struct {
 	server: Server,
 	suite:  ^Suite, // nil: a free row
@@ -114,7 +114,7 @@ idle_ok :: proc "contextless" (i: ^Idle) -> bool {
 }
 
 idle_drop :: proc "contextless" (i: ^Idle) {
-	if i.server.secure && i.c.state == .Open { // https://www.rfc-editor.org/rfc/rfc8446.html#section-6.1
+	if i.server.secure && i.c.state == .Open { // [spec:rfc-8446#6.1]
 		sealed: [64]u8
 		tcp_queue(i.c, record_seal(&i.live, sealed[:], .Alert, {1, u8(Alert.Close)}))
 	}
@@ -166,7 +166,7 @@ ticket_drop :: proc "contextless" (t: ^Ticket) {
 }
 
 // Takes one out for a server. Each is used only once, so that nobody on the way can tell that two connections are from
-// the same machine. https://www.rfc-editor.org/rfc/rfc8446.html#appendix-C.4
+// the same machine. [spec:rfc-8446#p73] (appendix C.4)
 ticket_take :: proc "contextless" (server: ^Server, into: ^Ticket) -> bool {
 	best: ^Ticket
 	for &t in g_tickets {
@@ -182,7 +182,7 @@ ticket_take :: proc "contextless" (server: ^Server, into: ^Ticket) -> bool {
 	return true
 }
 
-// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6.1. False if it makes no sense.
+// [spec:rfc-8446#4.6.1]. False if it makes no sense.
 ticket_in :: proc "contextless" (message: []u8) -> bool {
 	t := g_tls
 	body := Reader{data = message}

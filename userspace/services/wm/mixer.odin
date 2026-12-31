@@ -11,7 +11,7 @@ import "lib:ui/theme"
 /*
 The mixer, below the speaker in the bar: how loud all is, and each program that has played something. The sound service
 does it, and lists the streams in ours. A program can say a wrong window there, which only gives it a wrong name.
-Services 6.2
+[doc:services/06-audio#6] (6.2)
 */
 
 MIXER_COLUMNS :: 44 // our choice, as are all of these

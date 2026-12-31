@@ -9,7 +9,7 @@ import "lib:ui/app"
 /*
 Two marks in a track. What is between them can be played over and over, and for a video it can be saved: as a file of
 its own, in the folder for that which whoever started the program has given. Its packets are copied as they are, a few
-between two looks at the keys. Nothing plays meanwhile. Services 28.11
+between two looks at the keys. Nothing plays meanwhile. [doc:services/28-play#28] (28.11)
 */
 
 MUX_BYTES   :: 1 << 20 // our choice
@@ -20,7 +20,7 @@ LOOP_LEAST  :: ipc.AUDIO_RATE / 4 // our choice: each time around is another see
 g_clips: ^ipc.Files // the folder, or nil. What was dropped is never that
 
 // Of what the program was started with, it is the last, and the only folder that can be written: all others are given only
-// to read. Services 28.11
+// to read. [doc:services/28-play#28] (28.11)
 clips_find :: proc "contextless" () {
 	if app.g_folder_count == 0 {
 		return

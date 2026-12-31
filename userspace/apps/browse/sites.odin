@@ -12,7 +12,7 @@ import "lib:web/dom"
 What sites keep here by their scripts. localStorage is a file for each site in 1:/sites/, whose name is a digest of the
 site, as an address is none. The file begins with the site itself, so that a person can tell, and nobody gets that of
 another one. sessionStorage is only in memory, for each tab and site: a login goes to another site and back, and has to
-find there what it left. IndexedDB has bases.odin. Services 65.32
+find there what it left. IndexedDB has bases.odin. [doc:services/65-browse#65] (65.32)
 */
 
 SITES_FOLDER  :: "sites"

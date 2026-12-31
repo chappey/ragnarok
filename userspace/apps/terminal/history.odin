@@ -8,7 +8,8 @@ import "lib:terminal/line"
 /*
 The lines that were typed, in a file that all windows share: one on each line of it, the newest at the end, and none
 twice. Only a terminal with a window reads or writes it, never one that does a line for another program or talks through
-COM1. A line that begins with a space, or that has a passphrase in it, does not go there. Services 9.19
+COM1. A line that begins with a space, or that has a passphrase in it, does not go there.
+[doc:services/09-terminal#9] (9.19)
 */
 
 HISTORY_FILE :: "history.shell" // at the top of the first volume that can be written

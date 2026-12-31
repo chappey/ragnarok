@@ -9,7 +9,8 @@ import "lib:ui"
 
 /*
 A file of what is kept, written a little at a time while everything goes on. It is behind by the time that the sound
-needs until it is known. A replay is the same with an end that is known from the start. Services 54.4
+needs until it is known. A replay is the same with an end that is known from the start.
+[doc:services/54-record#54] (54.4)
 */
 
 MUX_BYTES :: 1 << 20 // our choice

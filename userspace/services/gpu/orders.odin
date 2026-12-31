@@ -9,7 +9,7 @@ import "lib:math"
 Programs, what each has on the card, and what each may have done with it. An order is copied before it is looked at, as its
 program can still write there. A number that a program gives leads to a row, and that has to be its own and as old as the
 number says. Nothing of the card is read or drawn from before all of it was written or cleared, as it can hold what was there
-before, of anybody. Services 96, Security 3.40
+before, of anybody. [doc:services/96-gpu#96], [doc:security#3] (3.40)
 */
 
 CLIENTS_MOST      :: 7 // our choice, as are the next two: together they get less than the kernel gives us

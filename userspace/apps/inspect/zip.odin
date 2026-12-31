@@ -1,8 +1,8 @@
 package inspect
 
 /*
-ZIP archives. PKWARE's APPNOTE.TXT, version 6.3.11 (https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT), 4.3 for
-the parts and 4.4 for what is in them. The directory at the end leads to the files; without it they are looked for one
+ZIP archives. [spec:zip-appnote#4.3] (PKWARE's APPNOTE.TXT, version 6.3.11) has the parts, and [spec:zip-appnote#4.4]
+what is in them. The directory at the end leads to the files; without it they are looked for one
 after another from the start.
 */
 

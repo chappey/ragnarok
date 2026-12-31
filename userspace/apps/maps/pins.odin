@@ -4,7 +4,7 @@ import "lib:strconv"
 import "lib:strings"
 
 /*
-The text with the pins, a line for each: latitude, longitude and a name. Services 51.7
+The text with the pins, a line for each: latitude, longitude and a name. [doc:services/51-maps#51] (51.7)
 
   # a comment
   51.50740 -0.12780 London

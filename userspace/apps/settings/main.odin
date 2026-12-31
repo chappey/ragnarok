@@ -1,6 +1,6 @@
 /*
 What the user can choose for the whole desktop, each change of which is saved and seen at once. It reaches the one
-file for that, the names of the pictures for behind the windows, and what it shows. Services 40
+file for that, the names of the pictures for behind the windows, and what it shows. [doc:services/40-settings#40]
 
   main.odin     keys, and what each row does
   save.odin     the file, and the pictures there are

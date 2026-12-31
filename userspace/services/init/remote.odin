@@ -5,7 +5,8 @@ import "lib:ipc"
 import "lib:sys"
 
 // Remote control over the network, for whoever has the key. The user turns it on and off in `settings`,
-// and it is on after a boot if the key file exists. Services 24.12, 40.8, Security 3.24
+// and it is on after a boot if the key file exists. [doc:services/24-bridge#24] (24.12),
+// [doc:services/40-settings#40] (40.8), [doc:security#3] (3.24)
 
 REMOTE_KEY_BYTES :: 32
 
@@ -21,7 +22,7 @@ remote_start :: proc "contextless" () {
 	}
 }
 
-// Starts the mesh, if its file is on the first writable volume. Services 76
+// Starts the mesh, if its file is on the first writable volume. [doc:services/76-mesh#76]
 mesh_start :: proc "contextless" () {
 	own := volume_own()
 	if g_net >= 0 && own >= 0 && volume_call(own, .Open, ipc.MESH_FILE) == .None {

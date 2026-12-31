@@ -1,5 +1,6 @@
 /*
-A calendar: a month, a week, or what comes next, the events of a day beside it, and a text file for them. Services 41
+A calendar: a month, a week, or what comes next, the events of a day beside it, and a text file for them.
+[doc:services/41-calendar#41]
 
   calendar.odin    what is chosen, and the keys
   store.odin       the file. lib:system/calendar reads its lines

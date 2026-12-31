@@ -5,14 +5,14 @@ import "lib:strings"
 
 /*
 The DNS resolver and its cache. A name has one row, and all jobs that want it share its two questions, for IPv4 and IPv6.
-https://www.rfc-editor.org/rfc/rfc1035.html, Services 4.24
+[spec:rfc-1035], [doc:services/04-net#4] (4.24)
 */
 
 DNS_PORT :: 53
 DNS_TRIES :: 3
 DNS_TCP_US :: 5 * SECOND // our choice, for the whole exchange: others wait for the same name
 DNS_TCP_BYTES_MOST :: 4096 // our choice: we want one address, and that is near the start
-NAME_BYTES_MOST :: 253 // as text, https://www.rfc-editor.org/rfc/rfc1035.html#section-2.3.4
+NAME_BYTES_MOST :: 253 // as text, [spec:rfc-1035#2.3.4]
 ADDRESSES     :: 4 // our choice, of each kind: hosts with more use them to spread load, not because some are dead
 RESOLUTION_US :: 50_000 // how long one family waits for the other. https://www.rfc-editor.org/rfc/rfc8305.html#section-8
 NAMES :: 64 // our choice: more than the jobs, so there is always a row that nobody uses
@@ -31,7 +31,7 @@ Dns_Type :: enum u16be {
 	A     = 1,
 	Cname = 5,
 	Soa   = 6,
-	Aaaa  = 28, // https://www.rfc-editor.org/rfc/rfc3596.html#section-2.1
+	Aaaa  = 28, // [spec:rfc-3596#2.1]
 }
 
 Dns_Result :: enum u8 {
@@ -124,7 +124,7 @@ host_find :: proc "contextless" (host: string, to: ^[2]Address, tries := DNS_TRI
 	return name_problem(n) if at == 0 else ""
 }
 
-// https://www.rfc-editor.org/rfc/rfc6724.html#section-5: IPv6 first, if our address reaches as far
+// [spec:rfc-6724#5]: IPv6 first, if our address reaches as far
 family_first :: proc "contextless" () -> Family {
 	return .V6 if g_v6.address[0] & 0xE0 == 0x20 else .V4
 }
@@ -196,7 +196,8 @@ name_problem :: proc "contextless" (n: ^Name) -> string {
 	return "No such host"
 }
 
-// Converts a host name as typed to its ASCII form (57.4). Addresses and empty text stay as they are.
+// Converts a host name as typed to its ASCII form ([doc:services/57-url#57] (57.4)). Addresses and empty text stay as
+// they are.
 host_to_ascii :: proc "contextless" (into: []u8, host: string) -> (name, problem: string) {
 	if _, ok := address_parse(host); ok || host == "" {
 		return host, ""
@@ -479,7 +480,7 @@ answer_read :: proc "contextless" (n: ^Name, family: Family, data: []u8, over_tc
 		return .Taken
 	}
 
-	// An alias comes before what it stands for. https://www.rfc-editor.org/rfc/rfc1035.html#section-4.1.3
+	// An alias comes before what it stands for. [spec:rfc-1035#4.1.3]
 	wanted, spare := question, 1
 	seconds := u32(FOUND_SECONDS_MOST)
 	none := u32(0) // how long to cache that there is no address: not at all without an SOA
@@ -555,7 +556,7 @@ answer_read :: proc "contextless" (n: ^Name, family: Family, data: []u8, over_tc
 }
 
 // Reads a name, which may be compressed, and moves `at` behind it.
-// https://www.rfc-editor.org/rfc/rfc1035.html#section-4.1.4
+// [spec:rfc-1035#4.1.4]
 name_read :: proc "contextless" (data: []u8, at: ^int, into: ^[NAME_BYTES_MOST + 2]u8) -> (name: string, ok: bool) {
 	place, count := at^, 0
 	jumped := false

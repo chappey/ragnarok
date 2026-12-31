@@ -1,6 +1,6 @@
 /*
 Tells the user of the events of their calendar and lets their alarms and timers ring, whatever is open. It has no window:
-the window manager shows what it has to say. Services 91
+the window manager shows what it has to say. [doc:services/91-reminders#91]
 */
 package remind
 

@@ -18,7 +18,7 @@ SMALL_ROWS   :: 480 // at most, on a screen that is that high
 FILE_MOST    :: 16 << 20 // a larger one has no preview,
 PIXELS_MOST  :: 48 << 20 // nor has one that takes more bytes
 SMALL_WAIT   :: u64(150_000)
-SYSTEM_OWN   :: "/wallpapers/valknut.svg" // what `init` shows if nothing was chosen. Services 17.4
+SYSTEM_OWN   :: "/wallpapers/valknut.svg" // what `init` shows if nothing was chosen. [doc:services/17-image#17] (17.4)
 
 g_small_pixels: [SMALL_WIDTH * SMALL_ROWS]u32 // apart, as the other has values from the start, and would put all into the file
 g_small: struct {

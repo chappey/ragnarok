@@ -11,7 +11,7 @@ import "lib:text/utf8"
 /*
 Lines of utilities. A terminal without a window does each, and init starts it as it starts anything else that
 a program asks for: what the request does not name, that terminal does not hold, and neither does any utility
-in its line. Services 24.5
+in its line. [doc:services/24-bridge#24] (24.5)
 */
 
 OUTPUT_BYTES_MOST :: 1 << 20 // our choice
@@ -183,7 +183,7 @@ given_add :: proc "contextless" (g: Given) -> bool {
 }
 
 // Adds a file or folder to the request to init, by our connection to its volume. The path has to begin at
-// the top of one, and can only lead down from there. Security 3.3
+// the top of one, and can only lead down from there. [doc:security#3] (3.3)
 path_give :: proc "contextless" (path: json.Value, type: registry.Type, read_only := false) -> bool {
 	text, ok := json.text_read(path, g_word[:])
 	if !ok {

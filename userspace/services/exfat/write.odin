@@ -9,7 +9,8 @@ import "lib:time"
 /*
 Writes whole files, several at once. The contents of each go to free clusters as they come. Only when it is
 complete does its name change to them, in one step, and only then are the clusters of an older file of that name
-freed. Whatever stops us in between, the name has all of the old contents or all of the new. Services 3.4
+freed. Whatever stops us in between, the name has all of the old contents or all of the new.
+[doc:services/03-file-systems#3] (3.4)
 */
 
 BITMAP_AT :: ipc.FILE_BYTES + 2 * ipc.SECTOR_BYTES_MOST

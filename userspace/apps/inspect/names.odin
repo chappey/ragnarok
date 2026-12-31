@@ -75,7 +75,7 @@ g_fields := [Kind][]Field {
 	// ITU-T T.81, B.2.2 and B.2.3
 	.Jpeg_Component = {{"Identifier", 1, .Uint_Be, .None}, {"Sampling factors", 1, .Halves, .None}, {"Quantization table", 1, .Uint_Be, .None}},
 	.Jpeg_Selector = {{"Identifier", 1, .Uint_Be, .None}, {"DC table, AC table", 1, .Halves, .None}},
-	// APPNOTE.TXT, 4.3.16, 4.3.14 and 4.3.15
+	// [spec:zip-appnote#4.3.16], [spec:zip-appnote#4.3.14] and [spec:zip-appnote#4.3.15]
 	.Zip_End = {
 		{"Signature", 4, .Hex_Le, .None},
 		{"Number of this disk", 2, .Uint_Le, .None},
@@ -149,9 +149,9 @@ g_names := [Names][]Name {
 	.Png_Unit = {{0, "unknown"}, {1, "meter"}},
 	// https://www.w3.org/TR/png-3/#11sRGB
 	.Png_Intent = {{0, "perceptual"}, {1, "relative colorimetric"}, {2, "saturation"}, {3, "absolute colorimetric"}},
-	// JFIF 1.02, "JPEG File Interchange Format Specification"
+	// [spec:jfif-1.02], "JPEG File Interchange Format Specification"
 	.Jfif_Units = {{0, "none"}, {1, "per inch"}, {2, "per cm"}},
-	// APPNOTE.TXT, 4.4.5
+	// [spec:zip-appnote#4.4.5]
 	.Zip_Method = {
 		{0, "stored"}, {8, "deflated"}, {9, "Deflate64"}, {12, "BZIP2"}, {14, "LZMA"}, {93, "Zstandard"}, {95, "XZ"}, {98, "PPMd"},
 		{99, "encrypted"},

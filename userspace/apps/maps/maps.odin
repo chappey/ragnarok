@@ -1,5 +1,6 @@
 /*
-A map from tiles in a folder, as OpenStreetMap and others have them, and from the server of OpenStreetMap. Services 51
+A map from tiles in a folder, as OpenStreetMap and others have them, and from the server of OpenStreetMap.
+[doc:services/51-maps#51]
 
   maps.odin      what is on show, and the keys and the mouse
   mercator.odin  where places are on the map

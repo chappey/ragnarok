@@ -7,7 +7,7 @@ import "lib:web/dom"
 What the page's site keeps with IndexedDB: a file for each site in 1:/sites/, named as that of localStorage with ".db"
 behind it. It begins with the site too, and has the entries of dom.Base in their order behind that. All of it is in memory
 while the page is shown, and is written again as a whole a while after a change, so that a file is always one that was
-there at one time. Services 65.32
+there at one time. [doc:services/65-browse#65] (65.32)
 */
 
 BASE_FIRST_BYTES :: 256 << 10 // our choice

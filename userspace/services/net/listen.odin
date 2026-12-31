@@ -4,8 +4,8 @@ import "base:intrinsics"
 
 /*
 Connections that others open to us, at a port that a client with the right to do so listens at. After
-https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10.7.2 and the SYN-RECEIVED parts of 3.10.7.4. Left out: SYN
-cookies, and opening from both sides at once. Services 4.17
+[spec:rfc-9293#3.10.7.2] and the SYN-RECEIVED parts of 3.10.7.4. Left out: SYN
+cookies, and opening from both sides at once. [doc:services/04-net#4] (4.17)
 */
 
 WAITING_MOST :: 4 // our choice: of one port, that nobody has taken yet, so that they cannot use up all rows
@@ -21,7 +21,8 @@ listener_open :: proc "contextless" (c: ^Client) -> string {
 	if far && !c.routed {
 		return "Only hosts on the same link can be let in"
 	}
-	for &other in g_clients { // the mesh is one program, which listens with all that it has. Services 4.17
+	// the mesh is one program, which listens with all that it has. [doc:services/04-net#4] (4.17)
+	for &other in g_clients {
 		if other.channel != nil && &other != c && other.port == u16(port) && !(other.routed && c.routed) {
 			return "Something listens there already"
 		}
@@ -98,7 +99,7 @@ is_near :: proc "contextless" (a: Address) -> bool {
 		here, there, mask := transmute(u32)g_v4.address, transmute(u32)v4_of(a), transmute(u32)g_v4.mask
 		return here != 0 && (here ~ there) & mask == 0
 	}
-	// https://www.rfc-editor.org/rfc/rfc4291.html#section-2.5.6, and the /64 of our own address
+	// [spec:rfc-4291#2.5.6], and the /64 of our own address
 	if a[0] == 0xFE && a[1] & 0xC0 == 0x80 {
 		return true
 	}

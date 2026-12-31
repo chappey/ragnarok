@@ -1,7 +1,7 @@
 /*
 The network service: the whole stack from Ethernet frames to HTTP, in one thread. Up to 16 requests run at once as jobs
 (job.odin), and the main loop waits for them and the card. Only a program that init allows can listen (listen.odin).
-Services 4
+[doc:services/04-net#4]
 */
 package net
 
@@ -22,7 +22,7 @@ Client :: struct {
 	limited: bool, // it may only ask for the status
 	raw:     bool, // it may open TCP connections
 	listens: bool, // it may accept connections
-	routed:  bool, // it may also accept them from beyond our link. Security 3.31
+	routed:  bool, // it may also accept them from beyond our link. [doc:security#3] (3.31)
 	tunes:   bool, // it may choose the wireless network
 	port:    u16, // that it listens on, or 0
 	far:     bool, // it listens for hosts beyond our link
@@ -252,7 +252,7 @@ now :: proc "contextless" () -> u64 {
 	return ipc.now_us()
 }
 
-// For ports, sequence numbers and TLS keys, which nobody may guess. Services 12.6
+// For ports, sequence numbers and TLS keys, which nobody may guess. [doc:services/12-cipher#12] (12.6)
 random :: proc "contextless" () -> (value: u64) {
 	if !generator.fill(([^]u8)(&value)[:size_of(value)]) {
 		ipc.exit("The processor gives no random numbers")

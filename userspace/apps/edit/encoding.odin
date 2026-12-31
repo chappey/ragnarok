@@ -9,7 +9,7 @@ import "lib:sys"
 /*
 What a file is written in. The text itself is always UTF-8. A file is only read as something else if it is that to the
 last byte, so that a text that is saved as it was gives the same file; any other is shown as the bytes that it has. It is
-saved as what it was, until `:encode` says something else. Services 8.17
+saved as what it was, until `:encode` says something else. [doc:services/08-edit#8] (8.17)
 */
 
 @(private="file")

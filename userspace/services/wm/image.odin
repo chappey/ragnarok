@@ -5,7 +5,7 @@ import "lib:ipc"
 import "lib:sys"
 
 // The picture on the clipboard, beside the texts. We keep a copy, and give another to the window that has the keys
-// and asks. What the memory of a program says is only looked at here. Services 5.22
+// and asks. What the memory of a program says is only looked at here. [doc:services/05-wm#5] (5.22)
 
 IMAGES :: 4 // our choice: programs that are at it at the same time
 

@@ -7,7 +7,7 @@ import "lib:sys"
 import "lib:system/manifest"
 
 // The system volume: the one whose manifest, a list of files, is signed with the key of this kernel. Only
-// files on that list are used from it. Services 21, Security 5.1
+// files on that list are used from it. [doc:services/21-manifest#21], [doc:security#5] (5.1)
 
 // The public key that meta/ has made for this build
 @(rodata)

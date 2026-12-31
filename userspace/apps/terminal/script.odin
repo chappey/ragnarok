@@ -6,7 +6,7 @@ import "lib:terminal/shell"
 
 /*
 What was typed goes to lib:terminal/shell, which takes it apart and says what to run. A script does what a person at this
-prompt could do, and no more. Services 9.3, 70
+prompt could do, and no more. [doc:services/09-terminal#9] (9.3), [doc:services/70-shell#70]
 */
 
 PENDING_BYTES :: 8 * 1024 // our choice

@@ -8,9 +8,10 @@ import "lib:ui/app"
 import "lib:web/dom"
 
 /*
-The WebSockets of the page on show. The network service has the protocol (Services 4.28), and lib:web/dom what a script sees of
-it. A line is one connection to that service: it is asked for with the first WebSocket that needs it, and then stays, as the
-next page can use it again. https://websockets.spec.whatwg.org/#concept-websocket-establish
+The WebSockets of the page on show. The network service has the protocol ([doc:services/04-net#4] (4.28)), and
+lib:web/dom what a script sees of it. A line is one connection to that service: it is asked for with the first WebSocket
+that needs it, and then stays, as the next page can use it again.
+https://websockets.spec.whatwg.org/#concept-websocket-establish
 */
 
 LINES_MOST         :: 4 // our choice: WebSockets at once, for one window

@@ -1,7 +1,7 @@
 /*
 The first program, and the only one that can start others. It loads them, grants their rights and connects
 them; after that they talk directly. It restarts services that end and reconnects their clients. All
-security rests on init and the kernel. Services 2, Security 2
+security rests on init and the kernel. [doc:services/02-init#2], [doc:security#2]
 
   init.odin     programs and services: start, end, restart
   links.odin    connections between programs
@@ -35,11 +35,11 @@ Kind :: enum {
 	Audio,
 	Gpu,
 	Wm,
-	Terminal, // acts for the user: gets all volumes, the network and sound. Security 3.7
+	Terminal, // acts for the user: gets all volumes, the network and sound. [doc:security#3] (3.7)
 	Program, // has only what it was started with
-	Bridge, // remote control over a channel of the host. Security 3.11
-	Puppet, // remote control over the network, for the holder of the key on our disk. Security 3.24
-	Mesh, // serves the machines listed on our disk, each with its own rights. Security 3.31
+	Bridge, // remote control over a channel of the host. [doc:security#3] (3.11)
+	Puppet, // remote control over the network, for the holder of the key on our disk. [doc:security#3] (3.24)
+	Mesh, // serves the machines listed on our disk, each with its own rights. [doc:security#3] (3.31)
 }
 
 Program :: struct {
@@ -68,7 +68,7 @@ TERMINAL_GRANTS :: ipc.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper, .P
 BRIDGE_GRANTS   :: ipc.Run_Flags{.Telemetry, .Launch, .Screen, .Stop_Windows, .Record, .Gpu}
 WM_GRANTS       :: ipc.Run_Flags{.Stop_Windows, .Power}
 NET_GRANTS      :: ipc.Run_Flags{.Clock}
-NEVER_PASSED    :: ipc.Run_Flags{.Stop_Windows, .Clock, .Power, .Remote} // cannot be delegated. Security 3.14
+NEVER_PASSED    :: ipc.Run_Flags{.Stop_Windows, .Clock, .Power, .Remote} // cannot be delegated. [doc:security#3] (3.14)
 
 s: ^ipc.System
 g_telemetry: ^ipc.Telemetry
@@ -97,7 +97,7 @@ program_main :: proc "c" (memory: ^ipc.System) -> ! {
 	telemetry, no_telemetry := sys.region_map(s.telemetry, {.Read})
 	input, no_input := sys.region_map(s.input.region, {.Read, .Write})
 	if no_telemetry != .None || no_input != .None {
-		sys.task_exit() // the kernel reports it and halts. Services 2.7
+		sys.task_exit() // the kernel reports it and halts. [doc:services/02-init#2] (2.7)
 	}
 	g_telemetry, g_input = (^ipc.Telemetry)(telemetry), (^ipc.Input)(input)
 	g_boot, g_wm, g_net, g_audio, g_gpu, g_serial, g_bridge, g_puppet, g_mesh, g_backdrop_program, g_loaded_for = -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
@@ -142,7 +142,7 @@ services_start :: proc "contextless" () {
 	if g_wm >= 0 {
 		app_start(.Terminal, -1, nil)
 	}
-	if s.host.region != 0 { // the only place that starts it. Security 3.11
+	if s.host.region != 0 { // the only place that starts it. [doc:security#3] (3.11)
 		g_bridge = service_new(.Bridge)
 	}
 	remote_start() // only here and on the user's request, so that a disk plugged in later cannot turn it on
@@ -398,7 +398,7 @@ program_stop :: proc "contextless" (number: int) {
 }
 
 // Copies a handle to a program and stores the program's number for it in `to`. If this fails, the
-// program must not start. Security 3.6
+// program must not start. [doc:security#3] (3.6)
 grant :: proc "contextless" (p: ^Program, handle: sys.Handle, rights: sys.Rights, to: ^sys.Handle) -> bool {
 	there, error := sys.task_grant(p.task, handle, rights)
 	to^ = there

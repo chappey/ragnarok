@@ -5,7 +5,7 @@ import "lib:strings"
 import "lib:sys"
 
 // Installs a new system that a bridge has put on the first writable volume. The program `update` does the
-// work and checks the signature itself. Services 73
+// work and checks the signature itself. [doc:services/73-deploy#73]
 
 UPDATE_US :: u64(600_000_000) // our choice: for a slow USB stick
 

@@ -56,7 +56,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	} else {
 		at := 0
 		first, _ := ipc.arg_next(&at)
-		if path, shows := ipc.arg_next(&at); first == "show" && shows { // from the window manager. Services 5.31
+		// from the window manager. [doc:services/05-wm#5] (5.31)
+		if path, shows := ipc.arg_next(&at); first == "show" && shows {
 			path_show(path)
 		}
 	}

@@ -5,7 +5,7 @@ import "lib:strconv"
 import "lib:strings"
 
 // The frame of a PDF file: its header, the tables or streams that say where the objects are, and its trailers, from the
-// last one back. Section numbers are those of ISO 32000-1:2008.
+// last one back. Section numbers are those of [spec:iso-32000] (ISO 32000-1:2008).
 
 @(private="file")
 DICTIONARY_MOST :: SCAN_BYTES // our choice: a longer one is cut off

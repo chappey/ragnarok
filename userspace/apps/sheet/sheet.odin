@@ -1,7 +1,7 @@
 /*
 A spreadsheet. lib:document/sheet has the cells, what they come to and their files; here is what the user does with them. type.odin
 has the cell that is being typed, copy.odin the clipboard, files.odin the list, opening and saving, view.odin the window,
-tabs.odin the sheets below it, paper.odin saving as a PDF, and chart.odin the chart. Services 80
+tabs.odin the sheets below it, paper.odin saving as a PDF, and chart.odin the chart. [doc:services/80-sheet#80]
 */
 package sheet
 

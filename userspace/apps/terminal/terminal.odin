@@ -1,7 +1,7 @@
 /*
 The prompt: a line editor, commands for files, the network and the machine, and pipelines of utilities.
 Each window is a program of its own; one without a window talks through COM1, or does a single line for
-whoever started it (headless.odin). Services 9
+whoever started it (headless.odin). [doc:services/09-terminal#9]
 */
 package terminal
 
@@ -210,7 +210,7 @@ SLOW_US :: u64(50_000) // our choice: most of what a volume is asked takes less,
 /*
 A disk that fails can keep us for half a minute and more, and until then the window goes on: it draws, and keys wait for
 their turn. Messages wait too, as one of them could take away the connection that is in use. Ctrl+C gives up, but not while a file is
-being saved, as that has to be ended on the same connection. Services 9.24
+being saved, as that has to be ended on the same connection. [doc:services/09-terminal#9] (9.24)
 */
 volume_wait :: proc "contextless" (since_us: u64) -> bool {
 	if slow_us := since_us + SLOW_US; ipc.now_us() < slow_us {

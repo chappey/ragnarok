@@ -4,7 +4,8 @@ import "lib:ipc"
 import "lib:ui/app"
 import "lib:ui/keys"
 
-// The keys that do the same wherever the keyboard is, as people know them from other browsers. Services 65.22
+// The keys that do the same wherever the keyboard is, as people know them from other browsers.
+// [doc:services/65-browse#65] (65.22)
 
 // The key with Shift also where lib:ui/keys leaves it out: letters with Control or Alt, and those that every text has.
 key_with_shift :: proc "contextless" (key: keys.Key) -> keys.Key {

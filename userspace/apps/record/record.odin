@@ -1,6 +1,6 @@
 /*
 Records what is on the screen and what is heard, to a file or into memory: then the last seconds can still be saved
-once something has happened. Services 54
+once something has happened. [doc:services/54-record#54]
 
   screen.odin     pictures of the screen, and those that are kept
   sound.odin      the same for what all programs play

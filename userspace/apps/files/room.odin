@@ -5,7 +5,7 @@ import "lib:math"
 import "lib:ui"
 import "lib:ui/app"
 
-// How much room there is on the volumes that were given as a whole. Services 23.19
+// How much room there is on the volumes that were given as a whole. [doc:services/23-files#23] (23.19)
 
 @(private="file")
 g_rooms: [app.FOLDERS_MOST]ipc.Fs_Room // `total` 0: not known

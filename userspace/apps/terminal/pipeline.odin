@@ -9,7 +9,7 @@ import "lib:terminal/shell"
 /*
 A line of lib:terminal/shell: a command or program, more programs behind |, and files behind < and >. This feeds the
 first program with files or with what a command prints, takes what comes out of the last, and trusts
-neither. Services 7
+neither. [doc:services/07-tools#7]
 */
 
 WORDS_MOST :: 128 // our choice

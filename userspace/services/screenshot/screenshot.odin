@@ -1,7 +1,8 @@
 /*
 Saves what is on the screen as a PNG picture named after the time, and ends. With four numbers it is only
 that part: x, y, width and height. It has the folder for those and a picture that the window manager draws,
-and sees nothing else of the screen. With a pipe instead of the folder, the picture goes there. Services 17
+and sees nothing else of the screen. With a pipe instead of the folder, the picture goes there.
+[doc:services/17-image#17]
 */
 package screenshot
 

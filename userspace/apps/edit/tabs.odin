@@ -10,7 +10,7 @@ import "lib:ui/app"
 /*
 The files that are open, each in a tab with a text, a selection and an undo log of its own. A tab reaches its file
 through the connection that the editor was given for it, or for the folder that it is in. There is no other way to
-a file than to ask the user for one. Services 8.2, 8.12, 8.16
+a file than to ask the user for one. [doc:services/08-edit#8] (8.2, 8.12, 8.16)
 */
 
 TABS_MOST :: 8 // our choice

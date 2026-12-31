@@ -9,7 +9,7 @@ import "lib:net/url"
 /*
 HTTP/2: one connection to a server that all jobs share, each with a stream of its own. What comes in is taken by
 sessions_run, outside of any job, which never waits, and hands each part to its stream. A job only looks at its own.
-Services 4.21, https://www.rfc-editor.org/rfc/rfc9113.html
+[doc:services/04-net#4] (4.21), https://www.rfc-editor.org/rfc/rfc9113.html
 */
 
 SESSIONS_MOST :: 12 // our choice: as many as there are idle connections of HTTP/1.1

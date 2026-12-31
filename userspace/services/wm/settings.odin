@@ -7,7 +7,7 @@ import "lib:system/settings"
 import "lib:ui/theme"
 
 // What the user has chosen, from the one file that we can read. We never wait for its volume: a request goes out,
-// and its response is looked at when we wake for it. Services 39, Security 3.8
+// and its response is looked at when we wake for it. [doc:services/39-settings-file#39], [doc:security#3] (3.8)
 
 SETTINGS_AGAIN_US :: u64(250_000) // our choice: no program can have us read more often
 

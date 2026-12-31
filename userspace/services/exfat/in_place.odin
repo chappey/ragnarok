@@ -6,7 +6,7 @@ import "lib:math"
 /*
 Changes to a file that has its name already, without a copy of it. What is written goes over what was there, so a power
 cut can leave a part of it: only draft_create and draft_finish are all or nothing. The volume itself stays sound, as the entry set
-changes last if the file grows, and first if it shrinks. Services 3.8
+changes last if the file grows, and first if it shrinks. [doc:services/03-file-systems#3] (3.8)
 https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#81-recommended-write-ordering
 */
 

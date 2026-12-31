@@ -7,7 +7,7 @@ import "lib:strings"
 /*
 What the tile server gave, kept in the folder beside the pins, so that a place seen before is there at once and without a
 network. A list says which files those are: only they are ever renewed or deleted, and never what the user put there.
-Services 51.15
+[doc:services/51-maps#51] (51.15)
 */
 
 STORE_FILE         :: "tiles.idx"
@@ -29,7 +29,7 @@ Record :: struct {
 }
 #assert(size_of(Record) == 80)
 
-// What the server calls this version of a tile. https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.3
+// What the server calls this version of a tile. [spec:rfc-9110#8.8.3]
 Tag :: struct {
 	count: u8, // 0: it said none, or one that is too long
 	bytes: [47]u8,

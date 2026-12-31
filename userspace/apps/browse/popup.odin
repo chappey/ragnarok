@@ -8,7 +8,8 @@ import "lib:ui"
 import "lib:ui/theme"
 import "lib:web/page"
 
-// The menu of a bookmark, a tab or what is on the page, which the right button opens beside it. Services 65.17, 65.25, 65.28
+// The menu of a bookmark, a tab or what is on the page, which the right button opens beside it.
+// [doc:services/65-browse#65] (65.17, 65.25, 65.28)
 
 Popup :: enum u8 {
 	None,

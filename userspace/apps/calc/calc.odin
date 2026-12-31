@@ -1,5 +1,5 @@
 /*
-Calculator, with a mode for programmers. Services 43
+Calculator, with a mode for programmers. [doc:services/43-calc#43]
 
   calc.odin  what the user does: typing, the history, the modes and the clipboard
   units.odin 5 km to mi

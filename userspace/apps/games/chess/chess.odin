@@ -1,5 +1,5 @@
 // Chess against the computer, or for two at one machine: what the user does, and when the computer thinks.
-// rules.odin, search.odin, worth.odin and pgn.odin know nothing of this. Services 37
+// rules.odin, search.odin, worth.odin and pgn.odin know nothing of this. [doc:services/37-chess#37]
 package chess
 
 import "base:intrinsics"

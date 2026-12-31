@@ -11,7 +11,8 @@ import "lib:ui/keys"
 
 /*
 Backups. All the work is done by the tool `backup`, as in a terminal: it is started for each step, with only the folders
-which that needs, and says with --tabs what comes of it. Nothing of a backup is read here. Services 86.13
+which that needs, and says with --tabs what comes of it. Nothing of a backup is read here.
+[doc:services/86-backup#86] (86.13)
 */
 
 // Our choices

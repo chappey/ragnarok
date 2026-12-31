@@ -2,7 +2,7 @@
 A chooser for the programs, the open windows and what the desktop does at a word, filtered by typing. What begins with
 > is such a word, with = a sum, with / a file, and with @ a note. It starts what is in the folders it was given. For all
 else its exit status says what was chosen. With the argument "wallpapers" those folders have pictures instead, and one
-of them goes behind the windows. Services 5.10, 5.20
+of them goes behind the windows. [doc:services/05-wm#5] (5.10, 5.20)
 
   launcher.odin  what there is, the keys, and what is chosen
   match.odin     how well a name fits what was typed

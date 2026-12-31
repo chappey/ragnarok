@@ -8,7 +8,7 @@ import "lib:web/page"
 
 /*
 SVG drawings: files, those in data URLs, and those that stand in the page. Each is drawn in just the size in which it is
-seen, so that it is sharp at every zoom, and kept beside the other pictures. Services 65.15.
+seen, so that it is sharp at every zoom, and kept beside the other pictures. [doc:services/65-browse#65] (65.15).
 */
 
 VECTORS_MOST  :: 384 // our choice, like all of these: drawings in one size that are kept

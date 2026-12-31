@@ -3,9 +3,9 @@ package net
 import "lib:ipc"
 
 /*
-Sets the clock from a time server, https://www.rfc-editor.org/rfc/rfc4330.html, 4 and 5. Hosts on the way can forge the
+Sets the clock from a time server, [spec:rfc-4330#4] and [spec:rfc-4330#5]. Hosts on the way can forge the
 answer, so without a user asking, the clock moves by at most a day. Others would have to guess 64 bits and a port. init
-passes the time on to all programs. Services 4.9
+passes the time on to all programs. [doc:services/04-net#4] (4.9)
 */
 
 NTP_PORT      :: 123
@@ -13,7 +13,7 @@ NTP_HOST      :: "time.cloudflare.com" // our choice: a public server
 SYNC_US       :: 2 * SECOND // our choice, for one answer
 SYNC_NEXT_US  :: 16384 * SECOND // our choice, after an answer, and at most after none. Section 10 wants 15 s or more
 SYNC_RETRY_US :: 64 * SECOND // after the first failure, and then twice as long each time
-SYNC_LEAST_US :: 15 * SECOND // https://www.rfc-editor.org/rfc/rfc4330.html#section-10: never more often
+SYNC_LEAST_US :: 15 * SECOND // [spec:rfc-4330#10]: never more often
 DELAY_US_MOST :: i64(SECOND) // our choice, on the way there and back; the clock counts in seconds
 STEP_MOST     :: i64(86400) // our choice: seconds, unless the user has asked
 
@@ -169,7 +169,7 @@ sntp_in :: proc "contextless" (from: Address, port_from, port_to: u16, data: []u
 @(private="file")
 answer_use :: proc "contextless" (answer: ^Ntp, arrived: u64) -> string {
 	y := &g_sync
-	if answer.stratum == 0 { // https://www.rfc-editor.org/rfc/rfc4330.html#section-8
+	if answer.stratum == 0 { // [spec:rfc-4330#8]
 		y.refused[y.refusals % len(y.refused)] = y.server
 		y.refusals += 1
 		return "The time server wants no more questions from us"
@@ -204,7 +204,7 @@ answer_use :: proc "contextless" (answer: ^Ntp, arrived: u64) -> string {
 	return ""
 }
 
-// Microseconds since 1970, until 2104. https://www.rfc-editor.org/rfc/rfc4330.html#section-3
+// Microseconds since 1970, until 2104. [spec:rfc-4330#3]
 @(private="file")
 ntp_us :: proc "contextless" (time: u64) -> i64 {
 	seconds := i64(time >> 32) - 2_208_988_800 // from 1900 to 1970

@@ -4,8 +4,8 @@ import "base:intrinsics"
 import "lib:ipc"
 
 /*
-Echoes, https://www.rfc-editor.org/rfc/rfc792.html and https://www.rfc-editor.org/rfc/rfc4443.html#section-4.1. Each
-request sends one. `ping` and `net trace` count them and wait in between. Services 4.33
+Echoes, [spec:rfc-792] and [spec:rfc-4443#4.1]. Each
+request sends one. `ping` and `net trace` count them and wait in between. [doc:services/04-net#4] (4.33)
 */
 
 ECHO_US :: 1 * SECOND // our choice: the longest wait

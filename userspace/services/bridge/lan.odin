@@ -12,10 +12,10 @@ import "lib:ipc"
 The same lines of JSON over TCP, for whoever has the key that this machine has. Both sides prove that they do before
 anything else is read, and all that follows is encrypted. With what is between ours:
 
-  X25519                 https://www.rfc-editor.org/rfc/rfc7748.html#section-6.1
-  HMAC-SHA256            https://www.rfc-editor.org/rfc/rfc2104.html#section-2
-  HKDF-SHA256            https://www.rfc-editor.org/rfc/rfc5869.html#section-2
-  ChaCha20-Poly1305      https://www.rfc-editor.org/rfc/rfc8439.html#section-2.8
+  X25519                 [spec:rfc-7748#6.1]
+  HMAC-SHA256            [spec:rfc-2104#2]
+  HKDF-SHA256            [spec:rfc-5869#2]
+  ChaCha20-Poly1305      [spec:rfc-8439#2.8]
 
   them  "ragnarok puppet1", and a new public key
   us    a new public key
@@ -26,7 +26,7 @@ Then records go both ways: the length of the text in 4 bytes, the lowest first, 
 also covers the length. The nonce counts the records of each direction, and each has a key of its own from HKDF, out of
 what X25519 gives and the shared key. Somebody who learns that key later can read nothing that was said before.
 Left out: other versions or ciphers to choose from, new keys within a connection, and hiding how long records are.
-Services 24.12, Security 3.24
+[doc:services/24-bridge#24] (24.12), [doc:security#3] (3.24)
 */
 
 LAN_PORT     :: 47110 // our choice
@@ -174,7 +174,7 @@ prove :: proc "contextless" (key: ^[32]u8, who: string, said: []u8) -> (proof: [
 	return
 }
 
-// https://www.rfc-editor.org/rfc/rfc8439.html#section-2.8: 96 bits that never come again with this key
+// [spec:rfc-8439#2.8]: 96 bits that never come again with this key
 nonce_next :: proc "contextless" (d: ^Direction) -> (nonce: [12]u8) {
 	count := transmute([8]u8)u64le(d.count)
 	copy(nonce[4:], count[:])

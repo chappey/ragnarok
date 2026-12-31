@@ -1,6 +1,6 @@
 /*
 A text editor that works as Helix does: select first, then act, with as many cursors as wanted. It edits the files
-that it was given, each in a tab, and can reach nothing else. Services 8
+that it was given, each in a tab, and can reach nothing else. [doc:services/08-edit#8]
 */
 package edit
 

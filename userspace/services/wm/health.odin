@@ -3,7 +3,7 @@ package wm
 import "lib:ipc"
 import "lib:ui"
 
-// Says once what a disk warns of, for as long as this program runs and the disk is there. Drivers 8.9
+// Says once what a disk warns of, for as long as this program runs and the disk is there. [doc:drivers#8] (8.9)
 disks_look :: proc "contextless" () {
 	@(static) told: [ipc.DISKS_MOST]bit_set[ipc.Disk_Advice]
 	for &d, i in g_telemetry.disks {
@@ -24,7 +24,7 @@ disks_look :: proc "contextless" () {
 	}
 }
 
-// Says that a volume is there and not shown, as its files would else just be missing. Services 2.4
+// Says that a volume is there and not shown, as its files would else just be missing. [doc:services/02-init#2] (2.4)
 volume_tell :: proc "contextless" (number: u32) {
 	if number >= ipc.PARTITIONS_MOST {
 		return

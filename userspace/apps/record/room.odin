@@ -4,7 +4,7 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:ui"
 
-// How long a recording still fits on the disk. Services 54.12
+// How long a recording still fits on the disk. [doc:services/54-record#54] (54.12)
 
 @(private="file")
 ROOM_US :: u64(2_000_000) // our choice: between two looks while something is kept

@@ -7,7 +7,7 @@ import "lib:strings"
 import "lib:sys"
 
 // Pictures passed between the window manager and short-lived programs: the backdrop and screenshots. The
-// window manager never reads picture files, and these programs have no window. Security 3.10
+// window manager never reads picture files, and these programs have no window. [doc:security#3] (3.10)
 
 // The file of the backdrop, kept to draw it again for another screen size.
 Backdrop :: struct {
@@ -78,7 +78,7 @@ BACKDROP_US      :: 30_000_000 // our choice: the time limit for drawing a pictu
 BACKDROP_DEFAULT :: "wallpapers/valknut.svg"
 
 // Sets the backdrop that the window manager read in the settings: a path in /wallpapers/ on any volume, or
-// empty for the default. The window manager only gets the finished picture. Services 39
+// empty for the default. The window manager only gets the finished picture. [doc:services/39-settings-file#39]
 backdrop_set :: proc "contextless" (text: string) -> ipc.Fs_Error {
 	FOLDER :: "wallpapers/"
 	b: Backdrop
@@ -147,7 +147,8 @@ backdrop_update :: proc "contextless" () {
 		return
 	}
 	if b.system {
-		// The program reads the file again unchecked, but a bad picture gives it no more rights. Security 3.10
+		// The program reads the file again unchecked, but a bad picture gives it no more rights.
+		// [doc:security#3] (3.10)
 		region, _ := file_load(b.volume, string(b.path[:b.count]))
 		if region == 0 {
 			g_backdrop.count = g_backdrop.count if g_waits else 0

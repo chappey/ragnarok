@@ -10,7 +10,8 @@ import "lib:ui/theme"
 /*
 A program leads the user to something that it cannot open itself: a place on a disk, which `files` shows, or an address of
 the web. What stands in an address reaches whoever it names, so a program without the network could send what it knows
-that way. Therefore the user sees all of it, and who asks, before `browse` gets it. Services 5.31, Security 3.35
+that way. Therefore the user sees all of it, and who asks, before `browse` gets it. [doc:services/05-wm#5] (5.31),
+[doc:security#3] (3.35)
 */
 
 LEAD_US :: u64(400_000) // our choice, as in `files`: no key may have come for so long before one counts as an answer

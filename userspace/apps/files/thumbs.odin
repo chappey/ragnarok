@@ -14,7 +14,7 @@ import "lib:ui/theme"
 /*
 Folders as tiles, with small pictures of the pictures in them. Up to a fixed number of those is kept, in memory that
 comes as they do, and then the one that was not seen for the longest time gives way. They are made one at a time, between
-the keys, as only one large picture has room here at once. Services 23.11
+the keys, as only one large picture has room here at once. [doc:services/23-files#23] (23.11)
 */
 
 // Our choices

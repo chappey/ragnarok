@@ -8,7 +8,8 @@ import "lib:ui/theme"
 
 /*
 The list below the address while one is typed: bookmarks and pages from before that fit it. It is only an offer: what was
-typed stays as it is, and Enter goes there unless a line was chosen. Nothing of it leaves this program. Services 65.21
+typed stays as it is, and Enter goes there unless a line was chosen. Nothing of it leaves this program.
+[doc:services/65-browse#65] (65.21)
 */
 
 SUGGESTIONS_MOST :: 8 // our choice

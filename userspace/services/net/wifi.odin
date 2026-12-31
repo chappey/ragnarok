@@ -8,7 +8,7 @@ import "lib:net/wifi"
 
 /*
 With a card that has no cable: which networks there are, joining one and staying in it. The card goes where it is told,
-lib:net/wifi speaks with the access point, and what is below here only sees Ethernet. Services 4.18
+lib:net/wifi speaks with the access point, and what is below here only sees Ethernet. [doc:services/04-net#4] (4.18)
 */
 
 NEAR        :: 48 // our choice: access points to know at a time

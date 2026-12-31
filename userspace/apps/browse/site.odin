@@ -6,7 +6,8 @@ import "lib:ui"
 
 /*
 Names of sites in all languages, for people. Everything else here has only the name in ASCII, and nothing reads what this
-gives. Whoever shows it has to show the name in ASCII beside it, as the rule does not catch all that looks alike. Security 3.39
+gives. Whoever shows it has to show the name in ASCII beside it, as the rule does not catch all that looks alike.
+[doc:security#3] (3.39)
 */
 
 SITE_SHOWN_BYTES :: 1024

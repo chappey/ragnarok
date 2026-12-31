@@ -9,7 +9,7 @@ import "lib:strings"
 /*
 WebSockets, one for each channel. A job opens one, and then the main loop looks after it, where nothing waits. What is
 said between the two sides to keep it going stays here: the client only has messages. lib:net/websocket knows the frames.
-Services 4.28
+[doc:services/04-net#4] (4.28)
 https://www.rfc-editor.org/rfc/rfc6455.html
 */
 
@@ -179,7 +179,7 @@ response_check :: proc "contextless" (head, sent, key: string) -> string {
 }
 
 // Whether a field, which can be there several times, has that in its list.
-// https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.1
+// [spec:rfc-9110#5.6.1]
 @(private="file")
 field_lists :: proc "contextless" (fields, name, wanted: string, any_case: bool) -> bool {
 	at := 0

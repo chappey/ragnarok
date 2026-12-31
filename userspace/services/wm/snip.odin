@@ -9,7 +9,7 @@ import "lib:ui/theme"
 /*
 Choosing a part of the screen with the mouse, for a picture of it (Super+Shift+S) or to record it. Until that ends all
 else is darker, and the keys and the mouse go nowhere. compose draws this and screen_draw does not know of it, so it is
-never in a picture. Services 5.16
+never in a picture. [doc:services/05-wm#5] (5.16)
 */
 
 Snip :: enum {

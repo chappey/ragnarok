@@ -1,7 +1,7 @@
 /*
 A painting program for small pictures, with layers. tiles.odin has the pixels, canvas.odin paints and history.odin
 remembers, all without a window. picture.odin has the files and view.odin the window; here is what the user does.
-Services 49
+[doc:services/49-paint#49]
 */
 package paint
 

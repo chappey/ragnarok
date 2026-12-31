@@ -16,7 +16,7 @@ what the user holds, and passes on to each program it starts only what that requ
   mesh.odin     links to other machines, for a third one of this program, if there is a list of those
   serve.odin    what is done for them
 
-Services 24 and 76, Security 3.11
+[doc:services/24-bridge#24] and [doc:services/76-mesh#76], [doc:security#3] (3.11)
 */
 package bridge
 
@@ -26,7 +26,8 @@ import "lib:ipc"
 import "lib:sys"
 
 FRAME_BYTES_MOST :: 1 << 20 // our choice: one request
-CREDIT_BYTES     :: 32 * 1024 // our choice: of a response, before the host has to say that it keeps up. Drivers 14.5
+// our choice: of a response, before the host has to say that it keeps up. [doc:drivers#14] (14.5)
+CREDIT_BYTES     :: 32 * 1024
 CREDIT_US        :: u64(10_000_000) // our choice: for that
 TOLD_BYTES       :: 4096 // our choice: output that is worth waking the kernel for
 

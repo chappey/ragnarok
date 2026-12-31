@@ -7,7 +7,7 @@ import "lib:math"
 import "lib:sys"
 import "lib:ui/theme"
 
-// Windows above the tiles of their workspace, each where the user has put it. Services 5.18
+// Windows above the tiles of their workspace, each where the user has put it. [doc:services/05-wm#5] (5.18)
 
 // Our choices, in pixels
 FLOAT_SHARE   :: 65 // of 100 of the screen, the first time

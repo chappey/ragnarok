@@ -6,7 +6,8 @@ import "lib:web/page"
 
 /*
 Moving the page, or a box in it, over a few pictures, so that the eye can follow. Where it goes is known from the start,
-and more of the same adds to that. Once it is there, nothing wakes the program any more. Services 65.20
+and more of the same adds to that. Once it is there, nothing wakes the program any more.
+[doc:services/65-browse#65] (65.20)
 */
 
 @(private = "file")

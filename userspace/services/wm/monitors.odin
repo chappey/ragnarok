@@ -4,7 +4,7 @@ import "lib:draw"
 import "lib:ipc"
 
 // The monitors: side by side, each a part of the one picture that is the screen, with a workspace and a bar of its own.
-// One of them has the keys, and what we show above the windows comes up there. Services 5.24
+// One of them has the keys, and what we show above the windows comes up there. [doc:services/05-wm#5] (5.24)
 
 MONITORS :: ipc.MONITORS_MOST
 

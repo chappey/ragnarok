@@ -6,7 +6,7 @@ import "lib:ui"
 import "lib:ui/keys"
 import "lib:ui/theme"
 
-// The menu of the window, below its button at the right. Services 65.17
+// The menu of the window, below its button at the right. [doc:services/65-browse#65] (65.17)
 
 @(private = "file")
 Item :: struct {

@@ -9,7 +9,8 @@ import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/theme"
 
-// The system and the machine, from the same places as `splash` has it. What cannot be found out has no line. Services 68.2
+// The system and the machine, from the same places as `splash` has it. What cannot be found out has no line.
+// [doc:services/68-splash#68] (68.2)
 
 FACTS_MOST :: 96 // our choice. More are left out
 

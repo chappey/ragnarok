@@ -7,7 +7,7 @@ import "lib:sys"
 import "lib:ui/theme"
 
 // Pictures from and for programs that init starts: what is behind the windows, and what is on the screen.
-// Services 17
+// [doc:services/17-image#17]
 
 Shared_Picture :: struct {
 	picture:       ^ipc.Picture, // nil: none

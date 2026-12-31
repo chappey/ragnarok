@@ -8,7 +8,8 @@ import "lib:ui/theme"
 
 /*
 Files that the user takes from one window to another. The program that they come from says what they are and what to
-write beside the pointer. Whoever they go to gets them from init, and only once the button is up. Services 5.21
+write beside the pointer. Whoever they go to gets them from init, and only once the button is up.
+[doc:services/05-wm#5] (5.21)
 */
 
 MARK :: 3 // our choice: pixels, around the window that they would go to

@@ -3,7 +3,7 @@ package terminal
 import "lib:ipc"
 
 // `check` has the service of a volume look over all of it, and tells what it found. `repair` also says what can be done
-// about it, and does that if it is told to. Services 3.11, 3.12
+// about it, and does that if it is told to. [doc:services/03-file-systems#3] (3.11, 3.12)
 
 CHECK_TRIES :: 5 // our choice: how often it begins again if somebody writes there meanwhile
 CHECK_BUSY_US :: 5_000_000 // our choice: how long it waits for a file that is being written there

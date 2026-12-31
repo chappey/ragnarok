@@ -10,7 +10,7 @@ import "lib:net/mesh"
 This machine as a part of a mesh: it stays connected to the hub that mesh.ini names, others can connect to it if that
 says so, and it does for each machine what the list lets that one have. lib:net/mesh knows what is said; this moves the
 bytes, and gives each stream to who looks after it. Nothing here waits for one machine while another wants something,
-but for the one method of the bridge that is being done, and links go on during that, too. Services 76
+but for the one method of the bridge that is being done, and links go on during that, too. [doc:services/76-mesh#76]
 */
 
 MESH_BYTES_MOST :: 16 * 1024 // our choice: of mesh.ini

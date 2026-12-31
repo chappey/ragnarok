@@ -7,7 +7,7 @@ import "lib:sys"
 
 /*
 Pictures of the screen for the program that records it, and the orders for that, from keys and from other programs.
-There is one such program at most, and nothing here waits for it. Services 54
+There is one such program at most, and nothing here waits for it. [doc:services/54-record#54]
 */
 
 RECORDERS       :: 8 // our choice: programs that can give orders at the same time

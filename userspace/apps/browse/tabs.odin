@@ -593,7 +593,7 @@ arrived :: proc "contextless" (index: int) {
 		if number == g_tab {
 			page_leave()
 		}
-		// The fragment of what was asked for stays. https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.2
+		// The fragment of what was asked for stays. [spec:rfc-9110#10.2.2]
 		whole: Address
 		asked := address_text(&t.address)
 		address_set(&whole, address_text(&r.url), asked[len(without_fragment(asked)):])

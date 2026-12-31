@@ -4,7 +4,7 @@ import "lib:ipc"
 
 /*
 Connects to a host by what answers first of its addresses, IPv6 or IPv4, while the name server may still be telling them.
-One where nobody is costs a moment, not the 15 seconds until TCP gives up. Services 4.25
+One where nobody is costs a moment, not the 15 seconds until TCP gives up. [doc:services/04-net#4] (4.25)
 */
 
 ATTEMPT_US :: 250_000 // the head start of one attempt before the next. https://www.rfc-editor.org/rfc/rfc8305.html#section-8

@@ -4,14 +4,14 @@ import "base:intrinsics"
 import "lib:sys"
 
 // TCP, for connections that we open, and those that listen.odin lets in.
-// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10
+// [spec:rfc-9293#3.10]
 
 CONNECTIONS :: 32 // our choice: more than can be in use, as those that are over stay for a while
 IN_BYTES    :: 256 * 1024 // our choice: a power of two. How much can be on its way to us
 OUT_BYTES   :: 128 * 1024 // our choice: 50 Mbit/s to a host that is 20 ms away. More would fill the queue of a router
 BLOCK       :: 4 // our choice: connections that get their memory together
-IN_SCALE    :: 3 // https://www.rfc-editor.org/rfc/rfc7323.html#section-2
-TRIES_MOST  :: 8 // our choice, two minutes; https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.3
+IN_SCALE    :: 3 // [spec:rfc-7323#2]
+TRIES_MOST  :: 8 // our choice, two minutes; [spec:rfc-9293#3.8.3]
 OPEN_TRIES_MOST :: 3 // our choice, 15 seconds
 SILENCE_US  :: 20 * SECOND // our choice: the longest that a reader waits for the next bytes
 SLOWEST     :: 4 * 1024 // our choice: bytes each second, for what still has to go out before a reader can get any
@@ -60,7 +60,7 @@ Connection :: struct {
 	resent:            u32, // up to where holes were filled since then
 	first_due:         bool, // the first hole has to go out again now
 	rescued:           bool,
-	// https://www.rfc-editor.org/rfc/rfc6298.html
+	// [spec:rfc-6298]
 	smooth, variance:  u64,
 	timeout, due:      u64,
 	tries:             int,
@@ -128,7 +128,7 @@ connection_spare :: proc "contextless" () -> bool {
 	return free > JOBS
 }
 
-// Whether a comes after b. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.4
+// Whether a comes after b. [spec:rfc-9293#3.4]
 after :: proc "contextless" (a, b: u32) -> bool {
 	return i32(a - b) > 0
 }
@@ -154,7 +154,7 @@ tcp_open :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, prob
 	from, _, _ := route(to)
 	c.from, c.to, c.peer, c.job = from, to, peer, g_job
 	c.port = port_next()
-	// https://www.rfc-editor.org/rfc/rfc6528.html#section-3 wants what nobody can guess. This is that.
+	// [spec:rfc-6528#3] wants what nobody can guess. This is that.
 	c.una = u32(random())
 	c.next, c.high, c.recover = c.una, c.una, c.una
 	c.state = .Opening
@@ -164,7 +164,7 @@ tcp_open :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, prob
 }
 
 // Queues all the bytes. False if the connection broke, or the other side took nothing for as long as a reader waits: it
-// can say for ever that it has no room. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.6.1
+// can say for ever that it has no room. [spec:rfc-9293#3.8.6.1]
 tcp_write :: proc "contextless" (c: ^Connection, data: []u8) -> bool {
 	rest := data
 	end := u64(0) // there is no job in the main loop, where whoever writes looks for room first
@@ -227,7 +227,7 @@ tcp_take :: proc "contextless" (c: ^Connection, into: []u8) -> int {
 	n := copy(into, c.in_bytes[c.in_first:][:min(c.in_count, IN_BYTES - c.in_first)])
 	c.in_first = (c.in_first + u32(n)) % IN_BYTES
 	c.in_count -= u32(n)
-	// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.6.2.2: announce a larger window only once it has grown by a
+	// [spec:rfc-9293#3.8.6.2.2]: announce a larger window only once it has grown by a
 	// quarter. An ACK that repeats the last one would count as a duplicate, and three of those as a lost segment.
 	largest := min(IN_BYTES, 0xFFFF << window_scale(c))
 	if c.state == .Open && !c.peer_finished && i32(c.in_next + window_free(c) - c.in_edge) >= i32(largest / 4) {
@@ -307,7 +307,7 @@ tcp_tick :: proc "contextless" () -> (due: u64) {
 				tcp_fail(&c, "The host does not answer")
 				continue
 			}
-			// https://www.rfc-editor.org/rfc/rfc5681.html#section-3.1, and RFC 6298, 5.5
+			// [spec:rfc-5681#3.1], and [spec:rfc-6298#5] (5.5)
 			if c.tries == 1 {
 				c.slow = max((c.high - c.una) / 2, 2 * c.mss)
 			}
@@ -367,7 +367,8 @@ data_send :: proc "contextless" (c: ^Connection, force: bool) -> bool {
 			c.next = r.to
 		}
 	}
-	if c.high == c.una && now() - c.sent_at > c.timeout { // nothing is known about the way any more. RFC 5681, 4.1
+	// nothing is known about the way any more. [spec:rfc-5681#4.1]
+	if c.high == c.una && now() - c.sent_at > c.timeout {
 		c.congestion = min(c.congestion, window_first(c))
 	}
 	sent := c.next - c.una
@@ -429,10 +430,10 @@ segment_send :: proc "contextless" (c: ^Connection, sequence, length: u32, flags
 	at := size_of(Tcp)
 	if flags & SYN != 0 {
 		most := u16(1460 if is_v4(c.to) else 1440)
-		// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.2: the largest segment, nothing, the scale
+		// [spec:rfc-9293#3.2]: the largest segment, nothing, the scale
 		options := [?]u8{2, 4, u8(most >> 8), u8(most)}
 		at += copy(p.body[at:], options[:])
-		// An answer only has these if the question had: https://www.rfc-editor.org/rfc/rfc7323.html#section-2.2 and
+		// An answer only has these if the question had: [spec:rfc-7323#2.2] and
 		// https://www.rfc-editor.org/rfc/rfc2018.html#section-4
 		if flags & ACK == 0 || c.scales {
 			options = {1, 3, 3, IN_SCALE}
@@ -473,7 +474,7 @@ tcp_acks_send :: proc "contextless" () {
 	}
 }
 
-// Answers a segment that belongs to nothing. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10.7.1
+// Answers a segment that belongs to nothing. [spec:rfc-9293#3.10.7.1]
 reset_send :: proc "contextless" (from: Address, segment: ^Tcp, length: u32) {
 	p: Packet
 	if segment.flags & RST != 0 || !packet_begin(&p, from, PROTOCOL_TCP) {
@@ -533,7 +534,7 @@ tcp_in :: proc "contextless" (from, to: Address, segment: []u8) {
 		return
 	}
 
-	// The order of the checks is that of https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10.7.4
+	// The order of the checks is that of [spec:rfc-9293#3.10.7.4]
 	if !sequence_check(c, flags, sequence, length) {
 		return
 	}
@@ -542,7 +543,7 @@ tcp_in :: proc "contextless" (from, to: Address, segment: []u8) {
 		return
 	}
 	if c.state == .Answering {
-		// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10.7.4, SYN-RECEIVED STATE of the fifth check
+		// [spec:rfc-9293#3.10.7.4], SYN-RECEIVED STATE of the fifth check
 		if ack != c.una + 1 {
 			reset_send(from, header, length)
 			return
@@ -608,7 +609,7 @@ ack_in :: proc "contextless" (c: ^Connection, header: ^Tcp, options: []u8, lengt
 	if is_new {
 		acked(c, ack)
 	}
-	// https://www.rfc-editor.org/rfc/rfc6675.html#section-2, and for others https://www.rfc-editor.org/rfc/rfc5681.html#section-2
+	// https://www.rfc-editor.org/rfc/rfc6675.html#section-2, and for others [spec:rfc-5681#2]
 	if sack_in(c, options) || !c.sacks && !is_new && ack == c.una && length == 0 && told == c.window && c.high != c.una {
 		repeated(c)
 	}
@@ -648,7 +649,7 @@ text_in :: proc "contextless" (c: ^Connection, sequence: u32, data: []u8, last: 
 	}
 }
 
-// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10.7.3
+// [spec:rfc-9293#3.10.7.3]
 opening_in :: proc "contextless" (c: ^Connection, header: ^Tcp, options: []u8, length: u32) {
 	if header.flags & ACK == 0 {
 		return // it opens one to us at the same time: we do not take that
@@ -672,7 +673,7 @@ opening_in :: proc "contextless" (c: ^Connection, header: ^Tcp, options: []u8, l
 	c.ack_due = true
 }
 
-// What the other side says about itself in its SYN. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.2
+// What the other side says about itself in its SYN. [spec:rfc-9293#3.2]
 options_take :: proc "contextless" (c: ^Connection, options: []u8) {
 	most := u32(536 if is_v4(c.to) else 1220) // section 3.7.1
 	rest := options
@@ -695,13 +696,13 @@ options_take :: proc "contextless" (c: ^Connection, options: []u8) {
 		}
 		rest = rest[rest[1]:]
 	}
-	// What every IPv6 link carries, so that no packet of ours is ever too big. RFC 8200, 5
+	// What every IPv6 link carries, so that no packet of ours is ever too big. [spec:rfc-8200#5]
 	c.mss = clamp(most, 64, 1460 if is_v4(c.to) else 1220)
 	c.congestion = window_first(c)
 	c.slow = max(u32)
 }
 
-// https://www.rfc-editor.org/rfc/rfc5681.html#section-3.1
+// [spec:rfc-5681#3.1]
 window_first :: proc "contextless" (c: ^Connection) -> u32 {
 	return min(4 * c.mss, max(2 * c.mss, 4380))
 }
@@ -719,7 +720,7 @@ acked :: proc "contextless" (c: ^Connection, ack: u32) {
 	}
 	sacked_trim(c)
 	c.tries = 0
-	if c.timing && after(ack, c.timed) { // https://www.rfc-editor.org/rfc/rfc6298.html#section-2
+	if c.timing && after(ack, c.timed) { // [spec:rfc-6298#2]
 		c.timing = false
 		took := now() - c.timed_at
 		if c.smooth == 0 {
@@ -753,7 +754,7 @@ data_in :: proc "contextless" (c: ^Connection, at: u32, data: []u8) {
 	new := Range{c.in_next + at, c.in_next + at + u32(len(data))}
 	if at > 0 {
 		early_add(&c.early, new)
-		tcp_acks_send() // at once, as the other side counts them. RFC 5681, 4.2
+		tcp_acks_send() // at once, as the other side counts them. [spec:rfc-5681#4.2]
 		return
 	}
 	end := early_take(&c.early, new.to)

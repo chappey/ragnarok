@@ -60,7 +60,7 @@ files_of :: proc "contextless" (p: ^Path) -> (f: ^ipc.Files, below: string) {
 }
 
 // What is left of a path behind the root of a connection. Letters of ASCII match in either case, as names
-// do. This is only to find the right one: the service holds each to its root. Security 3.3
+// do. This is only to find the right one: the service holds each to its root. [doc:security#3] (3.3)
 path_below :: proc "contextless" (r: ^Reach, path: string) -> (below: string, ok: bool) {
 	n := r.root_count
 	if n == 0 {

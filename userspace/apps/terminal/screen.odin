@@ -114,7 +114,7 @@ screen_open :: proc "contextless" () {
 
 screen_clear :: proc "contextless" () {
 	if ipc.g_window == nil {
-		show_puts("\x1B[2J\x1B[H") // ECMA-48, 8.3.39 and 8.3.21
+		show_puts("\x1B[2J\x1B[H") // [spec:ecma-48#8.3.39] and [spec:ecma-48#8.3.21]
 		return
 	}
 	g_lines[g_line_count % LINES] = g_end
@@ -242,7 +242,7 @@ show_glyph :: proc "contextless" (c: rune) {
 }
 
 // What can be shown of some bytes: UTF-8 in a window, ASCII at COM1.
-// https://www.rfc-editor.org/rfc/rfc3629.html#section-3
+// [spec:rfc-3629#3]
 show_text :: proc "contextless" (text: []u8) {
 	@(static) partial: rune
 	@(static) more: int

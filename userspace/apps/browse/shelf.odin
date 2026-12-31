@@ -5,7 +5,7 @@ import "lib:strings"
 import "lib:ui"
 import "lib:ui/theme"
 
-// The bookmarks in a row below the address. Services 65.17
+// The bookmarks in a row below the address. [doc:services/65-browse#65] (65.17)
 
 PILLS_MOST   :: 28 // our choice, like the next one
 PILL_COLUMNS :: 22 // of a title. The rest is left out

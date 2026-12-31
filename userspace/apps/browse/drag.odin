@@ -4,7 +4,8 @@ import "lib:draw"
 import "lib:ui"
 import "lib:ui/theme"
 
-// Dragging a tab: along the others to another place, or away from them to a window of its own. Services 65.25
+// Dragging a tab: along the others to another place, or away from them to a window of its own.
+// [doc:services/65-browse#65] (65.25)
 
 @(private = "file")
 DRAG_REACH   :: 6 // our choice, like the next one: pixels that a click can move

@@ -2,7 +2,7 @@
 Shows pages of the web, and runs their scripts only on sites where the user wants that, as most of what is made of text does
 not need them. Reading a page is done by lib:web/html, lib:web/css, lib:web/layout and lib:web/page, and scripts by lib:web/js and lib:web/dom; all
 of that, and with it whatever a server sends, stays in this program, which has the network, a few places on the disk and
-nothing else. Services 65
+nothing else. [doc:services/65-browse#65]
 */
 package browse
 

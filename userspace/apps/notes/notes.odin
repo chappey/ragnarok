@@ -1,5 +1,5 @@
 /*
-Notes and tasks: the .md and .txt files of one folder, each change of which is saved at once. Services 42
+Notes and tasks: the .md and .txt files of one folder, each change of which is saved at once. [doc:services/42-notes#42]
 
   notes.odin   keys, and what they do
   folder.odin  the files

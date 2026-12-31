@@ -13,7 +13,7 @@ import "lib:ui/theme"
 /*
 What is in an archive. Of a ZIP file only the list of files is read here, and of a tar archive, which has none, nothing: the
 tool `tar` lists it. That and `unzip` unpack them, as programs of their own that have the archive and one new folder, and
-nothing else. Services 7.10, 7.15 and 23.5, Security 3.12
+nothing else. [doc:services/07-tools#7] (7.10, 7.15) and [doc:services/23-files#23] (23.5), [doc:security#3] (3.12)
 */
 
 ARCHIVE_BYTES :: 4 << 20 // our choice: of its list of files, as for unzip

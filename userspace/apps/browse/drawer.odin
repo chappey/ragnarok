@@ -13,7 +13,7 @@ import "lib:ui"
 /*
 What lies over the right of the page if one asks for it: the bookmarks, where the user was, and what was saved. It is open
 for as long as it has the keys, which go to its search. Titles, addresses and names of files are the words of others, and
-here they are only text. Services 65.17
+here they are only text. [doc:services/65-browse#65] (65.17)
 */
 
 Drawer :: enum u8 {

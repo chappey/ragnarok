@@ -8,7 +8,7 @@ import "lib:ui/theme"
 
 /*
 How bright the screen is: every pixel is made darker on its way there, so it works with any screen, but the light behind
-it stays as it is. Pictures of the screen do not know of it. Services 5.28
+it stays as it is. Pictures of the screen do not know of it. [doc:services/05-wm#5] (5.28)
 */
 
 // Our choices

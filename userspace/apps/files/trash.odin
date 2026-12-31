@@ -7,7 +7,7 @@ import "lib:ui"
 import "lib:ui/app"
 
 // The trash of a volume: what was deleted lies in one folder of it, and in another a small file for each of them says
-// where it was. Only whoever has the volume as a whole can get there. Services 23.9
+// where it was. Only whoever has the volume as a whole can get there. [doc:services/23-files#23] (23.9)
 
 TRASH       :: ".trash"
 TRASH_FILES :: ".trash/files"

@@ -9,7 +9,7 @@ import "lib:ui"
 import "lib:ui/keys"
 import "lib:ui/theme"
 
-// The order of a folder, and the small menu that chooses it. Services 23.14
+// The order of a folder, and the small menu that chooses it. [doc:services/23-files#23] (23.14)
 
 Sort :: enum u8 {
 	Name,

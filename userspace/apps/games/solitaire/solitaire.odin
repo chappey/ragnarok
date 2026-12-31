@@ -1,5 +1,6 @@
 // Klondike, with the mouse or the keys. The rules are in rules.odin and what a player could do in hint.odin, the look of
-// a card in cards.odin and how it moves in float.odin, and how all games went in stats.odin. Services 36
+// a card in cards.odin and how it moves in float.odin, and how all games went in stats.odin.
+// [doc:services/36-solitaire#36]
 package solitaire
 
 import "lib:draw"

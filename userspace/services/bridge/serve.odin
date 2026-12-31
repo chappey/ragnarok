@@ -10,7 +10,7 @@ What is done for other machines, a stream for each thing. None has more than the
 folders that are exported to that machine and nothing beside them, as with exportfs of Plan 9, whose client
 chooses what it wants and whose server decides what there is. http://doc.cat-v.org/plan_9/4th_edition/papers/net/,
 6.1. A line of `cpu` runs in a terminal of its own that init confines to them, so that not even this program has to be
-trusted with it. Services 76.4 and 76.5
+trusted with it. [doc:services/76-mesh#76] (76.4 and 76.5)
 
   rpc         a request, as a line of JSON, and its response
   fs list     a line for each entry: d or f, its size, when it was modified, and its name, with tabs between. What is

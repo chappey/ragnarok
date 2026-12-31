@@ -1,5 +1,6 @@
 /*
-A hex editor. It writes over the bytes of one file, which keeps its length, and can reach nothing else. Services 46
+A hex editor. It writes over the bytes of one file, which keeps its length, and can reach nothing else.
+[doc:services/46-inspect#46]
 
   inspect.odin                          the keys, the mouse, and the work in between
   file.odin, bytes.odin                 the file, and what of it is in memory

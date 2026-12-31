@@ -9,7 +9,8 @@ import "lib:time"
 import "lib:ui"
 import "lib:ui/theme"
 
-// The bar: a few pills at one side of each monitor, with the desktop between them and a little behind them. Services 5.6
+// The bar: a few pills at one side of each monitor, with the desktop between them and a little behind them.
+// [doc:services/05-wm#5] (5.6)
 
 BAR_ROWS_MOST :: 96
 PLAYING_MOST  :: 32 // our choice: characters

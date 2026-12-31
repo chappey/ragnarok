@@ -35,7 +35,7 @@ dashed_end :: proc "contextless" (text: []u8, from: int) -> int {
 	return at
 }
 
-// https://www.rfc-editor.org/rfc/rfc8259.html#section-2
+// [spec:rfc-8259#2]
 json_token :: proc "contextless" (text: []u8, from: int) -> (end: int, token: Token) {
 	switch text[from] {
 	case '"':
@@ -59,7 +59,7 @@ is_in_number :: proc "contextless" (c: u8) -> bool {
 	return c == '.' || c == '-' || c == '+'
 }
 
-// Services 38
+// [doc:services/38-ini#38]
 ini_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: int, token: Token) {
 	if from > l.start {
 		return len(text), .String
@@ -253,7 +253,7 @@ word_of_typst :: proc "contextless" (word: string, other: Token) -> Token {
 	return other
 }
 
-// Services 70
+// [doc:services/70-shell#70]
 shell_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: int, token: Token) {
 	c := text[from]
 	begins := from == l.start || is_break(text[from - 1])

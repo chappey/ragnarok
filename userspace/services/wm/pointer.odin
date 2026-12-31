@@ -8,7 +8,7 @@ import "lib:sys"
 /*
 The pointer, whose shape tells what a button would do where it is. The card draws it above everything, or else we do.
 The image that the card gets points with its first pixel. So one that points with its middle is given further up and to
-the left, and is cut at the edges of a monitor, where that cannot be. Services 5.18
+the left, and is cut at the edges of a monitor, where that cannot be. [doc:services/05-wm#5] (5.18)
 */
 
 Pointer :: enum {

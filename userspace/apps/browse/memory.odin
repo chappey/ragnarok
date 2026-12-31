@@ -11,7 +11,7 @@ import "lib:web/page"
 
 /*
 Memory that the machine may not have, as all programs together can want more than there is. ipc.memory_new ends the
-program then, and nobody would see why the window is gone. Services 65.4
+program then, and nobody would see why the window is gone. [doc:services/65-browse#65] (65.4)
 */
 
 // Our choices: what this program takes for itself and its lists

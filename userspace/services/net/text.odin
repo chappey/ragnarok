@@ -27,7 +27,7 @@ put_address :: proc "contextless" (a: Address) {
 
 ADDRESS_TEXT_BYTES :: 8 * 4 + 7 // eight groups of IPv6 with colons between them
 
-// https://www.rfc-editor.org/rfc/rfc5952.html#section-4
+// [spec:rfc-5952#4]
 address_text :: proc "contextless" (a: Address, into: ^[ADDRESS_TEXT_BYTES]u8) -> string {
 	if is_v4(a) {
 		return fmt.bprintf(into[:], "%i.%i.%i.%i", a[12], a[13], a[14], a[15])
@@ -58,7 +58,7 @@ address_text :: proc "contextless" (a: Address, into: ^[ADDRESS_TEXT_BYTES]u8) -
 	return string(into[:count])
 }
 
-// https://www.rfc-editor.org/rfc/rfc4291.html#section-2.2, and four numbers with dots
+// [spec:rfc-4291#2.2], and four numbers with dots
 address_parse :: proc "contextless" (text: string) -> (a: Address, ok: bool) {
 	if v4, is := v4_parse(text); is {
 		return mapped(v4), true

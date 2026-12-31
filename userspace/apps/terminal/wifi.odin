@@ -7,7 +7,7 @@ import "lib:ui/keys"
 import "lib:ui"
 import "lib:net/wifi/typed"
 
-// `wifi`: the network service does all of it, and this asks and waits. Services 4.18
+// `wifi`: the network service does all of it, and this asks and waits. [doc:services/04-net#4] (4.18)
 
 WIFI_LOOK_US    :: u64(200_000) // our choice: how often to look whether it is done
 WIFI_SCAN_US    :: u64(25_000_000) // our choice

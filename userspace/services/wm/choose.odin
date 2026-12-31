@@ -6,7 +6,7 @@ import "lib:ipc"
 /*
 A program asks the user for a file or folder. That opens `files` above its window, to choose one, and init then connects the program
 to what was chosen and to nothing else. So the pick is the permission, and all here is about one thing: that it was the
-user, and that they knew for whom. Services 5.30, Security 3.32
+user, and that they knew for whom. [doc:services/05-wm#5] (5.30), [doc:security#3] (3.32)
 */
 
 CHOICE_US       :: u64(2_000_000) // our choice: after a key or a button, a program that is busy still can ask

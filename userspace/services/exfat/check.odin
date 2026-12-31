@@ -8,7 +8,7 @@ import "lib:sys"
 /*
 Checks the whole volume and changes nothing; repair.odin does. It follows every name to all of its clusters, and compares
 those with the allocation bitmap. Each request does one short step, and other clients are served in between. A write by
-anybody ends the check, as what it has seen is then out of date. Services 3.11
+anybody ends the check, as what it has seen is then out of date. [doc:services/03-file-systems#3] (3.11)
 
 It needs a bit for each cluster. Without enough memory for that, the volume is walked several times, for a part of its
 clusters each time.

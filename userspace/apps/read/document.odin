@@ -179,7 +179,7 @@ document_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, path, name
 	return true
 }
 
-// A PDF may begin with something else. ISO 32000-1, Annex H.3, note 13
+// A PDF may begin with something else. [spec:iso-32000] (Annex H.3, note 13)
 @(private = "file")
 head_has :: proc "contextless" (head, what: string) -> bool {
 	for i in 0 ..= len(head) - len(what) {

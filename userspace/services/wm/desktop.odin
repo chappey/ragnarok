@@ -5,8 +5,8 @@ import "lib:ipc"
 import "lib:sys"
 
 // Tells whoever drives the desktop from outside what windows there are, and wakes them. There is nobody unless
-// the machine has a channel to its host (Services 24.6). What the pictures cost is told to whoever has the
-// telemetry, and wakes nobody: the telling should not change what is measured. Services 5.14
+// the machine has a channel to its host ([doc:services/24-bridge#24] (24.6)). What the pictures cost is told to whoever
+// has the telemetry, and wakes nobody: the telling should not change what is measured. [doc:services/05-wm#5] (5.14)
 
 g_remotes: [3]Remote // one over the channel to the host, one over the network, and one for the mesh
 g_counters: ^ipc.Desktop // nil: there was no memory for it

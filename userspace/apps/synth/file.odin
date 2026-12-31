@@ -11,8 +11,8 @@ import "lib:strings"
 import "lib:ui/app"
 
 /*
-A .synth file has the instruments that were changed and the loops with theirs, as text (Services 38), and is written whole.
-The loops can also be written as a WAV or FLAC file. Both go only where the user says.
+A .synth file has the instruments that were changed and the loops with theirs, as text ([doc:services/38-ini#38]), and
+is written whole. The loops can also be written as a WAV or FLAC file. Both go only where the user says.
 */
 
 ENDING  :: ".synth"

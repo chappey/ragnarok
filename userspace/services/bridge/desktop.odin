@@ -6,7 +6,7 @@ import "lib:strconv"
 import "lib:strings"
 import "lib:system/registry"
 
-// Windows, and the programs behind them. Services 24.6
+// Windows, and the programs behind them. [doc:services/24-bridge#24] (24.6)
 
 WINDOW_US     :: u64(10_000_000) // our choice: for a new program to have a window, or a stopped one to lose it
 SCREENSHOT_US :: u64(60_000_000) // our choice
@@ -77,7 +77,7 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 		if app.overlay || flags != {} || given.dir.kind != .None || given.file.kind != .None {
 			return refuse("Only the window manager opens that" if app.overlay else "An app is given its args, and what it needs anyway")
 		}
-		grants := app.grants - {.Clipboard} // which we do not have. Security 3.11
+		grants := app.grants - {.Clipboard} // which we do not have. [doc:security#3] (3.11)
 		if !g_audio {
 			grants -= {.Audio}
 		}

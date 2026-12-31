@@ -5,7 +5,7 @@ import "lib:ipc"
 import "lib:sys"
 
 // Connections that a client uses as it likes, one for each channel. Only opening one waits. With TLS the keys stay here,
-// and the client has what is inside. Services 4.14
+// and the client has what is inside. [doc:services/04-net#4] (4.14)
 
 STREAM_ROOM :: REPLY_BYTES + 22 // kept free for what TLS has to say by itself, and for record_seal
 
@@ -121,7 +121,7 @@ stream_take :: proc "contextless" (c: ^Client, into: []u8) -> (count: int, end: 
 		end = .Done
 	case t.problem != "" || s.state != .Open:
 		end = .Broken
-	case s.peer_finished && !tls_has_record(s): // whoever cut it off need not be the server. RFC 8446, 6.1
+	case s.peer_finished && !tls_has_record(s): // whoever cut it off need not be the server. [spec:rfc-8446#6.1]
 		t.problem, end = "The connection ended before the server said so", .Broken
 	}
 	return

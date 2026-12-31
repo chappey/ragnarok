@@ -1,5 +1,5 @@
 /*
-All characters that a font of the system has, to look at and to copy. Services 48
+All characters that a font of the system has, to look at and to copy. [doc:services/48-glyphs#48]
 
   glyphs.odin  the window, the keys and the mouse
   strip.odin   the row with the fonts, and the characters that are kept

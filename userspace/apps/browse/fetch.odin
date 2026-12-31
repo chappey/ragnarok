@@ -21,7 +21,8 @@ MOVES_MOST       :: 10 // our choice
 WAIT_US          :: u64(60_000_000) // our choice: for one part of an answer
 POST_BYTES       :: 256 * 1024 // our choice: what a form can send without its files
 // Our choice. Sites read the words after our name in this order, and send what does not know them to an old page or to none.
-// They know few systems, too, so this names one that they do. The number of Chrome ages: raise it now and then. Services 65.33
+// They know few systems, too, so this names one that they do. The number of Chrome ages: raise it now and then.
+// [doc:services/65-browse#65] (65.33)
 AGENT            :: "Mozilla/5.0 (X11; Linux x86_64) Ragnarok/1.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 
 Connection :: struct {
@@ -45,7 +46,7 @@ g_connection_count: int
 g_post: []u8 // what the last form sent
 g_post_count: int
 g_post_key: Key // who it is for
-g_post_type: [128]u8 // of that. https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3
+g_post_type: [128]u8 // of that. [spec:rfc-9110#8.3]
 g_post_type_count: int
 @(private = "file")
 g_post_own: []u8 // for forms without files
@@ -265,7 +266,7 @@ ask :: proc "contextless" (c: ^Connection) {
 	if c.from.secure {
 		fetch_told(c, r, page, source, has_source)
 	}
-	// Who asked is told to the same server only. https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.3
+	// Who asked is told to the same server only. [spec:rfc-9110#10.1.3]
 	if has_source && url.same_origin(source, c.from) {
 		field_add("Referer: ", without_fragment(came_from))
 	}
@@ -322,7 +323,7 @@ fetch_told :: proc "contextless" (c: ^Connection, r: ^Resource, page, source: ur
 }
 
 // Whether the page on show came from home. One from the internet must not reach what is there through its parts, and
-// nobody knows who wrote one from the disk. Security 3.34
+// nobody knows who wrote one from the disk. [doc:security#3] (3.34)
 is_near :: proc "contextless" () -> bool {
 	e := entry()
 	r := resource_of(e.key) if e != nil else nil
@@ -417,7 +418,7 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 		}
 	}
 	at := 0
-	switch status { // https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4
+	switch status { // [spec:rfc-9110#15.4]
 	case 301, 302, 303, 307, 308:
 		leads, there := ipc.http_field(head, "Location", &at)
 		if !there {

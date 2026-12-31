@@ -4,7 +4,7 @@ import "lib:ipc"
 import "lib:math"
 import "lib:strconv"
 
-// A note, through this terminal's own stream. Services 6
+// A note, through this terminal's own stream. [doc:services/06-audio#6]
 
 TONE_FRAMES    :: ipc.AUDIO_RATE // a second
 TONE_FADE      :: ipc.AUDIO_RATE / 100 // 10 ms in and out, so that it does not click

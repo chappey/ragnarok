@@ -7,7 +7,7 @@ import "lib:sys"
 
 // Connections. Each is a region that two programs share, and an event to wake the other side. These rows
 // are a program's rights: a request is checked against them, never against the program's name.
-// Services 2.2, Security 3
+// [doc:services/02-init#2] (2.2), [doc:security#3]
 
 LINKS_MOST :: 512 // our choice
 // Our choices: of one service, and of the window manager. Each of the latter can have two messages in the queue, that its

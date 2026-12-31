@@ -1,6 +1,6 @@
 /*
 The raven in the corner of the screen: it shows a new user around, and has the best keys of whatever they work with.
-The window manager gives it the place, and it never gets the keys. Services 75
+The window manager gives it the place, and it never gets the keys. [doc:services/75-guide#75]
 
   guide.odin   what it does, and when
   tour.odin    what it has to say

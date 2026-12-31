@@ -4,7 +4,7 @@ import "base:intrinsics"
 
 // IPv6 autoconfiguration from router advertisements, and Neighbor Discovery.
 
-// https://www.rfc-editor.org/rfc/rfc4861.html#section-4 (the messages) and 10 (the numbers)
+// [spec:rfc-4861#4] (the messages) and 10 (the numbers)
 ROUTER_SOLICIT   :: 133
 ROUTER_ADVERTISE :: 134
 SOLICIT          :: 135
@@ -27,10 +27,10 @@ g_v6: struct {
 	due:         u64,
 }
 
-ALL_NODES   :: Address{0 = 0xFF, 1 = 2, 15 = 1} // https://www.rfc-editor.org/rfc/rfc4291.html#section-2.7.1
+ALL_NODES   :: Address{0 = 0xFF, 1 = 2, 15 = 1} // [spec:rfc-4291#2.7.1]
 ALL_ROUTERS :: Address{0 = 0xFF, 1 = 2, 15 = 2}
 
-// https://www.rfc-editor.org/rfc/rfc4862.html#section-5
+// [spec:rfc-4862#5]
 router_tick :: proc "contextless" () -> (due: u64) {
 	v := &g_v6
 	at := now()
@@ -84,7 +84,7 @@ route_v6 :: proc "contextless" (to: Address) -> (from, next: Address, ok: bool) 
 
 // Asks for the MAC address of `target`. With `from` 0, it checks whether another host uses our address.
 solicit_send :: proc "contextless" (from, target: Address) {
-	// https://www.rfc-editor.org/rfc/rfc4291.html#section-2.7.1 (Solicited-Node Address)
+	// [spec:rfc-4291#2.7.1] (Solicited-Node Address)
 	to := Address{0 = 0xFF, 1 = 2, 11 = 1, 12 = 0xFF, 13 = target[13], 14 = target[14], 15 = target[15]}
 	p: Packet
 	mac, _ := neighbor_mac(to)
@@ -103,7 +103,7 @@ advertise_send :: proc "contextless" (target, to: Address, mac: [6]u8) {
 }
 
 // Sends either message. `option` is the type of the option with our MAC address, or 0 for none.
-// https://www.rfc-editor.org/rfc/rfc4861.html#section-4.3, and 4.4
+// [spec:rfc-4861#4.3], and 4.4
 neighbor_send :: proc "contextless" (p: ^Packet, type, flags: u8, target: Address, option: u8) {
 	intrinsics.mem_zero(raw_data(p.body), 32)
 	target := target
@@ -137,7 +137,7 @@ ndp_in :: proc "contextless" (from: Address, body: []u8) {
 		ours := target == v.link || target == v.address
 		tentative := target == v.link && now() < v.link_from || target == v.address && now() < v.from
 		if body[0] == ADVERTISE {
-			if ours { // https://www.rfc-editor.org/rfc/rfc4862.html#section-5.4.4
+			if ours { // [spec:rfc-4862#5.4.4]
 				address_drop(target)
 			} else if has_mac {
 				neighbor_learn(target, mac)
@@ -180,7 +180,7 @@ address_drop :: proc "contextless" (address: Address) {
 	}
 }
 
-// Splits off the next option. Lengths count units of 8 bytes. https://www.rfc-editor.org/rfc/rfc4861.html#section-4.6
+// Splits off the next option. Lengths count units of 8 bytes. [spec:rfc-4861#4.6]
 option_next :: proc "contextless" (options: ^[]u8) -> (option: []u8, ok: bool) {
 	if len(options) < 8 {
 		return
@@ -205,7 +205,7 @@ option_mac :: proc "contextless" (options: []u8, type: u8) -> (mac: [6]u8, ok: b
 	return
 }
 
-// https://www.rfc-editor.org/rfc/rfc4861.html#section-6.3.4, https://www.rfc-editor.org/rfc/rfc4862.html#section-5.5.3
+// [spec:rfc-4861#6.3.4], [spec:rfc-4862#5.5.3]
 router_in :: proc "contextless" (from: Address, body: []u8) {
 	v := &g_v6
 	at := now()
@@ -244,7 +244,7 @@ router_in :: proc "contextless" (from: Address, body: []u8) {
 			} else {
 				v.until = min(v.until, at + hours * SECOND)
 			}
-		case option[0] == 25 && len(option) >= 24: // https://www.rfc-editor.org/rfc/rfc8106.html#section-6.2
+		case option[0] == 25 && len(option) >= 24: // [spec:rfc-8106#6.2]
 			server: Address
 			copy(server[:], option[8:24])
 			if seconds := u64((^u32be)(raw_data(option[4:]))^); seconds != 0 { // there is room for one, so the last wins
@@ -257,7 +257,7 @@ router_in :: proc "contextless" (from: Address, body: []u8) {
 	v.due = at + REQUEST_US
 }
 
-// https://www.rfc-editor.org/rfc/rfc8200.html#section-4: headers in between are skipped, fragments dropped.
+// [spec:rfc-8200#4]: headers in between are skipped, fragments dropped.
 ipv6_in :: proc "contextless" (packet: []u8) {
 	if len(packet) < size_of(Ipv6) {
 		return
@@ -289,7 +289,7 @@ ipv6_in :: proc "contextless" (packet: []u8) {
 	if to[0] == 0xFF && protocol != PROTOCOL_ICMPV6 {
 		return
 	}
-	// The hop limit proves that it comes from this link. https://www.rfc-editor.org/rfc/rfc4861.html#section-7.1, and 6.1.2
+	// The hop limit proves that it comes from this link. [spec:rfc-4861#7.1], and 6.1.2
 	// Such messages never need extension headers, so we refuse them with any.
 	from_link := header.hops == 255 && header.protocol == PROTOCOL_ICMPV6
 	transport_in(header.from, to, protocol, body, from_link)

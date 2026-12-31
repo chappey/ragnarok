@@ -11,7 +11,7 @@ import "lib:ui/keys"
 import "lib:ui/theme"
 
 // What there is to know about the picked entry, or about all that are marked. What is in folders is counted in short
-// slices, so the window stays awake. Services 23.16
+// slices, so the window stays awake. [doc:services/23-files#23] (23.16)
 
 // Our choices
 INFO_WALK_BYTES :: 1 << 20

@@ -4,7 +4,8 @@ import "lib:ipc"
 import "lib:strconv"
 import "lib:system/registry"
 
-// `ping` and `net trace`: the network service sends one echo for each request, and these count. Services 4.33
+// `ping` and `net trace`: the network service sends one echo for each request, and these count.
+// [doc:services/04-net#4] (4.33)
 
 PING_US     :: u64(1_000_000) // our choice: from one to the next
 HOPS_MOST   :: 30 // our choice: longer than any path that is right
@@ -120,7 +121,7 @@ ms_put :: proc "contextless" (us: u64) {
 	out_puts(" ms")
 }
 
-// Each host on the way, which responds when an echo ends there. https://www.rfc-editor.org/rfc/rfc792.html, Time Exceeded
+// Each host on the way, which responds when an echo ends there. [spec:rfc-792], Time Exceeded
 trace :: proc "contextless" (host: string) {
 	e, to, ok := echo_send(host, 0)
 	if !ok {

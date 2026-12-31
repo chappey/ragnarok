@@ -8,7 +8,8 @@ import "lib:ui/keys"
 import "lib:ui/theme"
 
 // The month, below the clock in the bar, with a dot for each day that has events and those that are left today: `remind`
-// tells us, as we never read the calendar. A click on a day opens it there. Services 5.6, 91
+// tells us, as we never read the calendar. A click on a day opens it there. [doc:services/05-wm#5] (5.6),
+// [doc:services/91-reminders#91]
 
 DOT         :: 4 // our choice, pixels
 MONTH_WEEKS :: 6 // always, so that it does not change its height

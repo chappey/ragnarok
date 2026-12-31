@@ -1,6 +1,6 @@
 /*
-The service of a volume with FAT32, FAT16 or FAT12, after Microsoft FAT 1.03: it reads for many clients and never writes.
-It has no way to a disk but to ask for blocks of its one partition. Drivers 10
+The service of a volume with FAT32, FAT16 or FAT12, after [spec:fat32-1.03]: it reads for many clients and never writes.
+It has no way to a disk but to ask for blocks of its one partition. [doc:drivers#10]
 */
 package fat_service
 
@@ -106,7 +106,7 @@ volume_open :: proc "contextless" () -> ipc.Fs_Error {
 	return .None if fat.volume_check(&g_volume, (^fat.Boot_Sector)(&g_disk.data.bytes[SECTOR_AT]), g_disk.block_size, g_disk.blocks) else .No_Volume
 }
 
-// A fat.Table_Next. Microsoft FAT 1.03, "FAT Type Determination"
+// A fat.Table_Next. [spec:fat32-1.03], "FAT Type Determination"
 table_next :: proc "contextless" (cluster: u32) -> (next: u32, ok: bool) {
 	v := &g_volume
 	mask := fat.ENTRY_MASK
@@ -153,7 +153,7 @@ chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (
 }
 
 // Reads the file from `offset` on to the start of that memory: up to its end, so 0 there and
-// beyond. False if the disk fails or the chain is broken or shorter than the file. Drivers 10.4
+// beyond. False if the disk fails or the chain is broken or shorter than the file. [doc:drivers#10] (10.4)
 read :: proc "contextless" (file: ^File, offset: u64, length: int) -> (count: int, ok: bool) {
 	if file.is_directory || offset >= u64(file.size) {
 		return 0, !file.is_directory

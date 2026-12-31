@@ -5,8 +5,8 @@ import "lib:ui/theme"
 
 /*
 Colors that a utility puts out among its text, if it is registered as one that does and has a window at its other end:
-only those of the letters, by ECMA-48, 8.3.117. They stay in the lines as an ink. Anything else that begins with an
-escape is left out. Services 9.16
+only those of the letters, by [spec:ecma-48#8.3.117]. They stay in the lines as an ink. Anything else that begins with
+an escape is left out. [doc:services/09-terminal#9] (9.16)
 */
 
 // Inks behind the named ones are places in g_tints. Once all are used the oldest gets another color, and so do the
@@ -33,13 +33,13 @@ colors_show :: proc "contextless" (data: []u8) {
 				t.state = .Escape
 			}
 			continue
-		case .Escape: // ECMA-48, 5.4: the start of a control sequence
+		case .Escape: // [spec:ecma-48#5.4]: the start of a control sequence
 			if c == '[' {
 				t.state, t.parameters, t.filled = .Parameters, {}, 1
 				continue
 			}
 			t.state = .Text
-		case .Parameters: // ECMA-48, 5.4.1 and 5.4.2
+		case .Parameters: // [spec:ecma-48#5.4.1] and [spec:ecma-48#5.4.2]
 			switch {
 			case c >= '0' && c <= '9':
 				if t.filled <= len(t.parameters) {

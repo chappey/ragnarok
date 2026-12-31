@@ -9,7 +9,7 @@ import "lib:ui/theme"
 /*
 Selecting what was printed. With the mouse: a drag, two clicks for a word, three for a line, and Shift with a click to go
 on from what is selected. With the keys: Ctrl+Shift+M gives a cursor that goes through all lines that are still kept,
-with the keys of Vim. Services 9.7, 9.21
+with the keys of Vim. [doc:services/09-terminal#9] (9.7, 9.21)
 */
 
 CLICKS_US :: u64(400_000) // our choice: between two clicks that belong together

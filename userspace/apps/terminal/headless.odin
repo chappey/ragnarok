@@ -8,7 +8,7 @@ import "lib:terminal/shell"
 /*
 One line without a person, for whoever starts the terminal between two pipes instead of with a window. It
 holds only what came with the line, does it as at a prompt, and ends. What it prints comes back as the first
-file of the pipe, and what a person would be told as the second. Services 9.13
+file of the pipe, and what a person would be told as the second. [doc:services/09-terminal#9] (9.13)
 */
 
 NOTE_BYTES :: 4096 // our choice: more is not worth reading

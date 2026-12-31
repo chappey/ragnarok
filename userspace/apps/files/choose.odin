@@ -16,8 +16,8 @@ Choosing a file or folder for another program, which the window manager starts t
 the top that says for whom, and the one at the bottom with the name. Nothing can be deleted, moved or opened. What is
 chosen goes to the window manager as files do that are dragged, and all else here stays unknown to who asks.
 
-What that program says comes from anywhere: the endings and the name are made harmless first. Services 23.20,
-Security 3.32
+What that program says comes from anywhere: the endings and the name are made harmless first.
+[doc:services/23-files#23] (23.20), [doc:security#3] (3.32)
 */
 
 // Our choices

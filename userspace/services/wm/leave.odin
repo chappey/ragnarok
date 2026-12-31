@@ -9,7 +9,8 @@ import "lib:ui/theme"
 
 /*
 The way to a restart or to switching off: every window is asked to close, as by Super+C, and the machine goes on once none
-is left. After a while a card lists those that stay, and the user decides. No program can stop that. Services 5.29
+is left. After a while a card lists those that stay, and the user decides. No program can stop that.
+[doc:services/05-wm#5] (5.29)
 */
 
 LEAVE_US :: u64(3_000_000) // our choice: before windows that stay are listed

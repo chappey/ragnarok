@@ -10,7 +10,8 @@ import "lib:ui/theme"
 
 /*
 The alarms, which `remind` lets ring, so that they need no window. The file has them, and the timers while no window
-does: we take those out when we open, and put them back when we go. So there is always one of us who rings. Services 91
+does: we take those out when we open, and put them back when we go. So there is always one of us who rings.
+[doc:services/91-reminders#91]
 */
 
 g_file: ^ipc.Files // nil: we were started without it

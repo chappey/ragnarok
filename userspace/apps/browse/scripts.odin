@@ -18,7 +18,7 @@ import "lib:net/url"
 
 /*
 The scripts of the page in front, if the user lets its site run them. lib:web/dom has what they see and lib:web/js runs them; here is
-when, for how long, with which memory, and which of them. Services 65.30, Security 3.22
+when, for how long, with which memory, and which of them. [doc:services/65-browse#65] (65.30), [doc:security#3] (3.22)
 
 - They only run in a page that a site has sent as HTML. That is decided once, before the page is read (`page_bytes`), and any
   other page has no VM at all. So nothing in it can become a script, whoever wrote it.
@@ -242,7 +242,8 @@ vm_set :: proc "contextless" (vm: ^js.VM) {
 	preferences := ipc.window_preferences()
 	vm.utc_offset = int(preferences.utc_offset_min)
 	if city := int(preferences.city); city > 0 && city <= len(time.CITIES) {
-		js.zone_set(vm, time.CITIES[city - 1].zone) // the zone alone, as other browsers tell it: Security 3.22
+		// the zone alone, as other browsers tell it: [doc:security#3] (3.22)
+		js.zone_set(vm, time.CITIES[city - 1].zone)
 	}
 }
 

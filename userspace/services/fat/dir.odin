@@ -17,7 +17,7 @@ Dir :: struct {
 
 #assert(fat.NAME_UNITS_MOST <= ipc.NAME_UNITS_MOST)
 
-// What dir_next found. Drivers 10.3
+// What dir_next found. [doc:drivers#10] (10.3)
 Entry :: struct {
 	file:        File,
 	name_bytes:  [ipc.NAME_BYTES_MOST]u8, // what to call it, which open finds: the long name, or else the short one
@@ -48,7 +48,7 @@ dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
 }
 
 // The next file or directory, without "." and "..". False at the end, or with d.failed set.
-// Microsoft FAT 1.03, "FAT Directory Structure"
+// [spec:fat32-1.03], "FAT Directory Structure"
 dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 	fat.long_forget(&e.long)
 	for !d.done && d.file.is_directory {
@@ -218,7 +218,7 @@ g_page_437 := [128]u16 {
 }
 
 // Opens the file or directory at `path`, names separated by '/'; an empty path is the root.
-// A name matches the long or the short one of an entry. Drivers 10.3
+// A name matches the long or the short one of an entry. [doc:drivers#10] (10.3)
 open :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	g_dir = {}
 	g_dir.file = root_file()

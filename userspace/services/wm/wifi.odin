@@ -12,7 +12,7 @@ import "lib:ui/theme"
 
 /*
 The wireless networks, below the icon for the network: which there are, and joining one. The network service does all of
-it. We only ask what is, and pass on what the user wants. Services 4.18, 5.25
+it. We only ask what is, and pass on what the user wants. [doc:services/04-net#4] (4.18), [doc:services/05-wm#5] (5.25)
 */
 
 WIFI_ROWS       :: 10 // our choice
@@ -144,7 +144,7 @@ network_show :: proc "contextless" () {
 	}
 }
 
-// All that it takes for this machine to be driven by another one. Services 40.8
+// All that it takes for this machine to be driven by another one. [doc:services/40-settings#40] (40.8)
 setup_show :: proc "contextless" () {
 	request_add({op = .App, id = u32(ipc.App.Settings), about = ipc.SETTINGS_NETWORK})
 	if g_air.info.state != .None && g_air.info.state != .Connected {

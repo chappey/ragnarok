@@ -1,4 +1,4 @@
-// DOOM, from its data alone: a WAD, which is not a part of the system. Services 32
+// DOOM, from its data alone: a WAD, which is not a part of the system. [doc:services/32-doom#32]
 // Try: put doom1.wad in /doom, and choose doom in the launcher
 package doom
 

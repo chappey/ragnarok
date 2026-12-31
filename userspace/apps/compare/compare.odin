@@ -1,5 +1,5 @@
 /*
-Shows how two texts or two folders differ, and copies changes from one text to the other. Services 47
+Shows how two texts or two folders differ, and copies changes from one text to the other. [doc:services/47-compare#47]
 
   compare.odin   the start, the keys and the mouse
   pair.odin      the two texts: loading and saving

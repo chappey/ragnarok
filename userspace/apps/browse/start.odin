@@ -5,7 +5,7 @@ import "lib:ui"
 import "lib:ui/theme"
 
 // What an empty tab shows: a place to type, and the first of the bookmarks as cards. Nothing on it is asked for from the
-// network. Services 65.17
+// network. [doc:services/65-browse#65] (65.17)
 
 @(private = "file")
 CARDS_MOST   :: 8 // our choice, like the next two: two rows

@@ -10,7 +10,8 @@ import lib_time "lib:time"
 
 /*
 Where the user was, with the titles, how large each site is shown, and which of them run their scripts. Nothing here knows
-files: keep.odin has them. What comes from there is believed as little as what a server says. Services 65.18, Security 3.22
+files: keep.odin has them. What comes from there is believed as little as what a server says.
+[doc:services/65-browse#65] (65.18), [doc:security#3] (3.22)
 */
 
 VISITS_MOST        :: 1500 // our choice: then the oldest goes

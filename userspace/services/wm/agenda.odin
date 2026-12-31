@@ -7,7 +7,8 @@ import "lib:system/settings"
 
 /*
 What `remind` has to tell: the events and alarms of the user when it is time, and which days have events, for the month
-below the clock. We open it as soon as there is a volume of the user, and never read the calendar. Services 91
+below the clock. We open it as soon as there is a volume of the user, and never read the calendar.
+[doc:services/91-reminders#91]
 */
 
 AGENDA_AGAIN_US :: u64(60_000_000) // our choice: one that has failed is not opened before

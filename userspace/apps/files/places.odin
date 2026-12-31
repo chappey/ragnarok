@@ -13,7 +13,7 @@ import "lib:ui/theme"
 /*
 The places at the left side: the folders that were given, those that apps keep their files in as far as they are there,
 the trash, and what the user has pinned. The pins and the looks of the window are kept in a file on the first volume that
-can be written, if that was given as a whole. Services 23.17
+can be written, if that was given as a whole. [doc:services/23-files#23] (23.17)
 */
 
 VIEW_FILE    :: "files.ini"

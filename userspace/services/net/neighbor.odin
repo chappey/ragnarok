@@ -3,8 +3,8 @@ package net
 // The MAC addresses of hosts on the link. ARP and Neighbor Discovery fill the same table.
 
 NEIGHBORS     :: 16 // our choice
-FRESH_US      :: 30_000_000 // https://www.rfc-editor.org/rfc/rfc4861.html#section-10, REACHABLE_TIME
-REQUEST_US    :: 1_000_000 // the same, RETRANS_TIMER; https://www.rfc-editor.org/rfc/rfc1122.html, 2.3.2.1 for ARP
+FRESH_US      :: 30_000_000 // [spec:rfc-4861#10], REACHABLE_TIME
+REQUEST_US    :: 1_000_000 // the same, RETRANS_TIMER; [spec:rfc-1122#2.3.2.1] for ARP
 REQUESTS_MOST :: 3 // MAX_UNICAST_SOLICIT
 
 Neighbor :: struct {
@@ -25,7 +25,7 @@ neighbor_mac :: proc "contextless" (address: Address) -> (mac: [6]u8, ok: bool) 
 	if is_v4(address) && v4_of(address) == BROADCAST {
 		return 255, true
 	}
-	if address[0] == 0xFF { // https://www.rfc-editor.org/rfc/rfc2464.html#section-7
+	if address[0] == 0xFF { // [spec:rfc-2464#7]
 		return {0x33, 0x33, address[12], address[13], address[14], address[15]}, true
 	}
 	at := now()
@@ -124,7 +124,7 @@ arp_send :: proc "contextless" (operation: u16be, mac: [6]u8, to: Address) {
 	frame_send(ETHERNET_BYTES + size_of(Arp))
 }
 
-// https://www.rfc-editor.org/rfc/rfc826.html, "Packet Reception"
+// [spec:rfc-826], "Packet Reception"
 arp_in :: proc "contextless" (packet: []u8) {
 	if len(packet) < size_of(Arp) {
 		return

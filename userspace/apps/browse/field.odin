@@ -5,7 +5,7 @@ import "lib:web/css"
 import "lib:web/html"
 import "lib:web/page"
 
-// Moving through what a field holds by its rows as they are seen, and by clicks. Services 65.5
+// Moving through what a field holds by its rows as they are seen, and by clicks. [doc:services/65-browse#65] (65.5)
 
 @(private = "file")
 Row :: struct {

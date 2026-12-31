@@ -7,7 +7,7 @@ import "lib:ui"
 
 /*
 The open note as a PDF, as the preview shows it. Its rows are those of the preview, made anew without any wrapping, and then
-lines that belong together become one block of lib:document/pdf. Services 42.15
+lines that belong together become one block of lib:document/pdf. [doc:services/42-notes#42] (42.15)
 */
 
 PAPER_WIDTHS :: [Shape]int{.Text = 1 << 30, .Title = 1 << 30, .Heading = 1 << 30, .Gap = 1 << 30, .Rule = 1 << 30, .Code = 1 << 30}

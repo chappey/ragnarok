@@ -7,7 +7,8 @@ import "lib:text/regex"
 
 /*
 Colors for what grep prints into a window. The utility says nothing about them, so that what goes through a
-pipe or into a file is always plain text: the terminal looks for the same pattern once more. Services 9.12
+pipe or into a file is always plain text: the terminal looks for the same pattern once more.
+[doc:services/09-terminal#9] (9.12)
 */
 
 HIGHLIGHT_BYTES :: 4096 // our choice: a longer line is colored in parts

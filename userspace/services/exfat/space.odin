@@ -4,7 +4,7 @@ import "base:intrinsics"
 import "lib:ipc"
 
 // Free space. The bitmap is counted when a client first asks; after that, each cluster that is allocated or freed
-// adjusts the count. Services 3.10
+// adjusts the count. [doc:services/03-file-systems#3] (3.10)
 
 g_free: struct {
 	is_known: bool,

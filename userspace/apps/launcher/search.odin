@@ -9,7 +9,8 @@ import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
 
-// What the first character makes of the rest: a sum, files on the user's volume, or notes. Services 5.20
+// What the first character makes of the rest: a sum, files on the user's volume, or notes.
+// [doc:services/05-wm#5] (5.20)
 
 // Our choices
 HITS_MOST    :: 32 * 1024 // files and folders that are known

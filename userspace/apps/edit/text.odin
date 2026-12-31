@@ -264,7 +264,7 @@ text_grow :: proc "contextless" (bytes: int) -> bool {
 // -- Places. All are the first byte of a character, or the end of the text --
 
 // The character at a place, and its bytes. A byte that is no UTF-8 is a character by itself.
-// https://www.rfc-editor.org/rfc/rfc3629.html#section-3
+// [spec:rfc-3629#3]
 character :: proc "contextless" (at: int) -> (c: rune, bytes: int) {
 	if at >= g.count {
 		return 0, 0

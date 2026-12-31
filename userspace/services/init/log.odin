@@ -5,7 +5,8 @@ import "lib:ipc"
 import "lib:sys"
 
 // Writes the kernel log to boot.log on the first writable volume, for machines without COM1. init never
-// waits for this disk, as a failing one may take 30 s for each command. Services 2.9, Drivers 8.4
+// waits for this disk, as a failing one may take 30 s for each command. [doc:services/02-init#2] (2.9),
+// [doc:drivers#8] (8.4)
 
 LOG_PATH       :: "boot.log"
 LOG_PATH_PREV  :: "boot.prev.log" // of the previous boot

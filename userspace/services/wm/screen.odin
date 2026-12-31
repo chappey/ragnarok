@@ -6,7 +6,7 @@ import "lib:draw/font"
 import "lib:ipc"
 import "lib:sys"
 
-// The screen: its size, which can change, and how what was drawn gets there. Kernel ABI 6.3
+// The screen: its size, which can change, and how what was drawn gets there. [doc:abi#6] (6.3)
 
 LINE_MOST :: 7680 // the widest screen
 

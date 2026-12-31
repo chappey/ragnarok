@@ -5,7 +5,8 @@ import "lib:encoding/json"
 import "lib:ipc"
 import "lib:sys"
 
-// What a window shows as text, and where. It is what a screenshot shows, without having to read a picture. Services 24.15
+// What a window shows as text, and where. It is what a screenshot shows, without having to read a picture.
+// [doc:services/24-bridge#24] (24.15)
 
 SHOWN_US :: u64(5_000_000) // our choice: a program that draws no text by lib:draw/font, or is busy, does not answer
 

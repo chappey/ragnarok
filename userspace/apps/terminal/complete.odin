@@ -8,7 +8,7 @@ import "lib:terminal/line"
 /*
 Tab: finishes the word before the cursor as far as there is only one way to go on, and otherwise lists the
 ways. The registry says what can stand there: a utility, an option, a file or a folder. Behind a $ it is a variable of
-lib:terminal/shell. If nothing begins like the word, what has it somewhere will do. Services 9.9
+lib:terminal/shell. If nothing begins like the word, what has it somewhere will do. [doc:services/09-terminal#9] (9.9)
 */
 
 NAMES_BYTES  :: 16 * 1024 // our choice: of names that are listed
