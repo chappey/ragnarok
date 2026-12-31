@@ -6,6 +6,7 @@ FLAC inside of another kind of file, such as Matroska, which has all that is in 
 place, and each frame as a packet of its own. RFC 9639, 10.2. A decoder that open_header began is only for
 decode_packet: `next` and `seek` are for whole files.
 */
+// [spec:rfc-9639#10.2]
 
 // Reads `header`, from the "fLaC" up to the first frame. It is not needed afterwards.
 open_header :: proc "contextless" (d: ^Decoder, header: []u8, samples: ^[SAMPLES_MOST]i64) -> Error {

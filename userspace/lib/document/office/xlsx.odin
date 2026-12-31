@@ -19,6 +19,7 @@ another part (18.8). A sheet is read while it is unpacked, so its length does no
 	workbook_read(&w, 0, &me, take)      each cell with something in it
 	workbook_close(&w)                   after an error too
 */
+// [spec:ecma-376-1#18]
 
 // Our choices, but for the last two
 SHEETS_MOST   :: 256

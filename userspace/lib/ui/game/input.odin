@@ -137,7 +137,8 @@ pointer :: proc "contextless" () -> math.Vector2 {
 }
 
 // Asks to hold the mouse, for a game that looks around with it, or lets go of it. Call it as often as you like. The
-// user can always take the mouse back with Super, and gives it by a key or a click in the window (Services 5.15).
+// user can always take the mouse back with Super, and gives it by a key or a click in the window (Services 5.15
+// [doc:services/05#5]).
 mouse_capture :: proc "contextless" (wish: bool) {
 	if ipc.g_window != nil {
 		ipc.mouse_capture(wish)

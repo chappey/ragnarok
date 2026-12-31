@@ -369,7 +369,7 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		switch format {
 		case .Raw, .Jwk:
 			return key_import_point(d, p, bytes, exports, uses)
-		case .Spki: // https://www.rfc-editor.org/rfc/rfc5480.html#section-2
+		case .Spki: // [spec:rfc-5480#2]
 			outer := certificate.Der{data = bytes}
 			inner := certificate.Der{data = certificate.der_read(&outer, certificate.SEQUENCE)}
 			about := certificate.der_read(&inner, certificate.SEQUENCE)
@@ -495,7 +495,7 @@ algorithm_is_okp :: proc "contextless" (algorithm: Algorithm) -> bool {
 
 // -- RSA --
 
-// What a key is made of, in the order of https://www.rfc-editor.org/rfc/rfc8017.html#appendix-A.1.2. A public one has the first two.
+// What a key is made of, in the order of [spec:rfc-8017#A.1.2]. A public one has the first two.
 @(private="file")
 Rsa_Part :: enum u8 {Modulus, Exponent, Secret, Prime_1, Prime_2, Exponent_1, Exponent_2, Coefficient}
 
@@ -778,14 +778,14 @@ key_import_rsa_jwk :: proc "contextless" (d: ^Dom, p: Crypto_Params, o: Value, e
 
 // -- Writing --
 
-// What says that a key is a point on this curve, in DER: https://www.rfc-editor.org/rfc/rfc5480.html#section-2.1.1
+// What says that a key is a point on this curve, in DER: [spec:rfc-5480#2.1.1]
 @(private="file", rodata)
 CURVE_DER := [curve.Curve]string {
 	.P256 = "\x06\x07\x2A\x86\x48\xCE\x3D\x02\x01\x06\x08\x2A\x86\x48\xCE\x3D\x03\x01\x07",
 	.P384 = "\x06\x07\x2A\x86\x48\xCE\x3D\x02\x01\x06\x05\x2B\x81\x04\x00\x22",
 }
 
-// And that it is one of RSA: https://www.rfc-editor.org/rfc/rfc8017.html#appendix-A.1
+// And that it is one of RSA: [spec:rfc-8017#A.1]
 @(private="file")
 RSA_DER :: "\x06\x09\x2A\x86\x48\x86\xF7\x0D\x01\x01\x01\x05\x00"
 

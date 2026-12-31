@@ -3,6 +3,7 @@
 Shapes and pictures in memory of 32-bit pixels, 0x00RRGGBB. Nothing here allocates or has state but
 tables that are made when they are first used, and nothing is drawn outside of the clip of a surface. Services 18
 */
+// [doc:services/18#18]
 package draw
 
 import "lib:math"

@@ -148,7 +148,7 @@ space_read :: proc "contextless" (d: ^Document, given, resources: Value, s: ^Spa
 	return true
 }
 
-// What the numbers of a color can be, as a picture has them. Table 90
+// What the numbers of a color can be, as a picture has them. [spec:iso-32000#table-90]
 @(private)
 space_range :: proc "contextless" (s: ^Space, i, bits: int) -> [2]f64 {
 	switch {

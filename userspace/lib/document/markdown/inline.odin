@@ -8,7 +8,7 @@ import "lib:encoding/xml"
 import "lib:strings"
 import "lib:text/utf8"
 
-// What is in a paragraph, a heading or a cell: emphasis, code, links and references. CommonMark 0.31.2, 6
+// What is in a paragraph, a heading or a cell: emphasis, code, links and references. [spec:commonmark#6]
 
 @(private)
 paragraph_add :: proc "contextless" (m: ^Reader, line: string) {

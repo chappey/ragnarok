@@ -19,6 +19,7 @@ The text with the events, a line for each. Services 41.3
 Whatever else is in it stays there: a change adds a line at the end, takes one out, or writes one anew, and no other
 byte changes.
 */
+// [doc:services/41#41]
 
 FILE             :: "events.txt" // in the folder that `calendar` has
 TEXT_BYTES_MOST  :: 256 * 1024 // our choice

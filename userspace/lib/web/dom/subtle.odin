@@ -635,7 +635,8 @@ derive :: proc "contextless" (d: ^Dom, p: Crypto_Params, key: ^js.Host, length: 
 	if p.algorithm == .Hkdf { // https://w3c.github.io/webcrypto/#hkdf-operations
 		into: [hash.DIGEST_BYTES_MOST]u8
 		defer secret.wipe(&into)
-		middle, info := mac_make(p.hash, salt, raw, &into), bytes_of(p.extra) // RFC 5869, 2.2: the first step is one HMAC
+		// [spec:rfc-5869#2.2]: the first step is one HMAC
+		middle, info := mac_make(p.hash, salt, raw, &into), bytes_of(p.extra)
 		is_made := hash.hkdf_expand(kind, middle, info, room) if is_there else hash.hkdf_expand_sha1(middle, info, room)
 		return result, is_made || throw_dom(d, .Operation, "The hash cannot give so many bits")
 	}

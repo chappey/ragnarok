@@ -1,6 +1,6 @@
 #+vet !unused-procedures
-// AES in CBC and CTR mode, for PDF (ISO 32000-1, 7.6.2) and WebCrypto. Neither mode detects changed data, so
-// no protocol here uses them. Services 12.5
+// AES in CBC and CTR mode, for PDF ([spec:iso-32000#7.6.2]) and WebCrypto. Neither mode detects changed data, so
+// no protocol here uses them. Services 12.5 [doc:services/12#12]
 package cipher
 
 import "base:intrinsics"

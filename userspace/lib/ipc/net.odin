@@ -9,6 +9,7 @@ import "lib:sys"
 Requests to the network service. A long response comes in chunks: the client asks for each next one with More. A channel
 handles one request at a time, so a program that needs several asks init for more channels. Services 4
 */
+// [doc:services/04#4]
 
 Net_Op :: enum u32 {
 	None,
@@ -24,7 +25,9 @@ Net_Op :: enum u32 {
 	Cancel, // ends the request. Has no response
 	Sync, // sets the clock from the time server in `text`, or from the default one
 	Http, // as Get, but for a program: uses `method`, and always responds with a Head first
-	Name, // converts the host in `text` to its ASCII form: `münchen.de` to `xn--mnchen-3ya.de`. Services 57.4
+	// converts the host in `text` to its ASCII form: `münchen.de` to `xn--mnchen-3ya.de`. Services 57.4
+	// [doc:services/57#57]
+	Name,
 	// One TCP connection per channel, until Tcp_Close or the next Tcp_Open. Only Tcp_Open waits
 	Tcp_Open, // to `port` of the host in `text`, through TLS if `secure`
 	Tcp_Send, // sends from `data`. The End has the number of bytes `taken`
@@ -34,7 +37,7 @@ Net_Op :: enum u32 {
 	Tcp_Listen, // on `port`, for hosts on the local link, or with `routed` for all
 	Tcp_Accept, // makes a waiting connection that of the channel: an End with its address in `data`. Or an empty Body, and `news` rises when one arrives
 	// One WebSocket per channel, until its End is received, the next Ws_Open, or the client disconnects. Only Ws_Open waits.
-	// Services 4.28
+	// Services 4.28 [doc:services/04#4]
 	Ws_Open, // to the ws: or wss: URL in `text`, with header fields in `data` as for Http. The End has the server's `status` and fields. Only 101 means open
 	Ws_Send, // sends from `data`, part of a message of this `kind`. The End has the bytes `taken`: send the rest again. An empty Body means no room, and `news` rises when there is some
 	/*
@@ -113,7 +116,7 @@ Response :: enum u32 {
 	Want, // the service needs the next part of the request's body: put it into `data`
 }
 
-// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3, and PATCH of https://www.rfc-editor.org/rfc/rfc5789.html
+// [spec:rfc-9110#9.3], and PATCH of https://www.rfc-editor.org/rfc/rfc5789.html
 Http_Method :: enum u32 {
 	Get,
 	Head,
@@ -136,7 +139,7 @@ http_method_names := [Http_Method]string {
 }
 
 // Whether a request may have a body. For GET and HEAD a body has no defined meaning.
-// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.1
+// [spec:rfc-9110#9.3.1]
 http_can_have_body :: proc "contextless" (method: Http_Method) -> bool {
 	return method != .Get && method != .Head
 }
@@ -167,7 +170,8 @@ Net_Channel :: struct #align (4096) {
 	secure:     b32, // for Tcp_Open: use TLS 1.3, with a certificate that is valid for the host
 	kind:       Ws_Kind, // both ways, as is the next, for Ws_Send and Ws_Recv
 	is_last:    b32,
-	routed:     b32, // for Tcp_Listen: accept hosts beyond the local link. Needs Message.routed. Security 3.31
+	// for Tcp_Listen: accept hosts beyond the local link. Needs Message.routed. Security 3.31 [doc:security#3]
+	routed:     b32,
 	text:       [NET_TEXT_BYTES_MOST]u8,
 	data:       [NET_DATA_BYTES]u8,
 }

@@ -1,6 +1,6 @@
 #+vet !unused-procedures
 // AES-128 in CCM as Wi-Fi uses it, with a tag of 8 bytes and lengths of 2, and the AES key wrap. SP 800-38C, RFC 3394.
-// Services 12.4
+// Services 12.4 [doc:services/12#12]
 package cipher
 
 import "base:intrinsics"

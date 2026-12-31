@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package draw
 
-// Filling paths and strokes with colors, and the clip that they are cut by. Services 18.6
+// Filling paths and strokes with colors, and the clip that they are cut by. Services 18.6 [doc:services/18#18]
 
 // Which numbers are mixed where something covers only a part of a pixel, or lets the ground through.
 Blend :: enum u8 {

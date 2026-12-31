@@ -11,6 +11,7 @@ nothing is trusted. No document of ISO was at hand: Services 81 says what this w
   synthesis.odin  from frequencies to samples
   table.odin      numbers that the format fixes
 */
+// [doc:services/81#81]
 package mp3
 
 import "base:intrinsics"

@@ -9,6 +9,7 @@ Drawing on pixels that can be seen through, as <canvas> does: https://html.spec.
 lib:draw says how much of each pixel a shape covers, and this mixes the colors. What a script has to do with it is in lib:web/dom.
 Services 97
 */
+// [doc:services/97#97]
 
 // 0xAARRGGBB, where the color is not multiplied by the alpha
 Canvas :: struct {

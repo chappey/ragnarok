@@ -1,5 +1,5 @@
 // Takes one X.509 certificate apart into the fields a chain is checked by. Everything it returns is a
-// slice of the certificate. RFC 5280, 4: https://www.rfc-editor.org/rfc/rfc5280.html#section-4
+// slice of the certificate. [spec:rfc-5280#4]
 package certificate
 
 import "../../strconv"
@@ -8,7 +8,7 @@ import "../../time"
 import "../curve"
 
 // Object identifiers, as the bytes inside their element.
-OID_SUBJECT_KEY        :: "\x55\x1d\x0e" // RFC 5280, 4.2.1.2
+OID_SUBJECT_KEY        :: "\x55\x1d\x0e" // [spec:rfc-5280#4.2.1.2]
 OID_KEY_USAGE          :: "\x55\x1d\x0f" // 4.2.1.3
 OID_ALT_NAME           :: "\x55\x1d\x11" // 4.2.1.6
 OID_CONSTRAINTS        :: "\x55\x1d\x13" // 4.2.1.9
@@ -22,7 +22,7 @@ OID_ACCESS             :: "\x2b\x06\x01\x05\x05\x07\x01\x01" // 4.2.2.1
 OID_ISSUERS            :: "\x2b\x06\x01\x05\x05\x07\x30\x02"
 OID_ANY_PURPOSE        :: "\x55\x1d\x25\x00"
 OID_SERVER_AUTH        :: "\x2b\x06\x01\x05\x05\x07\x03\x01"
-// RFC 8017, A.1 and RFC 5480, 2.1.1
+// [spec:rfc-8017#A.1] and [spec:rfc-5480#2.1.1]
 OID_RSA                :: "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01"
 OID_EC                 :: "\x2a\x86\x48\xce\x3d\x02\x01"
 OID_P256               :: "\x2a\x86\x48\xce\x3d\x03\x01\x07"
@@ -56,10 +56,10 @@ Certificate :: struct {
 	error:       Error, // why it cannot be used, or None
 }
 
-USAGE_DIGITAL_SIGNATURE :: 0x80 // RFC 5280, 4.2.1.3
+USAGE_DIGITAL_SIGNATURE :: 0x80 // [spec:rfc-5280#4.2.1.3]
 USAGE_CERTIFICATE_SIGN  :: 0x04
 
-// RFC 5280, 4.1: https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1
+// [spec:rfc-5280#4.1]
 // On an error the fields read before it are set, the subject among them if the key or an extension
 // is what we cannot use.
 certificate_read :: proc "contextless" (data: []u8, c: ^Certificate) -> Error {
@@ -88,7 +88,7 @@ body_read :: proc "contextless" (c: ^Certificate, algorithm: []u8) -> Error {
 		c.version = number[0] + 1
 	}
 	c.serial = der_whole(&tbs, INTEGER)
-	// RFC 5280, 4.1.1.2: both must name the same algorithm.
+	// [spec:rfc-5280#4.1.1.2]: both must name the same algorithm.
 	inner := der_read(&tbs, SEQUENCE)
 	if string(inner) != string(algorithm) {
 		return .Malformed
@@ -106,7 +106,7 @@ body_read :: proc "contextless" (c: ^Certificate, algorithm: []u8) -> Error {
 	c.subject = der_whole(&tbs, SEQUENCE)
 	c.key_info = der_whole(&tbs, SEQUENCE)
 
-	// The unique identifiers of issuer and subject, RFC 5280, 4.1.2.8.
+	// The unique identifiers of issuer and subject, [spec:rfc-5280#4.1.2.8].
 	for number in u8(1) ..= 2 {
 		if c.version > 1 && der_is(&tbs, CONTEXT | number) {
 			der_read(&tbs, CONTEXT | number)
@@ -132,8 +132,8 @@ body_read :: proc "contextless" (c: ^Certificate, algorithm: []u8) -> Error {
 	return extensions_read(c, extensions)
 }
 
-// SubjectPublicKeyInfo, of a certificate or of a root. RFC 5280, 4.1.2.7; RSA keys RFC 8017, A.1.1;
-// elliptic ones RFC 5480, 2: https://www.rfc-editor.org/rfc/rfc5480.html#section-2
+// SubjectPublicKeyInfo, of a certificate or of a root. [spec:rfc-5280#4.1.2.7]; RSA keys [spec:rfc-8017#A.1.1];
+// elliptic ones [spec:rfc-5480#2]
 key_read :: proc "contextless" (info: []u8) -> (key: Public_Key, error: Error) {
 	outer := Der{data = info}
 	all := Der{data = der_read(&outer, SEQUENCE)}
@@ -171,7 +171,7 @@ key_read :: proc "contextless" (info: []u8) -> (key: Public_Key, error: Error) {
 		case:
 			return {}, .Unsupported
 		}
-		// RFC 5480, 2.2; the compressed form is optional and left out.
+		// [spec:rfc-5480#2.2]; the compressed form is optional and left out.
 		if len(bits) != 1 + 2 * size || bits[0] != 0x04 {
 			return {}, .Unsupported
 		}
@@ -181,7 +181,7 @@ key_read :: proc "contextless" (info: []u8) -> (key: Public_Key, error: Error) {
 	return {}, .Unsupported
 }
 
-// RFC 5280, 4.2: https://www.rfc-editor.org/rfc/rfc5280.html#section-4.2
+// [spec:rfc-5280#4.2]
 // A critical extension that is not read here fails the certificate, and so does one that is marked as critical and must
 // not be, or the other way round.
 extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
@@ -234,7 +234,7 @@ extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 			}
 			continue
 		}
-		// RFC 5280, 4.2: no extension twice.
+		// [spec:rfc-5280#4.2]: no extension twice.
 		if !good || !der_done(&value) || kind in c.present {
 			return .Malformed
 		}
@@ -243,17 +243,17 @@ extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 			c.critical += {kind}
 		}
 	}
-	// RFC 5280, 4.2.1.10: only an issuer may have name constraints.
+	// [spec:rfc-5280#4.2.1.10]: only an issuer may have name constraints.
 	if list.failed || .Name_Constraints in c.present && !c.is_ca {
 		return .Malformed
 	}
 	return error
 }
 
-// RFC 5280, 4.2.1.3
+// [spec:rfc-5280#4.2.1.3]
 key_usage_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 	bits := der_read(value, BIT_STRING)
-	// The first byte says how many bits at the end do not count, and none of those may be set. RFC 5280, appendix B
+	// The first byte says how many bits at the end do not count, and none of those may be set. [spec:rfc-5280#B]
 	if len(bits) < 2 || bits[0] > 7 || bits[len(bits) - 1] & (1 << bits[0] - 1) != 0 {
 		return false
 	}
@@ -261,7 +261,7 @@ key_usage_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 	return true
 }
 
-// RFC 5280, 4.2.1.6
+// [spec:rfc-5280#4.2.1.6]
 alt_names_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 	c.alt_names = der_read(value, SEQUENCE)
 	names := Der{data = c.alt_names}
@@ -274,7 +274,7 @@ alt_names_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 	return !names.failed
 }
 
-// Issuer and serial number may follow the identifier, or be there without it. RFC 5280, 4.2.1.1
+// Issuer and serial number may follow the identifier, or be there without it. [spec:rfc-5280#4.2.1.1]
 authority_key_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 	fields := Der{data = der_read(value, SEQUENCE)}
 	if der_is(&fields, CONTEXT) {
@@ -286,7 +286,7 @@ authority_key_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool 
 	return !fields.failed
 }
 
-// RFC 5280, 4.2.1.9
+// [spec:rfc-5280#4.2.1.9]
 constraints_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 	fields := Der{data = der_read(value, SEQUENCE)}
 	c.is_ca = der_flag(&fields)
@@ -297,7 +297,7 @@ constraints_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 	return der_done(&fields)
 }
 
-// RFC 5280, 4.2.1.12
+// [spec:rfc-5280#4.2.1.12]
 purposes_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 	purposes := Der{data = der_read(value, SEQUENCE)}
 	for der_more(&purposes) {
@@ -310,7 +310,7 @@ purposes_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 }
 
 // The first address that begins with http://, as a server that is asked for this one by https:// may lack its own.
-// It only helps to find something, so what cannot be read is no error. RFC 5280, 4.2.2.1
+// It only helps to find something, so what cannot be read is no error. [spec:rfc-5280#4.2.2.1]
 issuer_url_read :: proc "contextless" (value: ^Der) -> string {
 	URI :: CONTEXT | 6
 	START :: "http://"
@@ -326,8 +326,8 @@ issuer_url_read :: proc "contextless" (value: ^Der) -> string {
 	return ""
 }
 
-// A time, as seconds since 1970. RFC 5280, 4.1.2.5:
-// https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.2.5
+// A time, as seconds since 1970. [spec:rfc-5280#4.1.2.5]:
+// [spec:rfc-5280#4.1.2.5]
 time_read :: proc "contextless" (d: ^Der) -> (seconds: i64, ok: bool) {
 	tag, text, _ := der_next(d)
 	year_digits := 2 if tag == UTC_TIME else 4

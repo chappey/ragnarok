@@ -48,7 +48,7 @@ from_date :: proc "contextless" (d: [6]u32) -> (seconds: i64, ok: bool) {
 // Converts a FAT or exFAT timestamp, with the date in the upper half. 0 if it is invalid. It is in local time, and does not
 // say in which zone, so this takes it for UTC.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#748-timestamp-fields
-// Microsoft FAT 1.03, "Date and Time Formats"
+// [spec:fat32-1.03], "Date and Time Formats"
 from_packed :: proc "contextless" (t: u32) -> i64 {
 	seconds, _ := from_date({1980 + t >> 25, t >> 21 & 15, t >> 16 & 31, t >> 11 & 31, t >> 5 & 63, (t & 31) * 2})
 	return seconds

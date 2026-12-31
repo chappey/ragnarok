@@ -3,6 +3,7 @@
 What the user can choose for the whole desktop, as it is in 1:/settings.ini. Only the window manager reads that
 file. It hands what a program needs to its window, where `follow` takes it from. Services 39
 */
+// [doc:services/39#39]
 package lib_settings // the program settings is there too, and no two packages can have one name
 
 import "lib:encoding/ini"

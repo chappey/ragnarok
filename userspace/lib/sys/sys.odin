@@ -3,6 +3,7 @@
 The eleven system calls and their types. Everything else goes through shared memory, see lib:ipc. A negative result is an
 Error. Kernel ABI 4
 */
+// [doc:abi#4]
 package sys
 
 PAGE_BYTES :: 4096
@@ -12,13 +13,13 @@ Handle :: distinct u32 // 0 is none
 Right :: enum u32 {
 	Read, // map a region for reading; wait for an event or a task
 	Write, // map a region for writing; raise an event; start, stop and grant to a task
-	Execute, // no handle ever has it: only task_new maps code. Kernel ABI 3.3
+	Execute, // no handle ever has it: only task_new maps code. Kernel ABI 3.3 [doc:abi#3]
 	Write_Combining, // map a region for writing, only with that memory type
 	Grant, // pass the handle on to another task
 }
 Rights :: bit_set[Right; u32]
 
-// Kernel ABI 4.2
+// Kernel ABI 4.2 [doc:abi#4]
 Error :: enum i64 {
 	None         = 0,
 	Bad_Handle   = -1,

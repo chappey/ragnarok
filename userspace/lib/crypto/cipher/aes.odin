@@ -1,4 +1,5 @@
 // AES-128, AES-192 and AES-256 with the processor's AES instructions, which use no tables. Services 12.2
+// [doc:services/12#12]
 package cipher
 
 import "base:intrinsics"
@@ -20,9 +21,9 @@ foreign _ {
 	aesimc :: proc(round_key: Block) -> Block ---
 }
 
-ROUND_KEYS_MOST :: 15 // of AES-256: 14 rounds, and one before them. FIPS 197, 5
+ROUND_KEYS_MOST :: 15 // of AES-256: 14 rounds, and one before them. [spec:fips-197#5]
 
-// FIPS 197, 5.2 "KeyExpansion()", with words as the bytes lie in memory. The secret has 16, 24 or 32 bytes.
+// [spec:fips-197#5.2] "KeyExpansion()", with words as the bytes lie in memory. The secret has 16, 24 or 32 bytes.
 @(enable_target_feature = "aes")
 aes_expand :: proc "contextless" (k: ^Key, secret: []u8) {
 	words := len(secret) / 4
@@ -51,7 +52,7 @@ word_substitute :: proc "contextless" (t, constant: u32) -> u32 {
 	return (transmute([4]u32)aesenclast(transmute(Block)columns, transmute(Block)added))[0]
 }
 
-// Encrypts blocks side by side, as the processor works on several at once. FIPS 197, 5.1 "Cipher()"
+// Encrypts blocks side by side, as the processor works on several at once. [spec:fips-197#5.1] "Cipher()"
 @(enable_target_feature = "aes")
 aes_encrypt :: proc "contextless" (k: ^Key, blocks: ^[$N]Block) {
 	for &block in blocks {
@@ -67,7 +68,7 @@ aes_encrypt :: proc "contextless" (k: ^Key, blocks: ^[$N]Block) {
 	}
 }
 
-// The round keys of the equivalent inverse cipher. FIPS 197, 5.3.5
+// The round keys of the equivalent inverse cipher. [spec:fips-197#5.3.5]
 @(private, enable_target_feature = "aes")
 key_inverse :: proc "contextless" (k: ^Key, rounds: ^[ROUND_KEYS_MOST]Block) {
 	rounds[0], rounds[k.last] = k.rounds[k.last], k.rounds[0]

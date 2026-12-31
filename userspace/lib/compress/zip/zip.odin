@@ -12,6 +12,7 @@ memory. Services 7.10
 		e, error = zip.entry_next(&g_archive, &at)
 	}
 */
+// [spec:zip-appnote] [doc:services/07#7]
 package zip
 
 import "lib:checksum"
@@ -131,6 +132,7 @@ part may be empty, "." or "..", which also rules out a slash at the start. It re
 not allow, among them the backslash and colon, which other systems could take for a separator or drive. 4.4.17.1,
 Security 3.12
 */
+// [doc:security#3]
 name_check :: proc "contextless" (name: string) -> Error {
 	if name == "" || !ipc.path_is_below(name) {
 		return .Name_Leads_Out

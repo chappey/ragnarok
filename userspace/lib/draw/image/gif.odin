@@ -14,6 +14,7 @@ Left out: the shape of pixels (section 18), Plain Text (section 25), waiting for
 which colors matter. Comments and what applications add are skipped, also how often it is to begin anew, of which the
 specification says nothing: gif_open starts over.
 */
+// [doc:services/17#17]
 
 @(private)
 LZW_CODES :: 4096 // Appendix F: codes have 12 bits at most

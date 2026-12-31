@@ -7,6 +7,7 @@ import "lib:draw"
 The Compact Font Format: outlines, names, and codes. Services 15.9
 Sections are those of Adobe Technical Note #5176, "The Compact Font Format Specification", 4 December 2003.
 */
+// [doc:services/15#15]
 
 @(private)
 STANDARD_STRINGS :: 391 // appendix A

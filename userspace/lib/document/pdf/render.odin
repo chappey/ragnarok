@@ -12,6 +12,7 @@ Draws pages: the device of `page_walk` that wants all of it. Services 55.14
 What is drawn goes right into the pixels of the caller, one thing over the other. What has to be put together first is
 in layer.odin.
 */
+// [doc:services/55#55]
 
 RENDER_BYTES_GOOD  :: 24 << 20 // our choice: a picture as large as a page at 150 dpi keeps all its pixels
 RENDER_BYTES_LEAST :: 12 << 20

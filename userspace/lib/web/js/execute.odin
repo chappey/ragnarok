@@ -2,7 +2,8 @@ package js
 
 import "lib:math"
 
-// The interpreter: a loop over the instructions of compiler.odin. No machine code is made: Security 4.1.
+// The interpreter: a loop over the instructions of compiler.odin. No machine code is made: Security 4.1
+// [doc:security#4].
 
 @(private)
 Frame :: struct {

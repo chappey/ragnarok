@@ -3,13 +3,14 @@
 Base64 between bytes and text, in memory of the caller. https://www.rfc-editor.org/rfc/rfc4648.html.
 lib:net/ssh has its own, which takes the same time for every letter, as private keys are written in base64 too.
 */
+// [spec:rfc-4648]
 package base64
 
 // Later: decoding with LETTERS_URL (Go encoding/base64.URLEncoding). When: a program reads such text outside of lib:web/js.
 // Later: decoding piece by piece (Go encoding/base64.NewDecoder). When: a text does not fit into memory as a whole.
 
-LETTERS     :: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" // section 4
-LETTERS_URL :: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" // section 5
+LETTERS     :: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" // [spec:rfc-4648#4]
+LETTERS_URL :: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" // [spec:rfc-4648#5]
 
 NO_DIGIT :: 0xFF
 

@@ -9,6 +9,7 @@ Writes baseline JPEG pictures as JFIF files: 8 bits, YCbCr, one scan, with the t
 Section numbers are those of ITU-T T.81. Tables made for one picture would make its file smaller, but take a second
 pass over it.
 */
+// [spec:jpeg-t81]
 
 Jpeg_Sampling :: enum u8 {
 	Half, // 4:2:0: one color for four pixels, which photographs and videos hardly show
@@ -280,7 +281,7 @@ codes_make :: proc "contextless" (codes: ^[256]u32, spec: string) {
 @(private)
 headers_put :: proc "contextless" (e: ^Jpeg_Encoder) {
 	bytes_put(e, 0xFF, 0xD8) // SOI
-	// JFIF 1.02, "JPEG File Interchange Format Specification": square pixels, and no small picture
+	// [spec:jfif-1.02], "JPEG File Interchange Format Specification": square pixels, and no small picture
 	bytes_put(e, 0xFF, 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 2, 0, 0, 1, 0, 1, 0, 0)
 	for &table, i in e.quantizers { // B.2.4.1
 		bytes_put(e, 0xFF, 0xDB, 0, 2 + 65, u8(i))
@@ -317,7 +318,7 @@ pixels_load :: #force_inline proc "contextless" (from: [^]u32) -> Lane {
 	return transmute(Lane)intrinsics.unaligned_load((^#simd[8]u32)(from))
 }
 
-// Luminance of a block as in JFIF 1.02, "Conversion to and from RGB", less 128 (A.3.1), and with FRACTION
+// Luminance of a block as in [spec:jfif-1.02], "Conversion to and from RGB", less 128 (A.3.1), and with FRACTION
 @(private)
 light_make :: proc "contextless" (from: [^]u32, pitch: int, to: ^[8]Lane) {
 	for y in 0 ..< 8 {
@@ -350,7 +351,7 @@ colors_take :: proc "contextless" (from: [^]u32, pitch: int, blue, red: ^[8]Lane
 	}
 }
 
-// The same for 16x16 pixels, of which four become one sample, in the middle of them as JFIF 1.02 has it
+// The same for 16x16 pixels, of which four become one sample, in the middle of them as [spec:jfif-1.02] has it
 @(private)
 colors_halve :: proc "contextless" (from: [^]u32, pitch: int, blue, red: ^[8]Lane) {
 	for y in 0 ..< 8 {

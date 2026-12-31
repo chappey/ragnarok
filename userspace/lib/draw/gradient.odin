@@ -3,7 +3,7 @@ package draw
 
 import "lib:math"
 
-// Gradients along a line or between two circles, as the `shade` of a Paint. Services 18.6
+// Gradients along a line or between two circles, as the `shade` of a Paint. Services 18.6 [doc:services/18#18]
 
 GRADIENT_STOPS_MOST :: 256 // our choice: for one gradient
 

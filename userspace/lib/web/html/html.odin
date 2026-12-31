@@ -9,6 +9,7 @@ https://html.spec.whatwg.org/multipage/named-characters.html
 This is the whole algorithm for a page, with or without scripts, and for a part of one. Left out: `document.write`,
 and the encodings for simplified Chinese.
 */
+// [doc:services/61#61]
 package html
 
 import "lib:encoding/charset"

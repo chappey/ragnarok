@@ -73,7 +73,7 @@ host_signed :: proc "contextless" (kind: Host_Kind, key, signature, message: []u
 	return false
 }
 
-// -- Base64. https://www.rfc-editor.org/rfc/rfc4648.html#section-4 --
+// -- Base64. [spec:rfc-4648#4] --
 
 // Private keys are written like this too, so there is no table here, and no jump because of a letter.
 @(private)

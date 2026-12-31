@@ -8,6 +8,7 @@ import "lib:sys"
 Reads the text that a window shows, for the bridge: it asks the window manager, which asks the program. Only the bridge can
 ask, as nobody else has a Remote. The answer reuses the clipboard buffer Window.copied, to save memory. Services 24.15
 */
+// [doc:services/24#24]
 
 SHOWN_LOST :: max(u32) // instead of a count: `copied` still holds text that the clipboard has not taken
 

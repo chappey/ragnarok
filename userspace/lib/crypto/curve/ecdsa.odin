@@ -3,6 +3,7 @@
 ECDSA signatures on P-256 and P-384, after FIPS 186-5, 6.4. Where one is checked nothing is secret, so the time taken varies with
 the values. Where one is made it does not, except with numbers that are thrown away. Services 13.2 and 13.6
 */
+// [spec:fips-186-5#6.4] [doc:services/13#13]
 package curve
 
 import "../hash"
@@ -12,6 +13,7 @@ import "../secret"
 Whether (r, s) signs `digest` under the key `public`, the point uncompressed. r and s are big-endian
 numbers, with or without leading zeroes. The digest is 32 to 64 bytes. FIPS 186-5, 6.4.2
 */
+// [spec:fips-186-5#6.4.2]
 ecdsa_verify :: proc "contextless" (curve: Curve, public, digest, r, s: []u8) -> bool {
 	c := &CURVES[curve]
 	count := c.limbs
@@ -94,6 +96,7 @@ secret. The number that is used once comes from the secret and the digest, so no
 away. False if the secret is not in [1, n - 1], or a length is wrong.
 FIPS 186-5, 6.4.1 and https://www.rfc-editor.org/rfc/rfc6979.html#section-3.2
 */
+// [spec:fips-186-5#6.4.1]
 ecdsa_sign :: proc "contextless" (curve: Curve, number: []u8, kind: hash.Kind, digest, signature: []u8) -> (ok: bool) {
 	size := ecdh_secret_bytes(curve)
 	if len(number) != size || len(digest) != hash.digest_bytes(kind) || len(signature) != 2 * size {

@@ -7,6 +7,7 @@ All functions of it are here, but those for sockets, signals, links, and setting
 supported. A module only has what the caller gives it: folders as connections that are confined to them, two streams for
 its output and one for its input. Services 67
 */
+// [doc:services/67#67]
 package wasi
 
 import "base:intrinsics"

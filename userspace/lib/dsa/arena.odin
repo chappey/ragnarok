@@ -7,6 +7,7 @@ import "base:intrinsics"
 A bump allocator over memory of the caller, such as from ipc.memory_new. Blocks are not freed one by one: `used = 0`
 frees all, and arena_temp_end all since arena_temp_begin. kernel/dsa has the same one. Foundations 3
 */
+// [doc:foundations#3]
 Arena :: struct {
 	memory: []u8,
 	used:   int,

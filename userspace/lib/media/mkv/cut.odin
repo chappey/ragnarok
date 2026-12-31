@@ -175,6 +175,7 @@ cut_check :: proc "contextless" (c: ^Cut) -> bool {
 What a track with FLAC has in front: "fLaC", and STREAMINFO as the only block of metadata. Others are left out: a seek
 table is wrong in here, and what is in the comments is said by Matroska in its own way. RFC 9639, 8.1 and 8.2
 */
+// [spec:rfc-9639#8.1] [spec:rfc-9639#8.2]
 Flac_Header :: [42]u8
 @(private)
 FLAC_INFO :: 8 // where in it the contents of STREAMINFO begin

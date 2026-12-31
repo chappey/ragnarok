@@ -26,6 +26,7 @@ A script is hostile. These rules keep it away from memory that is not its own an
 Left out until browse needs them: observers, ranges, what a control holds,
 styles and sizes, and everything that goes over the network. Of a click that a script makes nothing follows but the event.
 */
+// [doc:services/87#87]
 package dom
 
 import "base:intrinsics"

@@ -269,7 +269,8 @@ font_standard :: proc "contextless" (name: string, flags: int) -> Standard_Font 
 	switch {
 	case contains_any_case(name, "dingbats"):                                                  return .Dingbats
 	case name == "Symbol" || (len(name) > 7 && name[6:] == "+Symbol"):                         return .Symbol
-	case contains_any_case(name, "courier") || flags & 1 != 0:                                 return .Mono // Table 123
+	// [spec:iso-32000#table-123]
+	case contains_any_case(name, "courier") || flags & 1 != 0:                                 return .Mono
 	case contains_any_case(name, "helvetica") || contains_any_case(name, "arial"):
 	case contains_any_case(name, "times") || flags & 2 != 0:
 		return .Serif_Bold_Italic if is_bold && is_italic else .Serif_Bold if is_bold else .Serif_Italic if is_italic else .Serif

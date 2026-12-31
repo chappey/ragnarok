@@ -42,7 +42,8 @@ Tab_List :: struct {
 	count: int,
 }
 
-// What is wrong with a name. The first ones are what ECMA-376-1, 18.17.2.3 and 18.2.19 have, and the others are of Excel, which
+// What is wrong with a name. The first ones are what [spec:ecma-376-1#18.17.2.3] and [spec:ecma-376-1#18.2.19] have,
+// and the others are of Excel, which
 // would not open a workbook with such a sheet.
 Name_Fault :: enum u8 {
 	None,

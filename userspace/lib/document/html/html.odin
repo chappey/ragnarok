@@ -9,6 +9,7 @@ import "lib:fmt"
 Writes a document as HTML, in the way that the examples of CommonMark have it. The model has no tree: which lists and quotes
 a block is in is found again from its indent, its bars, and its number. Services 50.2
 */
+// [doc:services/50#50]
 
 CONTAINERS_MOST :: 32 // our choice. Deeper blocks stand in the last one
 
@@ -422,7 +423,7 @@ escape_put :: proc "contextless" (w: ^Writer, text: []u8, has_breaks := false) {
 	w.put(string(text[from:]))
 }
 
-// What cannot stand in an address is written as %XX, as RFC 3986 has it.
+// What cannot stand in an address is written as %XX, as [spec:rfc-3986] has it.
 @(private)
 address_put :: proc "contextless" (w: ^Writer, address: []u8) {
 	for c in address {

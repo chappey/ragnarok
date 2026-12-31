@@ -8,6 +8,7 @@ well can change anything. Services 94
 The formats are those that git's own manual has: gitformat-pack(5), gitformat-loose(5), gitformat-index(5),
 gitrepository-layout(5), gitrevisions(7) and gitignore(5).
 */
+// [doc:services/94#94]
 package git
 
 import "lib:crypto/hash"

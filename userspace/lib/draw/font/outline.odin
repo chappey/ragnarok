@@ -7,6 +7,7 @@ import "lib:draw"
 Outlines as paths, for text at any size, angle and color. One interface for the kinds there are: the
 quadratic curves of TrueType, and the cubic ones of CFF and Type 1. Services 15.8
 */
+// [doc:services/15#15]
 
 Outline_Error :: enum u8 {
 	None,

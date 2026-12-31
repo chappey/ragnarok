@@ -7,6 +7,7 @@ does input or output, so a hub is the same code on this system and on others. Se
   node.odin   streams over such links, and passing them on from one to another
   config.odin what mesh.ini says
 */
+// [doc:services/76#76]
 package mesh
 
 import "../../crypto/cipher"
@@ -36,6 +37,7 @@ Then records go both ways: the length of the text in 4 bytes, the lowest first, 
 also covers the length. The nonce counts the records under a key, and after RECORDS_A_KEY each side makes the next key
 out of the last and forgets that. Left out: choosing between versions or ciphers, and hiding how long records are.
 */
+// [spec:rfc-7748#6.1] [spec:fips-203#7] [spec:rfc-10024#4.3] [spec:rfc-8032#5.1] [spec:rfc-5869#2] [spec:rfc-8439#2.8]
 
 MAGIC         :: "ragnarok mesh 1\n"
 RECORD_MOST   :: 16 * 1024 // our choice: of text
@@ -247,8 +249,8 @@ reply_take :: proc "contextless" (l: ^Link, own: ^Identity) -> bool {
 	return true
 }
 
-// https://www.rfc-editor.org/rfc/rfc5869.html#section-2.2, with all that was said as the salt. The secret of ML-KEM is
-// the first of the two: https://www.rfc-editor.org/rfc/rfc10024.html#section-4.3
+// [spec:rfc-5869#2.2], with all that was said as the salt. The secret of ML-KEM is
+// the first of the two: [spec:rfc-10024#4.3]
 @(private)
 master_make :: proc "contextless" (l: ^Link, shared: ^[2][32]u8) {
 	salt := said_with(l, nil)
@@ -345,7 +347,7 @@ direction_step :: proc "contextless" (d: ^Direction) {
 	}
 }
 
-// https://www.rfc-editor.org/rfc/rfc8439.html#section-2.8: 96 bits that never come again with this key
+// [spec:rfc-8439#2.8]: 96 bits that never come again with this key
 @(private)
 nonce :: proc "contextless" (d: ^Direction) -> (nonce: [12]u8) {
 	count := transmute([8]u8)u64le(d.count)

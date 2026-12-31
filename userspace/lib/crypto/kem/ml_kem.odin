@@ -4,12 +4,13 @@ ML-KEM-768, a key exchange that also withstands quantum computers. FIPS 203. It 
 depends on a secret, and nothing is divided. It works in a global buffer, which it wipes afterwards, so only one thread of
 a program can use it. Services 25
 */
+// [spec:fips-203] [doc:services/25#25]
 package kem
 
 import "base:intrinsics"
 import "../secret"
 
-// FIPS 203, 8, table 2
+// [spec:fips-203#8], table 2
 @(private)
 Q :: 3329
 @(private)
@@ -19,7 +20,7 @@ DU :: 10 // bits for each number of the vector of a ciphertext
 @(private)
 DV :: 4 // and of the rest
 
-// FIPS 203, 8, table 3
+// [spec:fips-203#8], table 3
 PUBLIC_KEY_BYTES  :: 384 * K + 32
 PRIVATE_KEY_BYTES :: 768 * K + 96
 CIPHERTEXT_BYTES  :: 32 * (DU * K + DV)
@@ -47,7 +48,7 @@ g_work: struct {
 @(private)
 STACK_BYTES :: 4096
 
-// FIPS 203, 3.3: of what was worked out on the way nothing may stay.
+// [spec:fips-203#3.3]: of what was worked out on the way nothing may stay.
 @(private)
 traces_wipe :: proc "contextless" () {
 	secret.wipe(&g_work)
@@ -56,7 +57,7 @@ traces_wipe :: proc "contextless" () {
 
 // -- The three operations --
 
-// Makes a pair of keys. The caller brings the random bytes. FIPS 203, algorithms 16 and 19
+// Makes a pair of keys. The caller brings the random bytes. [spec:fips-203], algorithms 16 and 19
 key_make :: proc "contextless" (d, z: [32]u8, public: ^Public_Key, private: ^Private_Key) {
 	key_make_from(d, z, public, private)
 	traces_wipe()
@@ -90,7 +91,7 @@ key_make_from :: #force_no_inline proc "contextless" (d, z: [32]u8, public: ^Pub
 }
 
 // Makes a secret, and what tells it to the holder of the private key. The caller brings the random bytes.
-// Not ok if that is no public key. FIPS 203, 7.2 and algorithm 17
+// Not ok if that is no public key. [spec:fips-203#7.2] and algorithm 17
 encapsulate :: proc "contextless" (public: []u8, m: [32]u8, ciphertext: ^Ciphertext) -> (shared: [32]u8, ok: bool) {
 	ok = encapsulate_to(public, m, ciphertext, &shared)
 	traces_wipe()
@@ -123,6 +124,7 @@ Finds the secret that a ciphertext tells. Not ok if the ciphertext has a wrong l
 damaged. One that was made up is no error: it gives a secret that nobody else knows, so that whoever sent it
 learns nothing. FIPS 203, 7.3 and algorithm 18
 */
+// [spec:fips-203#7.3]
 decapsulate :: proc "contextless" (private: ^Private_Key, ciphertext: []u8) -> (shared: [32]u8, ok: bool) {
 	ok = decapsulate_to(private, ciphertext, &shared)
 	traces_wipe()
@@ -160,7 +162,7 @@ decapsulate_to :: #force_no_inline proc "contextless" (private: ^Private_Key, ci
 	return true
 }
 
-// -- Encryption below them. FIPS 203, 5 --
+// -- Encryption below them. [spec:fips-203#5] --
 
 // Algorithm 14
 @(private)
@@ -214,7 +216,7 @@ decrypt :: proc "contextless" (private, ciphertext: []u8) -> (m: [32]u8) {
 	return
 }
 
-// -- Hashes. FIPS 203, 4.1 --
+// -- Hashes. [spec:fips-203#4.1] --
 
 @(private)
 hash_256 :: proc "contextless" (data: []u8) -> (digest: [32]u8) {
@@ -235,7 +237,7 @@ hash_512 :: proc "contextless" (a, b: []u8) -> (digest: [64]u8) {
 	return
 }
 
-// -- Sampling. FIPS 203, 4.2.2 --
+// -- Sampling. [spec:fips-203#4.2.2] --
 
 // Algorithm 7. The matrix is public, so the time may depend on it.
 @(private)
@@ -295,7 +297,7 @@ add :: proc "contextless" (sum, other: ^Poly) {
 	}
 }
 
-// -- Bytes. FIPS 203, 4.2.1 --
+// -- Bytes. [spec:fips-203#4.2.1] --
 
 // (2^bits / Q) x, rounded. The quotient is as in `reduce`, and what is left of it rounds it up.
 @(private)
@@ -340,7 +342,7 @@ decode :: proc "contextless" (data: []u8, bits: uint, f: ^Poly) {
 	}
 }
 
-// -- The number-theoretic transform. FIPS 203, 4.3 --
+// -- The number-theoretic transform. [spec:fips-203#4.3] --
 
 // Algorithm 9
 @(private)
@@ -393,7 +395,7 @@ product_add :: proc "contextless" (sum, a, b: ^Poly) {
 	}
 }
 
-// 17 to the power of i with its seven bits reversed. FIPS 203, appendix A
+// 17 to the power of i with its seven bits reversed. [spec:fips-203#A]
 @(private, rodata)
 ZETAS := [128]u16{
 	1, 1729, 2580, 3289, 2642, 630, 1897, 848, 1062, 1919, 193, 797, 2786, 3260, 569, 1746,

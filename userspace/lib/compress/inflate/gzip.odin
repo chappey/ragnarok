@@ -3,15 +3,15 @@ package inflate
 
 import "../../checksum"
 
-// The gzip format, RFC 1952: one or more members, each a header, a DEFLATE stream, a CRC-32 and a length.
+// The gzip format, [spec:rfc-1952]: one or more members, each a header, a DEFLATE stream, a CRC-32 and a length.
 
 @(private)
-GZIP_MAGIC :: "\x1f\x8b\x08" // with the compression method, as 8 is the only one. RFC 1952, 2.3.1
+GZIP_MAGIC :: "\x1f\x8b\x08" // with the compression method, as 8 is the only one. [spec:rfc-1952#2.3.1]
 
 @(rodata)
 GZIP_HEADER := [10]u8{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255} // for writing: without a name or time, and with an unknown system
 
-// Reads a little-endian number. RFC 1952, 2.1
+// Reads a little-endian number. [spec:rfc-1952#2.1]
 @(private)
 number_read :: proc "contextless" (d: ^Decoder, bytes: uint) -> (value: u32) {
 	for i in 0 ..< bytes {
@@ -20,7 +20,7 @@ number_read :: proc "contextless" (d: ^Decoder, bytes: uint) -> (value: u32) {
 	return
 }
 
-// RFC 1952, 2.3 and 2.3.1
+// [spec:rfc-1952#2.3] and [spec:rfc-1952#2.3.1]
 @(private)
 gzip_header_read :: proc "contextless" (d: ^Decoder) {
 	header_byte :: proc "contextless" (d: ^Decoder) -> u8 {

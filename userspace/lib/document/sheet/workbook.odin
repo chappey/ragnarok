@@ -17,10 +17,11 @@ What a formula means there is told from what it means here, the other way around
 second ^ bind in another order there, so they get parentheses. One that cannot be said there gives way to its result, and
 workbook_loss counts those before anything is written.
 */
+// [spec:ecma-376-2] [spec:ecma-376-1#18] [spec:ecma-376-4]
 
 WORKBOOK_LIST :: (TABS_MOST + 8) * 96 // bytes of the list of its parts, which all have short names
 LITERAL_MOST  :: 255 // characters of a text within a formula, as Excel has it
-EARLY_DAYS    :: 61 // the 1st of March 1900. Before it others count a day that never was. ECMA-376-1, 18.17.4.1
+EARLY_DAYS    :: 61 // the 1st of March 1900. Before it others count a day that never was. [spec:ecma-376-1#18.17.4.1]
 
 // Why a formula cannot be one there
 Untold :: enum u8 {
@@ -133,7 +134,7 @@ workbook_write :: proc "contextless" (s: ^Sheet, e: ^Export, hour_24: bool, put:
 	line: [256]u8
 	o := &e.out
 
-	// ECMA-376-2, 7.2.3
+	// [spec:ecma-376-2#7.2.3]
 	part_begin(e, "[Content_Types].xml")
 	output_put(o, HEAD + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">")
 	output_put(o, "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>")
@@ -204,7 +205,7 @@ part_end :: proc "contextless" (e: ^Export) {
 }
 
 // Between tags, or in an attribute. What XML cannot have is written as _x0008_, and the _ in front of a text that looks like
-// that as _x005F_. ECMA-376-1, 22.9.2.19. Line breaks are \n, as Excel has them, whatever they were.
+// that as _x005F_. [spec:ecma-376-1#22.9.2.19]. Line breaks are \n, as Excel has them, whatever they were.
 @(private="file")
 xml_put :: proc "contextless" (o: ^Output, text: string, escapes := true) {
 	first := 0

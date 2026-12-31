@@ -3,6 +3,7 @@
 P-256 and P-384, for the signatures in ecdsa.odin and the secrets in ecdh.odin. No branch and no index depends on a
 point or on a number of the field, except where the names say that something is loaded. Services 13.2
 */
+// [doc:services/13#13]
 package curve
 Curve :: enum u8 {P256, P384}
 
@@ -15,7 +16,7 @@ Parameters :: struct {
 	p, n, b, gx, gy: Number,
 }
 
-// P-256 and P-384 of SP 800-186, which FIPS 186-5, 6.1.1 refers to. Numbers as `openssl ecparam` prints them.
+// P-256 and P-384 of SP 800-186, which [spec:fips-186-5#6.1.1] refers to. Numbers as `openssl ecparam` prints them.
 @(rodata)
 CURVES := [Curve]Parameters {
 	.P256 = {
@@ -73,6 +74,7 @@ The point with these coordinates, x then y, both big-endian. False if it is not 
 be below p and the equation true, so the one at infinity has no way to be written. As both curves have an order that is
 prime, every such point can be used. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.8.2
 */
+// [spec:rfc-8446#4.2.8.2]
 point_load :: proc "contextless" (f: Field, bytes: []u8) -> (q: Point, ok: bool) {
 	count := len(f.n)
 	x, y: Number

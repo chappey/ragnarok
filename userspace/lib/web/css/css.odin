@@ -29,6 +29,7 @@ The parts that pages made of text need. Left out: how an animation moves, filter
 @scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
 stood there before it counts.
 */
+// [doc:services/62#62]
 package css
 
 import "lib:encoding/charset"

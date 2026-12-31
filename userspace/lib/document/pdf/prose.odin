@@ -20,6 +20,7 @@ A long text takes seconds. For a program that has something else to do meanwhile
 	prose_begin(t, p, PAPER_A4, fonts, "Title", pages)
 	for !prose_step(t, source, 10_000) {...}
 */
+// [doc:services/55#55]
 
 PROSE_EDGE   :: 68 // 24 mm
 PROSE_BODY   :: 10.5

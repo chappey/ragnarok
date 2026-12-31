@@ -10,6 +10,7 @@ It is what programs expect that are told "xterm-256color", as far as they need i
 titles, tabs that are not every 8 columns, blinking, italics, margins at the sides, and pictures. They are read and
 have no effect. Nothing that comes in can make it send more than where the cursor is and which kind of terminal it is.
 */
+// [doc:services/60#60] [spec:ecma-48] [spec:ecma-48]
 package vt
 
 import "lib:fmt"
@@ -202,7 +203,7 @@ write :: proc "contextless" (t: ^Terminal, data: []u8) {
 			t.graphics[t.slot] = byte == '0' // DEC Special Character and Line Drawing Set
 		case .Skip_One: t.state = .Plain
 		case .Sequence: sequence_take(t, byte)
-		case .Text: // ECMA-48, 5.6
+		case .Text: // [spec:ecma-48#5.6]
 			if byte == 0x1B {
 				t.state = .Text_Escape
 			} else if byte == 0x07 || byte == 0x18 || byte == 0x1A { // xterm ends them with BEL too
@@ -217,7 +218,7 @@ write :: proc "contextless" (t: ^Terminal, data: []u8) {
 	}
 }
 
-// UTF-8. https://www.rfc-editor.org/rfc/rfc3629.html#section-3
+// UTF-8. [spec:rfc-3629#3]
 @(private)
 plain_take :: proc "contextless" (t: ^Terminal, byte: u8) {
 	if t.more > 0 {
@@ -246,7 +247,7 @@ plain_take :: proc "contextless" (t: ^Terminal, byte: u8) {
 	}
 }
 
-// ECMA-48, 5.2, and what xterm does with it
+// [spec:ecma-48#5.2], and what xterm does with it
 @(private)
 control :: proc "contextless" (t: ^Terminal, byte: u8) {
 	switch byte {
@@ -277,14 +278,15 @@ escape_take :: proc "contextless" (t: ^Terminal, byte: u8) {
 		control(t, byte)
 	case '[':
 		t.state, t.private, t.between, t.count, t.parts, t.parameters = .Sequence, 0, 0, 0, {}, {}
-	case ']', 'P', 'X', '^', '_': t.state = .Text // ECMA-48, 8.3.89, 8.3.27, 8.3.143, 8.3.94, 8.3.2
+	// [spec:ecma-48#8.3.89], [spec:ecma-48#8.3.27], [spec:ecma-48#8.3.143], [spec:ecma-48#8.3.94], [spec:ecma-48#8.3.2]
+	case ']', 'P', 'X', '^', '_': t.state = .Text
 	case '(', ')': t.state, t.slot = .Charset, int(byte - '(')
 	case '*', '+', '-', '.', '/', '%', '#', ' ': t.state = .Skip_One
 	case '7': cursor_save(t)
 	case '8': cursor_restore(t)
 	case '=', '>': // the keypad, whose keys are all the same here
 	case 'D': line_feed(t)
-	case 'E': // ECMA-48, 8.3.86
+	case 'E': // [spec:ecma-48#8.3.86]
 		t.at.column = 0
 		line_feed(t)
 	case 'M': // 8.3.104
@@ -298,7 +300,7 @@ escape_take :: proc "contextless" (t: ^Terminal, byte: u8) {
 	}
 }
 
-// ECMA-48, 5.4
+// [spec:ecma-48#5.4]
 @(private)
 sequence_take :: proc "contextless" (t: ^Terminal, byte: u8) {
 	switch byte {
@@ -356,7 +358,7 @@ sequence_do :: proc "contextless" (t: ^Terminal, byte: u8) {
 		return
 	}
 	switch byte {
-	case '@': cells_insert(t, n) // ECMA-48, 8.3.64
+	case '@': cells_insert(t, n) // [spec:ecma-48#8.3.64]
 	case 'A': move(t, -n, 0) // 8.3.22
 	case 'B', 'e': move(t, n, 0) // 8.3.19, 8.3.160
 	case 'C', 'a': move(t, 0, n) // 8.3.20, 8.3.59
@@ -476,7 +478,7 @@ mode_private :: proc "contextless" (t: ^Terminal, mode: int, on: bool) {
 	}
 }
 
-// ECMA-48, 8.3.117. The parts of a color are divided by ; as xterm began it, or by : as it was meant.
+// [spec:ecma-48#8.3.117]. The parts of a color are divided by ; as xterm began it, or by : as it was meant.
 @(private)
 pen_set :: proc "contextless" (t: ^Terminal) {
 	if t.count == 0 {

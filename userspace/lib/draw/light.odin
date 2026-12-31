@@ -6,7 +6,7 @@ Mixing colors by their light. The numbers of a color are not in proportion to it
 one over another has to be worked out in light, or thin strokes come out too dark.
 */
 
-// The light of each number, up to 65535. PNG 3, 11.3.2.5 names the curve of sRGB, and
+// The light of each number, up to 65535. [spec:png-3#11.3.2.5] names the curve of sRGB, and
 // https://www.w3.org/TR/css-color-4/#color-conversion-code has it.
 @(private, rodata)
 g_light := [256]u16{

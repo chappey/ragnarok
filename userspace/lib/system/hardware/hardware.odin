@@ -3,6 +3,7 @@
 Says what hardware there is and what drives it, as text, for whoever has to find out why something does not work.
 The caller owns the memory; what does not fit is left out. Services 72
 */
+// [doc:services/72#72]
 package hardware
 
 import "lib:fmt"

@@ -12,6 +12,7 @@ The alarms and timers of the user, as `clock` keeps them and `remind` lets them 
 
 `clock` writes the whole file, so lines of somebody else do not stay.
 */
+// [doc:services/91#91]
 package lib_alarms
 
 import "lib:encoding/ini"

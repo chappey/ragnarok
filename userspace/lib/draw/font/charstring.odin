@@ -8,6 +8,7 @@ import "lib:math"
 Type 2 charstrings: small programs for a stack machine that draw a glyph. The hints in them are skipped. Sections are
 those of Adobe Technical Note #5177, "The Type 2 Charstring Format", 16 March 2000. Services 15.9
 */
+// [doc:services/15#15]
 
 @(private)
 STACK_MOST :: 48 // these three from appendix B

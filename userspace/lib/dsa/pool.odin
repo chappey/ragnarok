@@ -3,6 +3,7 @@
 Data structures and algorithms that programs share. Nothing here allocates or has global state. The kernel has
 its own in kernel/dsa, as the two never import each other. Services 30
 */
+// [doc:services/30#30]
 package dsa
 
 /*

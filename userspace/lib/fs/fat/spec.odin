@@ -9,7 +9,8 @@ The FAT file system: FAT12, FAT16 and FAT32. The numbers and names in comments r
 */
 package lib_fat
 
-// Microsoft FAT 1.03, "Boot Sector and BPB Structure". The fields from offset 36 on are those of FAT32. FAT12 and FAT16 have
+// [spec:fat32-1.03], "Boot Sector and BPB Structure". The fields from offset 36 on are those of FAT32. FAT12 and FAT16
+// have
 // others there, which we do not need.
 Boot_Sector :: struct #packed {
 	jump:                [3]u8,
@@ -43,7 +44,7 @@ Boot_Sector :: struct #packed {
 BOOT_SIGNATURE :: 0xAA55
 FLAGS_ONE_FAT :: 0x80 // only one copy of the table is up to date. The low 4 bits have its number
 
-// Microsoft FAT 1.03, "FAT Type Determination": only the number of clusters determines the kind.
+// [spec:fat32-1.03], "FAT Type Determination": only the number of clusters determines the kind.
 Kind :: enum u8 {
 	Fat32,
 	Fat16, // with fewer than CLUSTERS_LEAST
@@ -52,12 +53,12 @@ Kind :: enum u8 {
 CLUSTERS_LEAST    :: 65525
 CLUSTERS_LEAST_16 :: 4085
 
-// Microsoft FAT 1.03, "FAT Data Structure"
+// [spec:fat32-1.03], "FAT Data Structure"
 ENTRY_MASK :: u32(0x0FFF_FFFF) // the top 4 bits are reserved
 ENTRY_BAD :: u32(0x0FFF_FFF7)
 ENTRY_END :: u32(0x0FFF_FFF8) // this or above: the end of a chain. FAT16 and FAT12 use the low 16 or 12 bits of these values
 
-// Microsoft FAT 1.03, "FAT 32 Byte Directory Entry Structure"
+// [spec:fat32-1.03], "FAT 32 Byte Directory Entry Structure"
 Dir_Entry :: struct #packed {
 	name:          [11]u8,
 	attributes:    u8,
@@ -78,9 +79,9 @@ NAME_DELETED :: 0xE5
 NAME_E5 :: 0x05 // as the first character: the name really starts with 0xE5, which occurs in Japanese
 ATTR_VOLUME_ID :: u8(0x08)
 ATTR_DIRECTORY :: u8(0x10)
-DIR_ENTRIES_MOST :: 65536 // Microsoft FAT 1.03, "Other Notes Relating to FAT Directories"
+DIR_ENTRIES_MOST :: 65536 // [spec:fat32-1.03], "Other Notes Relating to FAT Directories"
 
-// Microsoft FAT 1.03, "FAT Long Directory Entries"
+// [spec:fat32-1.03], "FAT Long Directory Entries"
 Long_Entry :: struct #packed {
 	order:      u8,
 	name1:      [5]u16,
@@ -101,7 +102,7 @@ ORDER_LAST :: u8(0x40) // set in the entry with the last part of a name, which c
 LONG_UNITS :: 13 // UTF-16 code units in one entry
 
 SECTOR_BYTES_MOST  :: 4096
-CLUSTER_BYTES_MOST :: 64 * 1024 // the most that any system supports. Microsoft FAT 1.03, "Boot Sector and BPB Structure"
+CLUSTER_BYTES_MOST :: 64 * 1024 // the most that any system supports. [spec:fat32-1.03], "Boot Sector and BPB Structure"
 
 // The layout of a volume. Sector numbers count from its start, in units of sector_size.
 Volume :: struct {
@@ -114,7 +115,7 @@ Volume :: struct {
 }
 
 // Checks all fields of the boot sector, and fills in `v`. `blocks` is the size of the partition, in units of block_size.
-// Microsoft FAT 1.03, "FAT Data Structure" and "FAT Type Determination"
+// [spec:fat32-1.03], "FAT Data Structure" and "FAT Type Determination"
 volume_check :: proc "contextless" (v: ^Volume, b: ^Boot_Sector, block_size: u32, blocks: u64) -> bool {
 	sector := u32(b.bytes_per_sector)
 	spc := u32(b.sectors_per_cluster)

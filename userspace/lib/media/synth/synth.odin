@@ -11,6 +11,7 @@ here takes more time than the frames it is asked for. Services 82
   bank.odin    instruments that are there from the start
   fm.odin      the chip of the AdLib card, which stands for itself
 */
+// [doc:services/82#82]
 package synth
 
 RATE        :: 48_000 // samples in a second, as they are played

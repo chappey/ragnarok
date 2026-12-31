@@ -4,7 +4,8 @@ package draw
 import "lib:math"
 
 // Lines, discs and shadows with soft edges, at places between pixels. What a pixel gets goes by the distance of its middle
-// from the edge, which is all but the exact area for edges that bend little. Mixed in linear light (Services 18.3), but for
+// from the edge, which is all but the exact area for edges that bend little. Mixed in linear light (Services 18.3
+// [doc:services/18#18]), but for
 // shadows, which only darken.
 
 // With round ends. `a` and `b` are in pixels, whose middles are at a half.

@@ -4,6 +4,7 @@ The frames of WebSocket for a client, without input or output: it is given what 
 (December 2011). Left out: extensions (9), so also compression. Services 4.28
 https://www.rfc-editor.org/rfc/rfc6455.html
 */
+// [doc:services/04#4]
 package websocket
 
 import "lib:crypto/hash"
@@ -288,7 +289,7 @@ Utf8 :: struct {
 	low, high: u8, // what the next one can be
 }
 
-// Whether text can go on like that. https://www.rfc-editor.org/rfc/rfc3629.html#section-4
+// Whether text can go on like that. [spec:rfc-3629#4]
 utf8_add :: proc "contextless" (u: ^Utf8, bytes: []u8) -> bool {
 	for b in bytes {
 		if u.left > 0 {

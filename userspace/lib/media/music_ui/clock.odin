@@ -9,6 +9,7 @@ for a patch of lib:media/synth, .synth files, and writing WAV and FLAC files. Se
   envelope.odin the envelopes of a sound, to pull
   file.odin     what programs write and read
 */
+// [doc:services/85#85]
 package music_ui
 
 import "base:intrinsics"
@@ -22,6 +23,7 @@ import "lib:ui/theme"
 What is written into the stream now is heard some 170 ms later (Services 6.3), so whatever shows the sound, or asks what a player
 has listened to, goes by `frame_heard`.
 */
+// [doc:services/06#6]
 
 AHEAD      :: 1024 // our choice: frames that wait for the mixer. It takes that many at once, so less would leave gaps
 AHEAD_FILE :: 16 * 1024 // the same while a file is read or written, where one step can take 150 ms

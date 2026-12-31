@@ -227,7 +227,8 @@ error_code :: proc "contextless" (error: Error) -> string {
 	return "#ERROR!"
 }
 
-// The error whose code a text begins with, if a formula can have it as a value. ECMA-376-1, 18.17.2.1 and 18.17.3
+// The error whose code a text begins with, if a formula can have it as a value. [spec:ecma-376-1#18.17.2.1] and
+// [spec:ecma-376-1#18.17.3]
 error_read :: proc "contextless" (text: string) -> Error {
 	for error in ([?]Error{.Zero_Division, .Not_Number, .No_Cell, .Unknown_Name, .Not_Found, .Too_Large}) {
 		if code := error_code(error); len(text) >= len(code) && strings.equal_fold(text[:len(code)], code) {

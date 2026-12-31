@@ -2,7 +2,7 @@ package line
 
 import "lib:ui/keys"
 
-// Keys from a terminal, which sends the special ones as sequences. ECMA-48, 5.4
+// Keys from a terminal, which sends the special ones as sequences. [spec:ecma-48#5.4]
 
 Terminal :: struct {
 	state:    enum u8 {

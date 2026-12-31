@@ -3,6 +3,7 @@
 The list of the files that the system consists of, each with its hash, and one signature over all of it.
 meta/ makes it, and init loads nothing from the boot volume that is not in it. Services 21
 */
+// [doc:services/21#21]
 package manifest
 
 import "../../crypto/hash"
@@ -34,7 +35,8 @@ open :: proc "contextless" (file: []u8, key: ^lms.Public_Key) -> (entries: []Ent
 check :: proc "contextless" (entries: []Entry, path: string, data: []u8) -> bool {
 	for &entry in entries {
 		length := min(len(path), len(entry.path) - 1)
-		if entry.path[length] != 0 || !strings.equal_fold(string(entry.path[:length]), path) { // Drivers 10.3
+		// Drivers 10.3 [doc:drivers#10]
+		if entry.path[length] != 0 || !strings.equal_fold(string(entry.path[:length]), path) {
 			continue
 		}
 		h: hash.Sha256

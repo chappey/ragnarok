@@ -11,6 +11,7 @@ As a part of a file with text (Services 38). A pattern is a section, and a drum 
   [drums 1]
   bass = X..x..x...x.....
 */
+// [doc:services/38#38]
 
 SECTION :: "drums"
 

@@ -5,7 +5,8 @@ import "lib:media/synth"
 
 // A row takes `speed` ticks. Notes begin with the first one, and what an effect moves it moves with the others.
 
-HEARD_ROWS :: 64 // our choice: the longest delay of the sound (Services 6.3) is some 20 of the shortest rows
+// our choice: the longest delay of the sound (Services 6.3 [doc:services/06#6]) is some 20 of the shortest rows
+HEARD_ROWS :: 64
 
 // Of a song that is played once, as no row comes twice then: 5.5 hours
 FRAMES_MOST :: ORDER_MOST * ROWS * SPEED_MOST * (synth.RATE * 5 / (2 * TEMPO_LEAST))

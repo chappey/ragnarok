@@ -7,6 +7,7 @@ import "lib:ipc"
 import "lib:sys"
 
 // The way from lib:draw/gpu to the service with the graphics card. That library knows no system calls. Services 96
+// [doc:services/96#96]
 
 @(private)
 g_card, g_card_peer: sys.Handle // of the connection; 0: there is none

@@ -3,6 +3,7 @@
 Agreeing on a secret over P-256 or P-384, in constant time: no branch and no index depends on the secret or on a number
 of the field. Services 13.5, https://www.rfc-editor.org/rfc/rfc8446.html#section-7.4.2
 */
+// [doc:services/13#13] [spec:rfc-8446#7.4.2]
 package curve
 
 import "../secret"
@@ -35,7 +36,7 @@ ecdh_public :: proc "contextless" (curve: Curve, number, public: []u8) -> bool {
 	g: [2 * ECDH_SECRET_BYTES_MOST]u8
 	big_store(g[:size], c.gx[:c.limbs])
 	big_store(g[size:][:size], c.gy[:c.limbs])
-	public[0] = 4 // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.8.2
+	public[0] = 4 // [spec:rfc-8446#4.2.8.2]
 	return point_multiply(curve, number, g[:2 * size], public[1:])
 }
 

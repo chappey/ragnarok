@@ -4,8 +4,8 @@ package certificate
 import "../curve"
 import "../hash"
 
-// What is in the AlgorithmIdentifiers we take. RFC 8017, A.2.4 (RSA, with NULL parameters, which
-// some leave out) and RFC 5480, appendix A (ECDSA, without parameters).
+// What is in the AlgorithmIdentifiers we take. [spec:rfc-8017#A.2.4] (RSA, with NULL parameters, which
+// some leave out) and [spec:rfc-5480#A] (ECDSA, without parameters).
 SHA256_WITH_RSA   :: "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x05\x00"
 SHA384_WITH_RSA   :: "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0c\x05\x00"
 SHA512_WITH_RSA   :: "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0d\x05\x00"
@@ -59,8 +59,8 @@ digest_read :: proc "contextless" (d: ^Der) -> (digest: hash.Kind, ok: bool) {
 }
 
 // RSASSA-PSS with one of our hashes, the same one in MGF1, and a salt as long as the hash, which
-// is what rsa_verify takes. RFC 8017, A.2.3:
-// https://www.rfc-editor.org/rfc/rfc8017.html#appendix-A.2.3
+// is what rsa_verify takes. [spec:rfc-8017#A.2.3]:
+// [spec:rfc-8017#A.2.3]
 pss_read :: proc "contextless" (algorithm: []u8) -> (s: Scheme, ok: bool) {
 	outer := Der{data = algorithm}
 	id := der_read(&outer, OID)
@@ -106,7 +106,7 @@ signature_verify :: proc "contextless" (key: Public_Key, scheme: Scheme, data, s
 	if scheme.rsa {
 		return curve.rsa_verify(key.modulus, key.exponent, scheme.digest, digest, signature, scheme.pss)
 	}
-	// ECDSA-Sig-Value, RFC 5480, appendix A: https://www.rfc-editor.org/rfc/rfc5480.html#appendix-A
+	// ECDSA-Sig-Value, [spec:rfc-5480#A]
 	outer := Der{data = signature}
 	pair := Der{data = der_read(&outer, SEQUENCE)}
 	r := der_unsigned(&pair)

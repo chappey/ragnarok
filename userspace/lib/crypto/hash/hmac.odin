@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-// HMAC and HKDF over SHA-256, SHA-384 and SHA-512. Services 11.2
+// HMAC and HKDF over SHA-256, SHA-384 and SHA-512. Services 11.2 [doc:services/11#11]
 package lib_crypto_hash
 
 import "../secret"
@@ -59,7 +59,7 @@ sha2_begin :: proc "contextless" (h: ^Sha2($Word), kind: Kind) {
 	}
 }
 
-// RFC 2104, section 2: a key longer than a block is hashed first.
+// [spec:rfc-2104#2]: a key longer than a block is hashed first.
 @(private)
 hmac_begin :: proc "contextless" (m: ^Hmac($Word), kind: Kind, key: []u8) {
 	m.kind = kind
@@ -108,12 +108,12 @@ hmac :: proc "contextless" (kind: Kind, key, data: []u8) -> (digest: [DIGEST_BYT
 	return
 }
 
-// RFC 5869, section 2.2. No salt is the same as one of zeroes.
+// [spec:rfc-5869#2.2]. No salt is the same as one of zeroes.
 hkdf_extract :: proc "contextless" (kind: Kind, salt, secret: []u8) -> [DIGEST_BYTES_MOST]u8 {
 	return hmac(kind, salt, secret)
 }
 
-// RFC 5869, section 2.3. False if `out` is longer than 255 hashes, the most there is.
+// [spec:rfc-5869#2.3]. False if `out` is longer than 255 hashes, the most there is.
 hkdf_expand :: proc "contextless" (kind: Kind, key, info, out: []u8) -> bool {
 	expand :: #force_no_inline proc "contextless" ($Word: typeid, kind: Kind, key, info, out: []u8) {
 		keyed: Hmac(Word)

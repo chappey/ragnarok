@@ -7,7 +7,7 @@ import "lib:strconv"
 import "lib:text/utf8"
 
 // Writes JSON on a single line. The caller must begin and end arrays and objects in the right order; commas and
-// escapes are added here. RFC 8259, 10
+// escapes are added here. [spec:rfc-8259#10]
 
 Writer :: struct {
 	put:        proc "contextless" (bytes: []u8), // receives the next bytes, valid only until it returns
@@ -83,7 +83,8 @@ raw_put :: proc "contextless" (w: ^Writer, value: []u8) {
 	w.comma = true
 }
 
-// Writes bytes as a string of base64 with padding: base64_begin, any number of base64_add, base64_end. RFC 4648, 4
+// Writes bytes as a string of base64 with padding: base64_begin, any number of base64_add, base64_end.
+// [spec:rfc-4648#4]
 base64_begin :: proc "contextless" (w: ^Writer) {
 	begin(w, `"`)
 	w.rest_count = 0

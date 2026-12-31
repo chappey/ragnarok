@@ -1,6 +1,6 @@
 #+vet !unused-procedures
 // AES-GCM and ChaCha20-Poly1305, in place, with a 16 byte tag. The caller owns the key.
-// Services 12
+// Services 12 [doc:services/12#12]
 package cipher
 
 import "base:intrinsics"
@@ -21,7 +21,7 @@ Key :: struct {
 @(private)
 STACK_BYTES :: 2048
 
-// SP 800-38D, 5.2.1.1: the block counter of GCM allows no more. ChaCha20 allows more than this.
+// [spec:sp800-38d#5.2.1.1]: the block counter of GCM allows no more. ChaCha20 allows more than this.
 DATA_MOST :: (1 << 32 - 2) * 16
 
 secret_bytes :: proc "contextless" (kind: Kind) -> int {
@@ -58,7 +58,7 @@ seal :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8) -> (tag: 
 	return tag_make(k, nonce, extra, data)
 }
 
-// False, with `data` unchanged, if the tag is wrong. Services 12.3
+// False, with `data` unchanged, if the tag is wrong. Services 12.3 [doc:services/12#12]
 open :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]u8) -> bool {
 	if len(data) > DATA_MOST {
 		return false
@@ -75,7 +75,7 @@ data_xor :: proc "contextless" (k: ^Key, nonce: [12]u8, data: []u8) {
 	case .Aes_128_Gcm, .Aes_192_Gcm, .Aes_256_Gcm:
 		gcm_xor(k, nonce, data)
 	case .Chacha20_Poly1305:
-		chacha_xor(&k.chacha, 1, nonce, data) // RFC 8439, section 2.8: block 0 is for the tag
+		chacha_xor(&k.chacha, 1, nonce, data) // [spec:rfc-8439#2.8]: block 0 is for the tag
 	}
 }
 

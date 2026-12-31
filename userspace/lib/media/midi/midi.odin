@@ -9,6 +9,7 @@ Standard MIDI Files: what is in them, in the order of its time, and playing it w
 What a file has, by the description of Somascape, http://www.somascape.org/midi/tech/mfile.html, as the specification itself
 is not free. A file is not trusted: a track ends at the first byte that makes no sense, and the others go on.
 */
+// [doc:services/84#84]
 package midi
 
 import "lib:text/utf8"

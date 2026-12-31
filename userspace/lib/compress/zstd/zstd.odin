@@ -9,13 +9,14 @@ are not supported.
   entropy.odin    Huffman and FSE codes
   hash.odin       the checksum
 */
+// [spec:rfc-8878]
 package zstd
 
 import "base:intrinsics"
 
 CHUNK_BYTES :: 32768 // our choice: output per call of decode_next
-RING_BYTES  :: 1 << 23 // the largest window that https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.1.2 recommends to support
-BLOCK_MOST  :: 128 << 10 // the most output of a block. https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.2.4
+RING_BYTES  :: 1 << 23 // the largest window that [spec:rfc-8878#3.1.1.1.2] recommends to support
+BLOCK_MOST  :: 128 << 10 // the most output of a block. [spec:rfc-8878#3.1.1.2.4]
 
 Error :: enum u8 {
 	None,
@@ -188,7 +189,7 @@ number_read :: proc "contextless" (d: ^Decoder, bytes: int) -> u64 {
 }
 
 // Reads the header of a frame, or skips a frame with user data, or notices the end of the stream.
-// https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.1
+// [spec:rfc-8878#3.1.1.1]
 @(private)
 frame_begin :: proc "contextless" (d: ^Decoder) {
 	first := input_take(d, 1)
@@ -205,7 +206,7 @@ frame_begin :: proc "contextless" (d: ^Decoder) {
 	if d.error != .None {
 		return
 	}
-	if magic & 0xFFFF_FFF0 == 0x184D_2A50 { // https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.2
+	if magic & 0xFFFF_FFF0 == 0x184D_2A50 { // [spec:rfc-8878#3.1.2]
 		for left := int(number_read(d, 4)); left > 0 && d.error == .None; {
 			part := input_take(d, left)
 			if len(part) == 0 {
@@ -262,12 +263,12 @@ frame_begin :: proc "contextless" (d: ^Decoder) {
 	d.has_frame, d.has_checksum = true, flags & 0x04 != 0
 	d.start, d.hashed = d.written, d.written
 	d.hash = hash_begin()
-	d.repeats = {1, 4, 8} // https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.5
+	d.repeats = {1, 4, 8} // [spec:rfc-8878#3.1.1.5]
 	d.has_huffman, d.has_codes = false, {}
 	d.stage = .Block
 }
 
-// Checks the size and checksum of a frame. https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1
+// Checks the size and checksum of a frame. [spec:rfc-8878#3.1.1]
 @(private)
 frame_end :: proc "contextless" (d: ^Decoder) {
 	output_hash(d)
@@ -291,7 +292,7 @@ output_hash :: proc "contextless" (d: ^Decoder) {
 	}
 }
 
-// https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.2
+// [spec:rfc-8878#3.1.1.2]
 @(private)
 block_begin :: proc "contextless" (d: ^Decoder) {
 	header := int(number_read(d, 3))
@@ -385,7 +386,7 @@ insert_end :: #force_inline proc "contextless" (d: ^Decoder) {
 }
 
 // Copies the match of a sequence. Its source can overlap the output, which then repeats: a distance of 1 repeats one byte.
-// https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.4
+// [spec:rfc-8878#3.1.1.4]
 @(private)
 copy_write :: proc "contextless" (d: ^Decoder, end: int) {
 	mask := len(d.ring) - 1

@@ -1,4 +1,4 @@
-// ChaCha20, four blocks side by side: each vector holds one word of all four. RFC 8439
+// ChaCha20, four blocks side by side: each vector holds one word of all four. [spec:rfc-8439]
 package cipher
 
 import "base:intrinsics"
@@ -10,7 +10,7 @@ rotate_left :: #force_inline proc "contextless" (x: Lanes, $COUNT: u32) -> Lanes
 	return intrinsics.simd_shl(x, Lanes(COUNT)) | intrinsics.simd_shr(x, Lanes(32 - COUNT))
 }
 
-// RFC 8439, section 2.1
+// [spec:rfc-8439#2.1]
 quarter_round :: #force_inline proc "contextless" (x: ^[16]Lanes, a, b, c, d: int) {
 	x[a] = intrinsics.simd_add(x[a], x[b])
 	x[d] = rotate_left(x[d] ~ x[a], 16)
@@ -22,7 +22,7 @@ quarter_round :: #force_inline proc "contextless" (x: ^[16]Lanes, a, b, c, d: in
 	x[b] = rotate_left(x[b] ~ x[c], 7)
 }
 
-// The key stream of the blocks `counter` to `counter` + 3. RFC 8439, section 2.3
+// The key stream of the blocks `counter` to `counter` + 3. [spec:rfc-8439#2.3]
 chacha_blocks :: proc "contextless" (key: ^[8]u32, counter: u32, nonce: [12]u8) -> (stream: [4][16]u32) {
 	start: [16]Lanes
 	start[0], start[1] = Lanes(0x61707865), Lanes(0x3320646e)
@@ -55,7 +55,7 @@ chacha_blocks :: proc "contextless" (key: ^[8]u32, counter: u32, nonce: [12]u8) 
 	return
 }
 
-// RFC 8439, section 2.4
+// [spec:rfc-8439#2.4]
 chacha_xor :: proc "contextless" (key: ^[8]u32, counter: u32, nonce: [12]u8, data: []u8) {
 	xor(key, counter, nonce, data)
 	secret.stack_wipe(STACK_BYTES)

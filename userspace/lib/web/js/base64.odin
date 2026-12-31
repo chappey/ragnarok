@@ -6,7 +6,7 @@ import "lib:encoding/hex"
 
 // Bytes as base64 and hexadecimal digits, and back, by the methods of Uint8Array. atob and btoa are in encoding.odin.
 // https://262.ecma-international.org/17.0/#sec-uint8array.frombase64
-// https://www.rfc-editor.org/rfc/rfc4648
+// [spec:rfc-4648]
 
 @(private, rodata)
 BYTES_METHODS := [?]Method {

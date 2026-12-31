@@ -3,6 +3,7 @@
 INI files: lines of "key = value" below "[section]" titles. A line that is not understood is skipped, so a mistake
 costs only that line. The caller owns the text, and all results point into it. Services 38
 */
+// [doc:services/38#38]
 package ini
 
 import "../../strconv"

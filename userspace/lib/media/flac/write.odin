@@ -6,7 +6,7 @@ package flac
 
 WRITE_BLOCK      :: 4096 // our choice: samples of each side in a frame. Only the last may have fewer
 WRITE_BYTES_MOST :: 2 * (WRITE_BLOCK * 17 / 8 + 8) + 32 // of a frame, if nothing can be saved
-WRITE_HEAD_BYTES :: 42 // "fLaC", the header of a block, and that block. RFC 9639, 8.1 and 8.2
+WRITE_HEAD_BYTES :: 42 // "fLaC", the header of a block, and that block. [spec:rfc-9639#8.1] and [spec:rfc-9639#8.2]
 
 @(private="file")
 PARTS_MOST :: 32 // our choice, a power of 2: each with a Rice parameter of its own
@@ -98,7 +98,7 @@ frame_write :: proc "contextless" (e: ^Encoder, frames: [][2]i16, into: []u8) ->
 	for way in Way {
 		plans[way] = plan_make(e.samples[way][:count], e.folded[way][:count], 17 if way == .Side else 16)
 	}
-	// As they stand in the channels bits. RFC 9639, 9.1.3
+	// As they stand in the channels bits. [spec:rfc-9639#9.1.3]
 	Pair :: struct {
 		code: u64,
 		ways: [2]Way,
@@ -144,7 +144,7 @@ frame_write :: proc "contextless" (e: ^Encoder, frames: [][2]i16, into: []u8) ->
 	return o.at
 }
 
-// As UTF-8 writes a character, but with up to 31 bits. RFC 9639, 9.1.5
+// As UTF-8 writes a character, but with up to 31 bits. [spec:rfc-9639#9.1.5]
 @(private="file")
 number_put :: proc "contextless" (o: ^Output, number: u32) {
 	if number < 0x80 {
@@ -161,7 +161,7 @@ number_put :: proc "contextless" (o: ^Output, number: u32) {
 	}
 }
 
-// How to write these with the fewest bits. RFC 9639, 9.2.5 and 9.2.7
+// How to write these with the fewest bits. [spec:rfc-9639#9.2.5] and [spec:rfc-9639#9.2.7]
 @(private="file")
 plan_make :: proc "contextless" (samples: []i32, folded: []u32, depth: int) -> (p: Plan) {
 	p = {kind = .Verbatim, bits = 8 + len(samples) * depth}
@@ -239,7 +239,7 @@ plan_make :: proc "contextless" (samples: []i32, folded: []u32, depth: int) -> (
 	return
 }
 
-// RFC 9639, 9.2.1 and 9.2.3 to 9.2.5
+// [spec:rfc-9639#9.2.1] and [spec:rfc-9639#9.2.3] to [spec:rfc-9639#9.2.5]
 @(private="file")
 subframe_write :: proc "contextless" (o: ^Output, p: ^Plan, samples: []i32, folded: []u32, depth: uint) {
 	switch p.kind {
@@ -265,7 +265,7 @@ subframe_write :: proc "contextless" (o: ^Output, p: ^Plan, samples: []i32, fold
 	for part in 0 ..< 1 << uint(p.part_order) {
 		rice := uint(p.rice[part])
 		put(o, u64(rice), 4)
-		for x in folded[max(part * size, p.order):(part + 1) * size] { // RFC 9639, 9.2.7.2
+		for x in folded[max(part * size, p.order):(part + 1) * size] { // [spec:rfc-9639#9.2.7.2]
 			high := x >> rice
 			for ; high >= 32; high -= 32 {
 				put(o, 0, 32)

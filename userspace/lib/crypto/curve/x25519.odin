@@ -3,6 +3,7 @@
 X25519 after RFC 7748, in constant time: no branch and no index depends on the scalar or on a
 value of the field. Services 13.1
 */
+// [spec:rfc-7748] [doc:services/13#13]
 package curve
 
 import "../secret"
@@ -16,9 +17,9 @@ STACK_BYTES :: 4096
 Fe :: [5]u64
 
 FE_MASK :: u64(1) << 51 - 1
-A24 :: 121665 // RFC 7748, 5
+A24 :: 121665 // [spec:rfc-7748#5]
 
-// RFC 7748, 5 and 6.1: false if the result is all zeroes, as for a point of small order.
+// [spec:rfc-7748#5] and [spec:rfc-7748#6.1]: false if the result is all zeroes, as for a point of small order.
 x25519 :: proc "contextless" (scalar, point: [32]u8) -> (shared: [32]u8, ok: bool) {
 	shared = x25519_ladder(scalar, point)
 	secret.stack_wipe(STACK_BYTES)
@@ -29,13 +30,13 @@ x25519 :: proc "contextless" (scalar, point: [32]u8) -> (shared: [32]u8, ok: boo
 	return shared, folded != 0
 }
 
-// RFC 7748, 6.1
+// [spec:rfc-7748#6.1]
 x25519_public :: proc "contextless" (scalar: [32]u8) -> [32]u8 {
 	defer secret.stack_wipe(STACK_BYTES)
 	return x25519_ladder(scalar, {0 = 9})
 }
 
-// RFC 7748, 5
+// [spec:rfc-7748#5]
 x25519_ladder :: #force_no_inline proc "contextless" (scalar, point: [32]u8) -> [32]u8 {
 	k := scalar
 	defer secret.wipe(&k)
@@ -79,7 +80,7 @@ fe_invert :: proc "contextless" (z: Fe) -> Fe {
 	return r
 }
 
-// Swaps a and b if bit is 1. RFC 7748, 5
+// Swaps a and b if bit is 1. [spec:rfc-7748#5]
 fe_swap :: proc "contextless" (a, b: ^Fe, bit: u64) {
 	mask := secret.mask(bit)
 	for i in 0 ..< 5 {
@@ -141,7 +142,7 @@ fe_carry :: proc "contextless" (wide: [5]u128) -> (r: Fe) {
 	return
 }
 
-// RFC 7748, 5: little-endian, the top bit ignored. A number of p or more counts modulo p.
+// [spec:rfc-7748#5]: little-endian, the top bit ignored. A number of p or more counts modulo p.
 fe_load :: proc "contextless" (bytes: [32]u8) -> (r: Fe) {
 	words: [4]u64
 	for b, i in bytes {

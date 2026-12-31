@@ -10,12 +10,13 @@ memory and reads the file, of which nothing is trusted. Whole numbers only. RFC 
   write.odin     from samples to frames
   resample.odin  two channels at 48 kHz from whatever there is
 */
+// [spec:rfc-9639] [doc:services/27#27]
 package flac
 
 import "base:intrinsics"
 
-CHANNELS_MOST :: 8 // RFC 9639, 9.1.3
-BLOCK_MOST    :: 65535 // samples of each channel in a frame. RFC 9639, 9.1.6
+CHANNELS_MOST :: 8 // [spec:rfc-9639#9.1.3]
+BLOCK_MOST    :: 65535 // samples of each channel in a frame. [spec:rfc-9639#9.1.6]
 SAMPLES_MOST  :: CHANNELS_MOST * BLOCK_MOST // what is enough for every file
 
 @(private)
@@ -25,7 +26,7 @@ FIELDS_MOST :: 1024 // our choice: comments that are looked at
 @(private)
 NAME_BYTES :: 8 // the longest name of a field that we look for, with its "="
 @(private)
-FRAME_BYTES :: 1 << 24 // more than the start of a file can say a frame has. RFC 9639, 8.2
+FRAME_BYTES :: 1 << 24 // more than the start of a file can say a frame has. [spec:rfc-9639#8.2]
 
 TEXT_BYTES :: 120 // our choice
 Text :: struct {
@@ -79,7 +80,7 @@ error_text :: proc "contextless" (error: Error) -> string {
 	return texts[error]
 }
 
-// Reads all that is in front of the frames. RFC 9639, 8
+// Reads all that is in front of the frames. [spec:rfc-9639#8]
 open :: proc "contextless" (d: ^Decoder, read: Read, user_ptr: rawptr, size: u64, samples: ^[SAMPLES_MOST]i64) -> Error {
 	crc_begin()
 	// Field by field, as the input is large.
@@ -129,7 +130,7 @@ open :: proc "contextless" (d: ^Decoder, read: Read, user_ptr: rawptr, size: u64
 	return .None
 }
 
-// RFC 9639, 8.2
+// [spec:rfc-9639#8.2]
 @(private)
 streaminfo_read :: proc "contextless" (d: ^Decoder, place: u64) -> bool {
 	f := &d.input
@@ -144,7 +145,7 @@ streaminfo_read :: proc "contextless" (d: ^Decoder, place: u64) -> bool {
 	return !f.over && d.block_most >= 16 && d.rate > 0 && d.depth >= 4
 }
 
-// Keeps the first title, artist and album. RFC 9639, 8.6
+// Keeps the first title, artist and album. [spec:rfc-9639#8.6]
 @(private)
 comments_read :: proc "contextless" (d: ^Decoder, place, end: u64) {
 	number :: proc "contextless" (d: ^Decoder, place: ^u64, end: u64) -> (value: u64, ok: bool) {
@@ -241,7 +242,7 @@ next :: proc "contextless" (d: ^Decoder) -> (count: int, status: Status) {
 }
 
 @(private)
-SEEK_POINT_BYTES :: 18 // RFC 9639, 8.5.1
+SEEK_POINT_BYTES :: 18 // [spec:rfc-9639#8.5.1]
 @(private)
 SEEK_CLOSE :: 1024 // our choice: bytes that are not worth halving again
 
@@ -250,6 +251,7 @@ Goes to the block with that sample and decodes it; the sample is at `at` in it. 
 if it tells the truth. From there on the numbers in the headers lead there, by halving what is left. A header
 counts only if its number lies between those that are known already, so each step gets closer. RFC 9639, 11
 */
+// [spec:rfc-9639#11]
 seek :: proc "contextless" (d: ^Decoder, sample: u64) -> (at, count: int, status: Status) {
 	if d.total != 0 && sample >= d.total {
 		d.sample = d.total
@@ -291,7 +293,7 @@ seek :: proc "contextless" (d: ^Decoder, sample: u64) -> (at, count: int, status
 	}
 }
 
-// The last point of the seek table that is not behind that sample, if a frame begins there. RFC 9639, 8.5
+// The last point of the seek table that is not behind that sample, if a frame begins there. [spec:rfc-9639#8.5]
 @(private)
 seek_point :: proc "contextless" (d: ^Decoder, sample: u64) -> (place, first: u64, ok: bool) {
 	low, high := u64(0), d.seek_count

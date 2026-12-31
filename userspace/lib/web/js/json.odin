@@ -7,7 +7,7 @@ import "lib:text/utf8"
 
 // JSON
 // https://262.ecma-international.org/11.0/#sec-json-object
-// https://www.rfc-editor.org/rfc/rfc8259
+// [spec:rfc-8259]
 
 @(private="file", rodata)
 JSON_METHODS := [?]Method {

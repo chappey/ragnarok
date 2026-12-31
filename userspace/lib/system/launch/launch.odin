@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-// Which app a file is for, and starting an app with a file or folder of ours. Services 23.2
+// Which app a file is for, and starting an app with a file or folder of ours. Services 23.2 [doc:services/23#23]
 package launch
 
 import "lib:filepath"

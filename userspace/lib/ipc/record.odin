@@ -7,6 +7,7 @@ import "base:intrinsics"
 Recording the screen and the sound. The program `record` gets a Capture from the window manager and an Audio_Tap from the
 mixer. Neither waits for it, so a slow recording loses frames but never slows down the system. Services 54
 */
+// [doc:services/54#54]
 
 // -- Sound --
 

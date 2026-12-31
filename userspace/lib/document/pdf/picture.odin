@@ -96,7 +96,7 @@ rows_open :: proc "contextless" (r: ^Rows, d: ^Document, dict: Value, data: []u8
 	#partial switch r.stream.codec {
 	case .None:
 	case .Dct:
-		transform := integer(get(d, r.stream.parameters, "ColorTransform"), -1) // Table 13
+		transform := integer(get(d, r.stream.parameters, "ColorTransform"), -1) // [spec:iso-32000#table-13]
 		if is_sealed || get_either(d, dict, "Filter", "F").kind == .Array { // there may be others around it
 			room := (len(d.arena.memory) - d.arena.used) / 2
 			into := dsa.arena_reserve(&d.arena, room, 16)

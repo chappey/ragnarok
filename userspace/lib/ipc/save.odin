@@ -7,6 +7,7 @@ import "lib:sys"
 Writes a new file in pieces of any size: save_begin, save_put, then save_keep, which puts it in place, or save_forget.
 The first error stays in Save.error: later calls write nothing, and save_keep drops the file and returns it. Services 3.3
 */
+// [doc:services/03#3]
 
 Save :: struct {
 	files: ^Files,

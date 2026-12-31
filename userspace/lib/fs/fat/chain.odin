@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_fat
 
-// Reading files and directories, which are chains of clusters. FAT and exFAT share this. Drivers 10.4
+// Reading files and directories, which are chains of clusters. FAT and exFAT share this. Drivers 10.4 [doc:drivers#10]
 
 // Where the clusters of a volume are. Sector numbers count from the start of the volume, in units of sector_size.
 Heap :: struct {

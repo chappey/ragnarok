@@ -2,13 +2,13 @@ package flac
 
 import "base:intrinsics"
 
-// One frame: its header, a subframe for each channel, and its sum. RFC 9639, 9
+// One frame: its header, a subframe for each channel, and its sum. [spec:rfc-9639#9]
 
 @(private)
-HEADER_BYTES_MOST :: 16 // with seven for the number and four for uncommon sizes and rates. RFC 9639, 9.1
+HEADER_BYTES_MOST :: 16 // with seven for the number and four for uncommon sizes and rates. [spec:rfc-9639#9.1]
 
 @(private)
-Pairing :: enum { // how two channels are stored. RFC 9639, 4.2
+Pairing :: enum { // how two channels are stored. [spec:rfc-9639#4.2]
 	None,
 	Left_Side,
 	Side_Right,
@@ -24,7 +24,7 @@ Header :: struct {
 }
 
 // Reads the header that begins there, if there is one. It has to be what the start of the file promised, as
-// nothing here can change its rate or depth on the way, and that also tells most false ones. RFC 9639, 9.1
+// nothing here can change its rate or depth on the way, and that also tells most false ones. [spec:rfc-9639#9.1]
 @(private)
 header_read :: proc "contextless" (d: ^Decoder, bytes: []u8) -> (h: Header, ok: bool) {
 	b: [HEADER_BYTES_MOST]u8
@@ -162,7 +162,7 @@ fits :: #force_inline proc "contextless" (sample: i64, depth: uint) -> bool {
 	return u64(sample + 1 << (depth - 1)) >> depth == 0
 }
 
-// RFC 9639, 9.2
+// [spec:rfc-9639#9.2]
 @(private)
 subframe_read :: proc "contextless" (f: ^Input, samples: []i64, depth: uint) -> bool {
 	depth := depth
@@ -204,7 +204,7 @@ subframe_read :: proc "contextless" (f: ^Input, samples: []i64, depth: uint) -> 
 
 // The first samples as they are, and for the others how far each is from what those before it promise. The
 // sums have 33 bits, 15 and 5 at most, so they fit. What is out of range only wraps, and counts as wrong.
-// RFC 9639, 9.2.5, 9.2.6 and A.3
+// [spec:rfc-9639#9.2.5], [spec:rfc-9639#9.2.6] and [spec:rfc-9639#A.3]
 @(private)
 predicted_read :: proc "contextless" (f: ^Input, samples: []i64, depth: uint, order: int, linear: bool) -> bool {
 	if order > len(samples) {
@@ -273,7 +273,7 @@ samples_sum :: proc "contextless" ($ORDER: int, samples: []i64, factors: ^[32]i6
 	return beyond >> depth == 0
 }
 
-// RFC 9639, 9.2.7
+// [spec:rfc-9639#9.2.7]
 @(private)
 residual_read :: proc "contextless" (f: ^Input, samples: []i64, order: int) -> bool {
 	method, parts := bits_take(f, 2), uint(bits_take(f, 4))
@@ -292,7 +292,7 @@ residual_read :: proc "contextless" (f: ^Input, samples: []i64, order: int) -> b
 				sample = bits_signed(f, bits)
 			}
 		} else {
-			most := u64(max(u32)) >> parameter // so that the whole fits 32 bits. RFC 9639, 9.2.7.3
+			most := u64(max(u32)) >> parameter // so that the whole fits 32 bits. [spec:rfc-9639#9.2.7.3]
 			word, bits := f.word, f.bits // in registers, as this is what most of a file has
 			for &sample in samples[at:end] {
 				if f.count - f.at >= 8 { // as in bits_fill

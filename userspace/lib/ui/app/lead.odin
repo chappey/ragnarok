@@ -10,6 +10,7 @@ Leading the user to something outside of the program, for which it needs no righ
 and agree to before `browse` opens it, or a file or folder, which `files` shows. The program does not learn what comes of
 it. Only right after a key or a click in the window, as with choose_open. Services 5.31, Security 3.35
 */
+// [doc:services/05#5] [doc:security#3]
 
 // False if it is no address of the web, is too long, or would not show as what it is. What is not ASCII is written as
 // %XX, but not in the name of a host.

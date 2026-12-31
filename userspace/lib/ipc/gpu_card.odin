@@ -2,7 +2,7 @@
 package ipc
 
 // Validates the sizes and offsets of a Gpu_Command. The kernel calls this before it passes a command to the graphics card.
-// Kernel ABI 6.8, Drivers 4.11
+// Kernel ABI 6.8 [doc:abi#6], Drivers 4.11 [doc:drivers#4]
 
 GPU_LEVELS_MOST  :: 14 // smaller copies: as many as a side of GPU_SIDE_MOST has
 GPU_SAMPLES_MOST :: 8

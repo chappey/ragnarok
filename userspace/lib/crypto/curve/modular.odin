@@ -3,6 +3,7 @@ Arithmetic modulo an odd number, on 64-bit limbs, least significant first, for R
 can be secret: mod_mul, mod_add, mod_sub, big_add, big_add_if, big_sub, big_store and number_load. mod_power is constant time in
 the base, but not in the exponent. Everything else is only for public numbers. Services 13.2
 */
+// [doc:services/13#13]
 package curve
 
 import "base:intrinsics"

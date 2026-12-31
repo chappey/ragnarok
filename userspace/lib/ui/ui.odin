@@ -3,6 +3,7 @@
 The parts of a window, drawn anew for each picture: a call both draws a part and says what the user did
 with it. The caller owns the Context and all state, and nothing allocates. Services 19
 */
+// [doc:services/19#19]
 package ui
 
 import "base:intrinsics"

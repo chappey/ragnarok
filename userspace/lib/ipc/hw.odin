@@ -12,11 +12,13 @@ audio, record  sound, screen recording
 agenda         reminders on the desktop
 hw, gpu_card   the kernel's hardware interfaces and telemetry
 */
+// [doc:services/01#1]
 package ipc
 
 import "lib:sys"
 
-// -- The hardware interfaces, which init gets from the kernel: six, and `host` and `gpu` on some machines. Kernel ABI 6 --
+// -- The hardware interfaces, which init gets from the kernel: six, and `host` and `gpu` on some machines. Kernel ABI 6
+// [doc:abi#6] --
 
 // The page that the kernel starts init with, and by which init sends it requests
 System :: struct #align (4096) {
@@ -505,14 +507,15 @@ Disk_Info :: struct {
 	name:       Name,
 	block_size: u32, // 0: none
 	blocks:     u64,
-	is_unread:  b32, // where its partitions are could not be read, so none are known. Drivers 5.9
+	is_unread:  b32, // where its partitions are could not be read, so none are known. Drivers 5.9 [doc:drivers#5]
 	health:     Disk_Health,
 }
 
-// What the disk tells about itself, over its whole life. Drivers 8.9
+// What the disk tells about itself, over its whole life. Drivers 8.9 [doc:drivers#8]
 Disk_Health :: struct {
 	is_known:           b32, // or else it cannot be asked
-	is_lost:            b32, // it did not answer any more, and is out of use until the next start. Drivers 8.6
+	// it did not answer any more, and is out of use until the next start. Drivers 8.6 [doc:drivers#8]
+	is_lost:            b32,
 	warnings:           Disk_Warnings,
 	degrees:            u32, // Celsius; 0: it does not say
 	spare, spare_least: u32, // percent of the blocks that stand in for bad ones, and where that is too little
@@ -580,7 +583,7 @@ disk_advice_text :: proc "contextless" (advice: Disk_Advice) -> string {
 	return ""
 }
 
-// Why a partition is never written, whatever its type is. Drivers 5.6
+// Why a partition is never written, whatever its type is. Drivers 5.6 [doc:drivers#5]
 Partition_Doubt :: enum u32 {
 	None,
 	Backup, // only the copy of the table at the end of the disk says that it is there
@@ -610,5 +613,5 @@ Partition_Info :: struct {
 	serial:     u32, // another one means another partition
 	writable:   b32, // it is of our own type, and there is no doubt
 	doubt:      Partition_Doubt,
-	failed:     u32, // reads and writes that the disk did not do, since it is there. Drivers 5.9
+	failed:     u32, // reads and writes that the disk did not do, since it is there. Drivers 5.9 [doc:drivers#5]
 }

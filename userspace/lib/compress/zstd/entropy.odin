@@ -3,13 +3,13 @@ package zstd
 import "base:intrinsics"
 
 // Bit streams, which are read from the end to the start, and the two kinds of codes in them: Huffman for literals, and FSE
-// ("finite state entropy") for all else. https://www.rfc-editor.org/rfc/rfc8878.html#section-4
+// ("finite state entropy") for all else. [spec:rfc-8878#4]
 
 @(private)
 PAD :: 8 // readable bytes after the end of a bit stream, so that 8 bytes can always be loaded at once
 
 @(private)
-HUFFMAN_BITS_MOST :: 11 // https://www.rfc-editor.org/rfc/rfc8878.html#section-4.2.1
+HUFFMAN_BITS_MOST :: 11 // [spec:rfc-8878#4.2.1]
 
 @(private)
 Huffman_Cell :: struct {
@@ -69,7 +69,7 @@ bits_read :: #force_inline proc "contextless" (s: ^Bits, count: uint) -> u64 {
 }
 
 // Reads the description of an FSE code for up to `symbols` symbols: the share of the states that each symbol has. Returns the
-// number of bytes read, or 0 if it is invalid. https://www.rfc-editor.org/rfc/rfc8878.html#section-4.1.1
+// number of bytes read, or 0 if it is invalid. [spec:rfc-8878#4.1.1]
 @(private)
 code_read :: proc "contextless" (code: ^Code, data: []u8, symbols: int, bits_most: uint) -> (used: int) {
 	shares: [256]i16
@@ -133,7 +133,7 @@ code_read :: proc "contextless" (code: ^Code, data: []u8, symbols: int, bits_mos
 }
 
 // Builds the states from the share of each symbol. The shares add up to 1 << bits, where -1 counts as 1: it stands for a
-// probability below that of one state. https://www.rfc-editor.org/rfc/rfc8878.html#section-4.1.1
+// probability below that of one state. [spec:rfc-8878#4.1.1]
 @(private)
 code_make :: proc "contextless" (code: ^Code, shares: []i16, bits: uint) {
 	size := 1 << bits
@@ -172,7 +172,7 @@ code_make :: proc "contextless" (code: ^Code, shares: []i16, bits: uint) {
 }
 
 // Reads the Huffman code of the literals. Returns the number of bytes read, or 0 if it is invalid. `data` must be a part of
-// `d.block`, so that PAD bytes follow it. https://www.rfc-editor.org/rfc/rfc8878.html#section-4.2.1
+// `d.block`, so that PAD bytes follow it. [spec:rfc-8878#4.2.1]
 @(private)
 huffman_read :: proc "contextless" (d: ^Decoder, data: []u8) -> (used: int) {
 	weights: [256]u8
@@ -260,7 +260,7 @@ huffman_read :: proc "contextless" (d: ^Decoder, data: []u8) -> (used: int) {
 	return used
 }
 
-// Decompresses one Huffman stream, which must fill `into` exactly. https://www.rfc-editor.org/rfc/rfc8878.html#section-4.2.2
+// Decompresses one Huffman stream, which must fill `into` exactly. [spec:rfc-8878#4.2.2]
 @(private)
 huffman_unpack :: proc "contextless" (d: ^Decoder, from, end: int, into: []u8) -> bool {
 	s: Bits

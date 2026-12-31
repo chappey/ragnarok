@@ -3,6 +3,7 @@
 Keys of a US QWERTY keyboard, for whoever wants them as text or to move about: one Key for each press.
 A character and the key that does the same in readline are two different Keys here. Drivers 3.3
 */
+// [doc:drivers#3]
 package keys
 
 // Below 0x80 it is a character of ASCII. Keys that stand for none have a number of their own above that. On

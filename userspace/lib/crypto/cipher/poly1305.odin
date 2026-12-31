@@ -1,6 +1,6 @@
 #+vet !unused-procedures
 // Poly1305 as the AEAD of ChaCha20 uses it. Sums and products take the same time for all values.
-// RFC 8439, sections 2.5 to 2.8
+// [spec:rfc-8439#2.5] to [spec:rfc-8439#2.8]
 package cipher
 
 import "base:intrinsics"
@@ -49,7 +49,7 @@ poly_end :: proc "contextless" (p: ^Poly, s: u128) -> u128 {
 	return (p.h &~ over | g & over) + s
 }
 
-// RFC 8439, section 2.6: block 0 of the key stream is the key of this one message, and `s` its second half.
+// [spec:rfc-8439#2.6]: block 0 of the key stream is the key of this one message, and `s` its second half.
 poly_begin :: proc "contextless" (key: ^[8]u32, nonce: [12]u8) -> (p: Poly, s: u128) {
 	stream := chacha_blocks(key, 0, nonce)
 	once := intrinsics.unaligned_load((^[2]u128)(&stream))
@@ -60,7 +60,7 @@ poly_begin :: proc "contextless" (key: ^[8]u32, nonce: [12]u8) -> (p: Poly, s: u
 	return p, once[1]
 }
 
-// RFC 8439, section 2.8
+// [spec:rfc-8439#2.8]
 poly_tag :: proc "contextless" (key: ^[8]u32, nonce: [12]u8, extra, data: []u8) -> [16]u8 {
 	defer secret.stack_wipe(STACK_BYTES)
 	return tag(key, nonce, extra, data)
@@ -74,7 +74,7 @@ poly_tag :: proc "contextless" (key: ^[8]u32, nonce: [12]u8, extra, data: []u8) 
 	}
 }
 
-// Over the data alone, as SSH has it: neither lengths nor zeroes behind it. RFC 8439, section 2.5
+// Over the data alone, as SSH has it: neither lengths nor zeroes behind it. [spec:rfc-8439#2.5]
 poly_tag_plain :: proc "contextless" (key: ^[8]u32, nonce: [12]u8, data: []u8) -> [16]u8 {
 	defer secret.stack_wipe(STACK_BYTES)
 	return tag(key, nonce, data)

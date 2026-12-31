@@ -3,6 +3,7 @@
 How everything on the screen looks, on a grid of 4 pixels: the only place with colors. They are variables, since
 the user can choose other ones while a program runs, so no table that lasts may have them in it. Services 5.12
 */
+// [doc:services/05#5]
 package theme
 
 Name :: enum u32 {

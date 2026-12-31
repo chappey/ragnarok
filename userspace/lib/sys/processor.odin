@@ -4,7 +4,7 @@ package sys
 // What only an instruction can do.
 
 // The one way into the kernel. SYSCALL overwrites rcx and r11, so the first argument travels in r10
-// (AMD64 APM vol. 2, 6.1.1). Whatever else a procedure may change comes back empty. Kernel ABI 4.1
+// ([spec:amd64-apm] vol. 2, 6.1.1). Whatever else a procedure may change comes back empty. Kernel ABI 4.1 [doc:abi#4]
 @(private)
 syscall :: asm(number, a, b, c: u64) -> (result: i64) [
 	number -> result = %rax,

@@ -3,6 +3,7 @@
 JSON without allocations. `parse` validates a whole text, and values are then read in place. A Writer hands out new
 text piece by piece. RFC 8259, Services 24
 */
+// [spec:rfc-8259] [doc:services/24#24]
 package json
 
 import "lib:encoding/base64"
@@ -10,7 +11,8 @@ import "lib:encoding/hex"
 import "lib:strconv"
 import "lib:text/utf8"
 
-DEPTH_MOST :: 32 // our choice: how deep arrays and objects nest, which bounds recursion. RFC 8259, 9 allows a limit
+// our choice: how deep arrays and objects nest, which bounds recursion. [spec:rfc-8259#9] allows a limit
+DEPTH_MOST :: 32
 
 Kind :: enum u8 {
 	None, // no value
@@ -29,7 +31,7 @@ Value :: struct {
 	text: []u8,
 }
 
-// Validates a text, which must be exactly one value. RFC 8259, 2
+// Validates a text, which must be exactly one value. [spec:rfc-8259#2]
 parse :: proc "contextless" (text: []u8) -> (v: Value, ok: bool) {
 	start := space_skip(text, 0)
 	end := value_end(text, start, 0) or_return
@@ -86,7 +88,7 @@ text_read :: proc "contextless" (v: Value, into: []u8) -> (text: string, ok: boo
 	return string(into[:count]), true
 }
 
-// Compares decoded characters, so escapes don't matter. RFC 8259, 8.3
+// Compares decoded characters, so escapes don't matter. [spec:rfc-8259#8.3]
 text_is :: proc "contextless" (v: Value, text: string) -> bool {
 	if v.kind != .Text {
 		return false
@@ -113,7 +115,7 @@ base64_read :: proc "contextless" (v: Value, into: []u8) -> (bytes: []u8, ok: bo
 }
 
 // Reads an unsigned integer below 2^53, without fraction or exponent: the range that all implementations agree on.
-// RFC 8259, 6
+// [spec:rfc-8259#6]
 number_read :: proc "contextless" (v: Value) -> (number: u64, ok: bool) {
 	if v.kind != .Number {
 		return
@@ -171,7 +173,7 @@ word_end :: proc "contextless" (text: []u8, at: int, word: string) -> (end: int,
 	return end, end <= len(text) && string(text[at:end]) == word
 }
 
-// RFC 8259, 4 and 5
+// [spec:rfc-8259#4] and [spec:rfc-8259#5]
 @(private)
 items_end :: proc "contextless" (text: []u8, start, depth: int) -> (end: int, ok: bool) {
 	if depth == DEPTH_MOST {
@@ -202,7 +204,7 @@ items_end :: proc "contextless" (text: []u8, start, depth: int) -> (end: int, ok
 	}
 }
 
-// RFC 8259, 6
+// [spec:rfc-8259#6]
 @(private)
 number_end :: proc "contextless" (text: []u8, start: int) -> (end: int, ok: bool) {
 	digits :: proc "contextless" (text: []u8, start: int) -> (end: int, ok: bool) {
@@ -231,7 +233,7 @@ number_end :: proc "contextless" (text: []u8, start: int) -> (end: int, ok: bool
 	return at, true
 }
 
-// RFC 8259, 7
+// [spec:rfc-8259#7]
 @(private)
 text_end :: proc "contextless" (text: []u8, start: int) -> (end: int, ok: bool) {
 	if start >= len(text) || text[start] != '"' {
@@ -280,7 +282,7 @@ character_read :: proc "contextless" (text: []u8, at: int) -> (c: rune, end: int
 		if c < 0xD800 || c > 0xDFFF {
 			return c, end, true
 		}
-		// A surrogate pair. A lone surrogate is refused. RFC 8259, 8.2
+		// A surrogate pair. A lone surrogate is refused. [spec:rfc-8259#8.2]
 		if c >= 0xDC00 || end + 2 > len(text) || text[end] != '\\' || text[end + 1] != 'u' {
 			return 0, 0, false
 		}

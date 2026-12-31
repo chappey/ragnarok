@@ -7,6 +7,7 @@ import "lib:math"
 Paths of lines and Bezier curves, in the coordinates of whoever makes them, and the affine maps that take
 those to pixels. Filled by raster.odin and stroked by stroke.odin. Services 18.5
 */
+// [doc:services/18#18]
 
 // As a matrix of PDF: x' = a x + c y + e, y' = b x + d y + f
 Mat2D :: struct {

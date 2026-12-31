@@ -10,6 +10,7 @@ https://www.rfc-editor.org/rfc/rfc9649.html (RFC 9649, November 2024), whose sec
 Left out: all frames of an animation but the first, which is shown by itself without its place on the canvas, color
 profiles, and metadata.
 */
+// [doc:services/17#17] [spec:rfc-9649]
 
 Webp_Decoder :: struct {
 	bits:     Webp_Bits,

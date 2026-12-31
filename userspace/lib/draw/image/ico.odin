@@ -9,6 +9,7 @@ https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapinfoh
 
 Left out: cursors, and bitmaps that are packed or have 16 bits for a pixel.
 */
+// [doc:services/17#17]
 
 @(private)
 ICO_SIDE_MOST :: 1024 // our choice: of a bitmap

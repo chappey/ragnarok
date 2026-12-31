@@ -23,6 +23,7 @@ What scrolls, stays in sight or is transformed is laid out as if it did not, and
 
 The library knows neither fonts nor pictures; it asks for their sizes. All lengths are in pixels.
 */
+// [doc:services/63#63]
 package layout
 
 import "lib:web/css"

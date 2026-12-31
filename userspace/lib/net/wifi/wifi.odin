@@ -6,6 +6,7 @@ IEEE 802.11-2020 (https://standards.ieee.org/ieee/802.11/7028/), RFC 1042 for wh
 WPA, WEP and 802.1X; protected management frames, so networks that insist on them; QoS, and with it aggregation and all
 rates above 54 Mbit/s; fragments; roaming between access points. Services 74
 */
+// [doc:services/74#74]
 package wifi
 
 // 9.2.4.1: the first byte holds the type and subtype, the second flags

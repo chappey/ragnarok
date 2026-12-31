@@ -1,5 +1,5 @@
 // Whether a certificate names a server. Only its subjectAltName dNSName entries count, never the
-// common name. RFC 9525, 6.3: https://www.rfc-editor.org/rfc/rfc9525.html#section-6.3
+// common name. [spec:rfc-9525#6.3]
 package certificate
 
 import "../../strings"
@@ -37,7 +37,7 @@ server_named :: proc "contextless" (alt_names: []u8, name: string) -> bool {
 }
 
 // Whether a certificate may hold it as a dNSName: a name of a host, so without '_', or a wildcard for some.
-// RFC 5280, 4.2.1.6
+// [spec:rfc-5280#4.2.1.6]
 name_presentable :: proc "contextless" (name: string) -> bool {
 	for i in 0 ..< len(name) {
 		if name[i] == '_' {

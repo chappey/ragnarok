@@ -11,6 +11,7 @@ sounds that are attached; xml:base; and all of XML that comes before the first e
 wrong in it is skipped as well. What an entry says is HTML, and goes to the page as it is: whoever shows the page has
 no scripts.
 */
+// [doc:services/65#65]
 package feed
 
 import "lib:encoding/xml"

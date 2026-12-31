@@ -5,6 +5,7 @@ A frame begins with 32 bits: 11 ones, 2 bits for the version, 2 for the layer, 1
 rate, 2 for the sampling rate, 1 for a byte of padding, 1 private, 2 for the channels, 2 for how these are joined, 2 for
 copyright, and 2 for emphasis. RFC 5219, 3 and Appendix A, says what a frame has behind that.
 */
+// [spec:rfc-5219#3]
 
 @(private)
 FRAME_MOST :: 2304 // our choice for frames without a bit rate. Others have at most 1441 bytes

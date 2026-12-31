@@ -9,6 +9,7 @@ Type 1 fonts, as older documents embed them: a PostScript program, of which half
 PostScript. It looks for the few words that matter, which are always written the same way, as "Adobe Type 1 Font
 Format" asks of a font in chapter 10. Hints are not used. Services 15.8
 */
+// [doc:services/15#15]
 
 // Where a charstring lies in the file
 Type1_Entry :: struct {

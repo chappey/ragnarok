@@ -3,6 +3,7 @@
 Compares two texts line by line, writes the difference as a unified diff, and applies such a diff. The
 caller has all the memory and says how much work a comparison may be. Services 26
 */
+// [doc:services/26#26]
 package diff
 
 import "lib:checksum"

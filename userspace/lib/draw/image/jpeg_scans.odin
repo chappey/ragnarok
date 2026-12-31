@@ -13,6 +13,7 @@ before it said about the same block. So each scan has a place of its own in the 
 the picture side by side: one row of MCUs from each, and then its pixels. That is as much work, and takes the memory of
 one row, so also a caller who wants a few rows at a time gets them.
 */
+// [spec:jpeg-t81]
 
 @(private)
 SCANS_MOST :: 100 // our choice: usual files have some 10. Later ones are left out

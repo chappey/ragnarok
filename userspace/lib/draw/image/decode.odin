@@ -3,6 +3,7 @@
 PNG pictures, read in full and written in one form. The other kinds have a file each. Section numbers are those of RFC 2083,
 or of W3C's third edition (https://www.w3.org/TR/png-3/) where that is named. The caller has all the memory.
 */
+// [spec:rfc-2083]
 package image
 
 import "base:intrinsics"

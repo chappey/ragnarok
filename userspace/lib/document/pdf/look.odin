@@ -76,7 +76,7 @@ look_load :: proc "contextless" (r: ^Render, w: ^Walk, s: ^State, f: ^Font, look
 	look.standard = font_standard(name_text(get(d, below, "BaseFont"), buffer[:]), integer(get(d, descriptor, "Flags")))
 
 	program: Value
-	for key in ([3]string{"FontFile3", "FontFile2", "FontFile"}) { // Table 126
+	for key in ([3]string{"FontFile3", "FontFile2", "FontFile"}) { // [spec:iso-32000#table-126]
 		if program = get(d, descriptor, key); program.kind == .Stream {
 			break
 		}

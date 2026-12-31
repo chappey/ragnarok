@@ -2,6 +2,7 @@
 Checking Leighton-Micali signatures, which rest on SHA-256 alone: RFC 8554, 4 and 5, with the parameter
 sets of NIST SP 800-208, 4.1. Nothing here is secret. The signer in meta/ takes the same steps. Services 20
 */
+// [spec:rfc-8554#4] [spec:rfc-8554#5] [spec:sp800-208#4.1] [doc:services/20#20]
 package lms
 
 import "../hash"
@@ -9,7 +10,7 @@ import "../hash"
 N :: 32 // bytes of a hash
 Digest :: [N]u8
 
-// What is hashed says what it is for. https://www.rfc-editor.org/rfc/rfc8554.html#section-7.1
+// What is hashed says what it is for. [spec:rfc-8554#7.1]
 OTS_PUBLIC  :: u16(0x8080)
 MESSAGE     :: u16(0x8181)
 LEAF        :: u16(0x8282)
@@ -22,18 +23,18 @@ Ots :: struct {
 	shift:  uint, // of the checksum
 }
 
-// By type code. https://www.rfc-editor.org/rfc/rfc8554.html#section-4.1, SP 800-208, table 1
+// By type code. [spec:rfc-8554#4.1], [spec:sp800-208], table 1
 @(rodata)
 OTS_SETS := [5]Ots{1 = {1, 265, 7}, 2 = {2, 133, 6}, 3 = {4, 67, 4}, 4 = {8, 34, 0}}
 OTS_W4 :: 3
 
-// The height of the tree by type code. https://www.rfc-editor.org/rfc/rfc8554.html#section-5.1, SP 800-208, table 2
+// The height of the tree by type code. [spec:rfc-8554#5.1], [spec:sp800-208], table 2
 @(rodata)
 TREE_HEIGHTS := [10]uint{5 = 5, 6 = 10, 7 = 15, 8 = 20, 9 = 25}
 TREE_H5  :: 5
 TREE_H10 :: 6
 
-// https://www.rfc-editor.org/rfc/rfc8554.html#section-5.3
+// [spec:rfc-8554#5.3]
 Public_Key :: struct #packed {
 	tree_type, ots_type: u32be,
 	id:                  [16]u8,
@@ -55,7 +56,7 @@ parameters :: proc "contextless" (key: ^Public_Key) -> (ots: Ots, height: uint, 
 	return ots, height, ots.width != 0 && height != 0
 }
 
-// https://www.rfc-editor.org/rfc/rfc8554.html#section-5.4.2, algorithms 6 and 6a, with 4b of section 4.6
+// [spec:rfc-8554#5.4.2], algorithms 6 and 6a, with 4b of section 4.6
 verify :: proc "contextless" (key: ^Public_Key, message, signature: []u8) -> bool {
 	ots, height := parameters(key) or_return
 	bytes := signature_bytes(key) or_return
@@ -97,7 +98,7 @@ root :: proc "contextless" (id: ^[16]u8, node: u32, ots_public: Digest, path: []
 }
 
 // The hash of a message and its checksum, to be read as digits.
-// https://www.rfc-editor.org/rfc/rfc8554.html#section-4.4 and 4.5
+// [spec:rfc-8554#4.4] and 4.5
 message_digits :: proc "contextless" (ots: Ots, id: ^[16]u8, leaf: u32, randomizer, message: []u8) -> (digits: [N + 2]u8) {
 	digest := hash_of(id, leaf, MESSAGE, randomizer, message)
 	copy(digits[:], digest[:])
@@ -110,7 +111,7 @@ message_digits :: proc "contextless" (ots: Ots, id: ^[16]u8, leaf: u32, randomiz
 	return
 }
 
-// https://www.rfc-editor.org/rfc/rfc8554.html#section-3.1.3
+// [spec:rfc-8554#3.1.3]
 digit :: proc "contextless" (digits: ^[N + 2]u8, i: int, width: uint) -> int {
 	at := uint(i) * width
 	return int(digits[at / 8] >> (8 - width - at % 8)) & (1 << width - 1)

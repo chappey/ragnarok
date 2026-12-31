@@ -19,7 +19,7 @@ FIRST_BIAS :: 72
 @(private="file")
 FIRST :: 0x80
 
-LABEL_BYTES :: 63 // the most between two dots, https://www.rfc-editor.org/rfc/rfc1035.html#section-2.3.4
+LABEL_BYTES :: 63 // the most between two dots, [spec:rfc-1035#2.3.4]
 
 // 6.2. The letters are small ones. False if this is not what punycode_write makes.
 @(private)

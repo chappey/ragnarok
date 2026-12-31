@@ -26,6 +26,7 @@ bytes: there is no date in it.
 After an error all calls do nothing, and paper_end returns the first one. Then what was written has to be thrown away.
 Services 55.22
 */
+// [doc:services/55#55]
 
 PAPER_A4     :: [2]f64{595.28, 841.89}
 PAPER_LETTER :: [2]f64{612, 792}
@@ -533,7 +534,7 @@ paper_link :: proc "contextless" (p: ^Paper, x, y, w, h: f64, uri: string) {
 		return
 	}
 	at := p.uri_count
-	for i in 0 ..< len(uri) { // 7 bit ASCII, 12.6.4.7. All else is written as RFC 3986, 2.1 has it
+	for i in 0 ..< len(uri) { // 7 bit ASCII, 12.6.4.7. All else is written as [spec:rfc-3986#2.1] has it
 		piece := [3]u8{uri[i], 0, 0}
 		count := 1
 		if uri[i] <= ' ' || uri[i] >= 0x7F {
@@ -850,7 +851,7 @@ stream_begin :: proc "contextless" (p: ^Paper, number: u32) {
 stream_close :: proc "contextless" (p: ^Paper) {
 	out_text(&p.out, ">>\nstream\n")
 	p.from, p.adler = p.out.at, 1
-	out_text(&p.out, "\x78\x01") // RFC 1950, 2.2: deflate with a window of 32 KiB
+	out_text(&p.out, "\x78\x01") // [spec:rfc-1950#2.2]: deflate with a window of 32 KiB
 	inflate.encode_begin(&p.packer, proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
 		o := (^Output)(user_ptr)
 		out_bytes(o, bytes)

@@ -4,16 +4,17 @@ Ed25519 signatures after RFC 8032 (January 2017), on the field of x25519.odin. W
 steps for all of them. Left out: Ed25519ctx, Ed25519ph, and Ed448. Services 13.4
 https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1
 */
+// [spec:rfc-8032] [doc:services/13#13] [spec:rfc-8032#5.1]
 package curve
 
 import "base:intrinsics"
 import "../hash"
 import "../secret"
 
-// A point (x/z, y/z) with t = xy/z. https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.4
+// A point (x/z, y/z) with t = xy/z. [spec:rfc-8032#5.1.4]
 Edwards :: struct {x, y, z, t: Fe}
 
-// https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1, table 1
+// [spec:rfc-8032#5.1], table 1
 @(private="file", rodata)
 D := Fe{0x34DCA135978A3, 0x1A8283B156EBD, 0x5E7A26001C029, 0x739C663A03CBB, 0x52036CEE2B6FF}
 @(private="file", rodata)
@@ -31,7 +32,7 @@ BASE := Edwards {
 ORDER := [4]u64{0x5812631A5CF5D3ED, 0x14DEF9DEA2F79CD6, 0, 0x1000000000000000} // L, the lowest word first
 
 // The public key of a secret one, which is 32 random bytes.
-// https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.5
+// [spec:rfc-8032#5.1.5]
 ed25519_public :: proc "contextless" (seed: [32]u8) -> [32]u8 {
 	defer secret.stack_wipe(STACK_BYTES)
 	return public(seed)
@@ -44,7 +45,7 @@ ed25519_public :: proc "contextless" (seed: [32]u8) -> [32]u8 {
 	}
 }
 
-// Signs the parts one after another. https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.6
+// Signs the parts one after another. [spec:rfc-8032#5.1.6]
 ed25519_sign :: proc "contextless" (seed: [32]u8, parts: ..[]u8) -> [64]u8 {
 	defer secret.stack_wipe(STACK_BYTES)
 	return sign(seed, parts)
@@ -87,7 +88,7 @@ sign :: #force_no_inline proc "contextless" (seed: [32]u8, parts: [][]u8) -> (si
 
 // Without the factor 8, which the RFC leaves open. Nothing here is secret. Keys of small order, which nobody who made one
 // from a secret has, are refused, though not by the RFC: some signatures fit any message under them.
-// https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.7
+// [spec:rfc-8032#5.1.7]
 ed25519_verify :: proc "contextless" (public: [32]u8, signature: [64]u8, parts: ..[]u8) -> bool {
 	public := public
 	halves := transmute([2][32]u8)signature
@@ -183,7 +184,7 @@ edwards_multiply :: proc "contextless" (p: Edwards, scalar: [4]u64) -> (sum: Edw
 	return
 }
 
-// Right for any two points, also the same. https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.4
+// Right for any two points, also the same. [spec:rfc-8032#5.1.4]
 @(private="file")
 edwards_add :: proc "contextless" (p, q: Edwards) -> Edwards {
 	a := fe_mul(fe_sub(p.y, p.x), fe_sub(q.y, q.x))
@@ -206,7 +207,7 @@ edwards_double :: proc "contextless" (p: Edwards) -> Edwards {
 	return {x = fe_mul(e, f), y = fe_mul(g, h), z = fe_mul(f, g), t = fe_mul(e, h)}
 }
 
-// https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.2
+// [spec:rfc-8032#5.1.2]
 @(private="file")
 edwards_store :: proc "contextless" (p: Edwards) -> (bytes: [32]u8) {
 	under := fe_invert(p.z)
@@ -216,7 +217,7 @@ edwards_store :: proc "contextless" (p: Edwards) -> (bytes: [32]u8) {
 	return
 }
 
-// https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.3
+// [spec:rfc-8032#5.1.3]
 @(private="file")
 edwards_load :: proc "contextless" (bytes: [32]u8) -> (p: Edwards, ok: bool) {
 	bytes := bytes

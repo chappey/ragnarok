@@ -3,6 +3,7 @@
 The names of the procedures of a program, by where each begins, so that a crash can be told in words. meta/ makes a table
 for each program, as release builds have nothing else that knows them. Nothing in a table is trusted. Services 92
 */
+// [doc:services/92#92]
 package symbols
 
 PROGRAM_BASE  :: 0x4000_0000_0000 // where every program is, as meta/ links them

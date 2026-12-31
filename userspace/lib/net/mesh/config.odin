@@ -23,6 +23,7 @@ it. What is not understood gives nobody anything. Services 76.3
   export = 1:/notes               a folder for fs and cpu, as often as needed
   reads = 1:/photos               the same, only to read
 */
+// [doc:services/76#76] [doc:security#3]
 
 PORT         :: 47111 // our choice
 PEERS_MOST   :: 32 // our choice

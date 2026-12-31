@@ -58,7 +58,7 @@ data_next :: proc "contextless" (d: ^Data, into: []u8) -> (count: int, ok: bool)
 	return count, true
 }
 
-// https://www.rfc-editor.org/rfc/rfc4648.html#section-4
+// [spec:rfc-4648#4]
 // White space between the letters is left out, as https://infra.spec.whatwg.org/#forgiving-base64-decode has it.
 @(private = "file")
 base64_next :: proc "contextless" (d: ^Data, into: []u8) -> (count: int, ok: bool) {

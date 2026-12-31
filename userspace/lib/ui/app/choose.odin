@@ -22,6 +22,7 @@ Without an answer from the user, or if the program asks at another moment, the e
 take. There is one wish at a time: until its event has come, all others return false and change nothing. So what a program
 notes about its wish, it notes only if that was taken. docs/program.md 4.6, Security 3.32
 */
+// [doc:program#4] [doc:security#3]
 
 g_chosen: [ipc.DROPS_MOST]Folder
 g_chosen_count: int

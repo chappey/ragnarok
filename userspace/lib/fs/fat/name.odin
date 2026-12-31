@@ -8,6 +8,7 @@ Microsoft FAT 1.03, "FAT Long Directory Entries"
 
 Call long_add for each long name entry, long_forget for each deleted entry, and long_end or name_ascii for the entry of a file.
 */
+// [spec:fat32-1.03]
 
 NAME_UNITS_MOST :: 255 // "Name Limits and Character Sets"
 
@@ -78,7 +79,7 @@ short_sum :: proc "contextless" (name: [11]u8) -> (sum: u8) {
 }
 
 // Converts a short name to the usual form with a dot. On the disk it has 8 and 3 characters, padded with spaces.
-// Microsoft FAT 1.03, "FAT 32 Byte Directory Entry Structure"
+// [spec:fat32-1.03], "FAT 32 Byte Directory Entry Structure"
 short_text :: proc "contextless" (name: [11]u8, into: ^[12]u8) -> (length: int) {
 	name := name
 	if name[0] == NAME_E5 {

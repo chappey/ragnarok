@@ -10,6 +10,7 @@ import "lib:sys"
 Windows: a program and the window manager share one region, which holds a Window and then its pixels. The program draws
 there, and receives input events and the size that the window should have. Services 5
 */
+// [doc:services/05#5]
 
 Event_Kind :: enum u8 {
 	None,
@@ -71,11 +72,13 @@ WELCOME_FILE  :: "samples/welcome.html" // for `browse`
 SAMPLE_FILE   :: "samples/voluspa_edda.pdf" // for `read`
 // On the first writable volume
 SETTINGS_FILE   :: "settings.ini"
-ALARMS_FILE     :: "alarms.ini" // written by `clock`. Services 91
-UPDATE_FOLDER   :: ".ragnarok/update" // the files of a new system, with '+' for '/' in their names. Services 73
-MESH_FILE       :: ".ragnarok/mesh.ini" // makes this machine part of a mesh. Services 76
+ALARMS_FILE     :: "alarms.ini" // written by `clock`. Services 91 [doc:services/91#91]
+// the files of a new system, with '+' for '/' in their names. Services 73 [doc:services/73#73]
+UPDATE_FOLDER   :: ".ragnarok/update"
+MESH_FILE       :: ".ragnarok/mesh.ini" // makes this machine part of a mesh. Services 76 [doc:services/76#76]
 NODE_KEY_FILE   :: ".ragnarok/node.key" // its key in the mesh, 64 hexadecimal digits
-PUPPET_KEY_FILE :: ".ragnarok/puppet.key" // 32 bytes. Allows control of this machine over the network. Security 3.24
+// 32 bytes. Allows control of this machine over the network. Security 3.24 [doc:security#3]
+PUPPET_KEY_FILE :: ".ragnarok/puppet.key"
 
 SETTINGS_NETWORK :: "network" // an argument for `settings`: the section to show first
 
@@ -89,11 +92,11 @@ Preferences :: struct {
 	hour_24:         b32,
 }
 
-// Notifications, which the window manager shows for a while over all windows. Services 5.17
+// Notifications, which the window manager shows for a while over all windows. Services 5.17 [doc:services/05#5]
 NOTES      :: 4 // our choice: how many can wait to be shown
 NOTE_BYTES :: 160 // our choice
 
-// Files dragged to another window. Services 5.21
+// Files dragged to another window. Services 5.21 [doc:services/05#5]
 DRAG_BYTES :: 2048 // our choice
 DROPS_MOST :: 8 // our choice: files and folders in one drag
 
@@ -104,7 +107,7 @@ Drag :: struct {
 	label:       [48]u8, // ASCII, shown beside the pointer
 }
 
-// A request for the file chooser. Services 5.30
+// A request for the file chooser. Services 5.30 [doc:services/05#5]
 Choice :: struct {
 	kind:          Choice_Kind,
 	writes:        b32, // Open, Open_Many and Folder: also ask for write access
@@ -127,6 +130,7 @@ ENDINGS_BYTES :: 128 // our choice
 LEAD_BYTES :: 1024 // our choice: the card on the screen can show all of it
 
 // A web address or file that a program asks the window manager to open in another program. Services 5.31
+// [doc:services/05#5]
 Lead :: struct {
 	kind:  Lead_Kind,
 	count: u32,
@@ -177,7 +181,7 @@ Note :: struct {
 	text:   [NOTE_BYTES]u8, // ASCII
 }
 
-// The actions that `guide` waits for the user to do, or does for them. Services 75
+// The actions that `guide` waits for the user to do, or does for them. Services 75 [doc:services/75#75]
 Deed :: enum u32 {
 	Bar, // switched the workspace or clicked the bar
 	Launcher,
@@ -259,6 +263,7 @@ Cost :: struct {
 }
 
 // A picture of the whole screen, followed by its pixels: the wallpaper, or a screenshot of all or a part. Services 17
+// [doc:services/17#17]
 Picture :: struct #align (4096) {
 	// By the side that draws
 	width, height: u32,
@@ -328,7 +333,7 @@ window_change_take :: proc "contextless" (w: ^Window) -> (top, end: int) {
 }
 
 // The list of windows for the bridge, or the cost of drawing for programs with the telemetry. Only the window manager
-// writes it. Services 5.14
+// writes it. Services 5.14 [doc:services/05#5]
 DESKTOP_WINDOWS :: 44
 
 Desktop :: struct #align (4096) {
@@ -359,7 +364,7 @@ Desktop_Window :: struct {
 	using cost:    Cost,
 }
 
-// Shared by the bridge and the window manager, to control the desktop from outside. Services 24.6
+// Shared by the bridge and the window manager, to control the desktop from outside. Services 24.6 [doc:services/24#24]
 Remote :: struct #align (4096) {
 	desktop: Desktop, // by the window manager
 	events:  Events, // by the bridge: handled like those of a keyboard and a mouse
@@ -668,6 +673,7 @@ The answer has no file unless the window has the focus and the user has just pre
 The answer can come twice, after a restart of the window manager or when the window gets larger memory, so use another
 number for each request. After larger memory, ask again with .Asked and the same number. Security 3.32
 */
+// [doc:security#3]
 choice_ask :: proc "contextless" (kind: Choice_Kind, number: i16, endings := "", name := "", writes := false) {
 	c := &g_window.choice
 	g_window.choice_number = number
@@ -679,7 +685,7 @@ choice_ask :: proc "contextless" (kind: Choice_Kind, number: i16, endings := "",
 
 // Asks the window manager to open a web address, which the user has to confirm, or to show a file or folder in `files`. The
 // program does not learn the outcome. False if the text is too long or no valid address. As with choice_ask, it needs the
-// focus and a recent key press or click. Security 3.35
+// focus and a recent key press or click. Security 3.35 [doc:security#3]
 lead :: proc "contextless" (kind: Lead_Kind, text: string) -> bool {
 	l := &g_window.lead
 	if _, ok := address_read(text); len(text) > len(l.text) || kind == .Address && !ok {
@@ -693,6 +699,7 @@ lead :: proc "contextless" (kind: Lead_Kind, text: string) -> bool {
 
 // For the launcher: sends the keys typed from now on to the window of the program it started. `run` is the id from init, or 0
 // if the launcher names the program in its exit status instead. It must take no more events after this. Services 5.32
+// [doc:services/05#5]
 begins_tell :: proc "contextless" (run: u32 = 0) {
 	g_window.begun = run
 	intrinsics.atomic_add(&g_window.begins, 1)
@@ -709,7 +716,7 @@ clip_copy :: proc "contextless" (text: []u8) {
 }
 
 // Asks for the clipboard's text, which arrives with a Paste event. As with choice_ask, it needs the focus and a recent key
-// press or click. Security 3.9
+// press or click. Security 3.9 [doc:security#3]
 clip_request :: proc "contextless" () {
 	intrinsics.atomic_add(&g_window.pastes, 1)
 	sys.event_raise(g_window_peer)

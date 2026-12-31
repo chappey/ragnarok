@@ -4,6 +4,7 @@ Reads X.509 certificates and decides whether the chain a TLS server sent ends in
 names that server. It keeps nothing: the caller owns every byte, and what is returned points into it.
 Revocation is not checked. Services 14; RFC 5280, 6: https://www.rfc-editor.org/rfc/rfc5280.html#section-6
 */
+// [doc:services/14#14] [spec:rfc-5280#6]
 package certificate
 
 CHAIN_MOST :: 8 // certificates looked at; what a server sends past them is ignored
@@ -20,7 +21,7 @@ Root :: struct {
 
 Error :: enum u8 {
 	None,
-	Malformed, // not a certificate, or not as RFC 5280 wants them
+	Malformed, // not a certificate, or not as [spec:rfc-5280] wants them
 	Expired, // or not valid yet
 	Wrong_Name,
 	Untrusted, // no path to a root, or a certificate that may not be used as it is here
@@ -33,6 +34,7 @@ The key of the server `server`, if `chain`, its certificate first, is good at `n
 1970. The others may come in any order and include strangers, and the root is normally not among
 them. RFC 8446, 4.4.2: https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.2
 */
+// [spec:rfc-8446#4.4.2]
 chain_check :: proc "contextless" (chain: [][]u8, server: string, now: i64, roots: []Root) -> (key: Public_Key, error: Error) {
 	count := min(len(chain), CHAIN_MOST)
 	if count == 0 {
@@ -65,7 +67,7 @@ chain_check :: proc "contextless" (chain: [][]u8, server: string, now: i64, root
 }
 
 // The certificate at which a chain without a path to a root ends, and the URL that it names for its issuer: empty if it does
-// not. Check what is downloaded from there with is_issuer. RFC 5280, 4.2.2.1
+// not. Check what is downloaded from there with is_issuer. [spec:rfc-5280#4.2.2.1]
 issuer_lacking :: proc "contextless" (chain: [][]u8, now: i64) -> (at: int, url: string) {
 	count := min(len(chain), CHAIN_MOST)
 	all: [CHAIN_MOST]Certificate
@@ -148,11 +150,11 @@ path_find :: proc "contextless" (all: []Certificate, now: i64, roots: []Root) ->
 			note(&error, why)
 		}
 
-		// RFC 5280, 6.1.4: a certificate issued to its own issuer's name does not count.
+		// [spec:rfc-5280#6.1.4]: a certificate issued to its own issuer's name does not count.
 		next := below[at] + (1 if at != 0 && string(c.issuer) != string(c.subject) else 0)
 		for j in 1 ..< len(all) {
 			issuer := &all[j]
-			// Names are compared as they are encoded; RFC 5280, 7.1 allows more, and no chain of a
+			// Names are compared as they are encoded; [spec:rfc-5280#7.1] allows more, and no chain of a
 			// public server needs it.
 			if j in taken || string(issuer.subject) != string(c.issuer) || (j in reached && below[j] <= next) {
 				continue
@@ -175,7 +177,7 @@ path_find :: proc "contextless" (all: []Certificate, now: i64, roots: []Root) ->
 }
 
 // Whether a certificate may sign another that has `below` intermediates under it.
-// RFC 5280, 6.1.4: https://www.rfc-editor.org/rfc/rfc5280.html#section-6.1.4
+// [spec:rfc-5280#6.1.4]
 issuer_check :: proc "contextless" (c: ^Certificate, below: int, now: i64) -> Error {
 	switch {
 	case c.error != .None:
@@ -196,7 +198,7 @@ issuer_check :: proc "contextless" (c: ^Certificate, below: int, now: i64) -> Er
 
 // What every certificate on a path must have, beyond what it takes to read it. Roots are not held to it: we only have
 // their names and keys, and some that everybody trusts have 0 as their serial number.
-// RFC 5280, 4: https://www.rfc-editor.org/rfc/rfc5280.html#section-4
+// [spec:rfc-5280#4]
 profile_check :: proc "contextless" (c: ^Certificate) -> Error {
 	SERIAL_BYTES_MOST :: 20 // 4.1.2.2
 	NOBODY :: "\x30\x00" // a Name without parts

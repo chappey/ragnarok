@@ -1,15 +1,15 @@
-// SHA-3 and SHAKE. FIPS 202. The caller owns the state. Services 25.1
+// SHA-3 and SHAKE. [spec:fips-202]. The caller owns the state. Services 25.1 [doc:services/25#25]
 package kem
 
 Sponge :: struct {
-	lanes:     [25]u64, // lane x, y is at x + 5y. FIPS 202, 3.1.2
+	lanes:     [25]u64, // lane x, y is at x + 5y. [spec:fips-202#3.1.2]
 	rate:      int, // bytes that go in or come out between two permutations
 	at:        int, // of those, so far
-	suffix:    u8, // the bits that tell the functions apart, and the first one of the padding. FIPS 202, B.2
+	suffix:    u8, // the bits that tell the functions apart, and the first one of the padding. [spec:fips-202#B.2]
 	squeezing: bool, // nothing more goes in
 }
 
-// FIPS 202, 6.1 and 6.2
+// [spec:fips-202#6.1] and [spec:fips-202#6.2]
 sha3_256_begin :: proc "contextless" (s: ^Sponge) {
 	s^ = {rate = 136, suffix = 0x06}
 }
@@ -26,7 +26,7 @@ shake_256_begin :: proc "contextless" (s: ^Sponge) {
 	s^ = {rate = 136, suffix = 0x1F}
 }
 
-// FIPS 202, 4
+// [spec:fips-202#4]
 sponge_add :: proc "contextless" (s: ^Sponge, data: []u8) {
 	state := ([^]u8)(&s.lanes)
 	for b in data {
@@ -45,7 +45,7 @@ sponge_take :: proc "contextless" (s: ^Sponge, out: []u8) {
 	if !s.squeezing {
 		s.squeezing = true
 		state[s.at] ~= s.suffix
-		state[s.rate - 1] ~= 0x80 // FIPS 202, 5.1
+		state[s.rate - 1] ~= 0x80 // [spec:fips-202#5.1]
 		s.at = s.rate
 	}
 	for &b in out {
@@ -63,7 +63,7 @@ rotate_left :: #force_inline proc "contextless" (x: u64, count: uint) -> u64 {
 	return x << count | x >> (64 - count) // never by 0 here
 }
 
-// KECCAK-p[1600, 24]. FIPS 202, 3.3
+// KECCAK-p[1600, 24]. [spec:fips-202#3.3]
 @(private = "file")
 keccak :: proc "contextless" (a: ^[25]u64) {
 	for constant in ROUND_CONSTANTS {

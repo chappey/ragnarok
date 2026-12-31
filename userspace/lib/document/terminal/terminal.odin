@@ -7,6 +7,7 @@ import "lib:fmt"
 Writes a document for a terminal, with the styles of ECMA-48, 8.3.117. Without a screen each paragraph is one line and code
 stands between backquotes, for grep and the like. Services 90.3
 */
+// [spec:ecma-48#8.3.117] [doc:services/90#90]
 
 CODE_INDENT  :: 4 // our choice, as in Markdown itself
 COLUMNS_MOST :: 16 // our choice: a table with more is not aligned
@@ -207,12 +208,12 @@ blanks_put :: proc "contextless" (w: ^Writer, count: int) {
 @(private)
 width_of :: proc "contextless" (text: []u8) -> (width: int) {
 	for c in text {
-		width += 1 if c & 0xC0 != 0x80 else 0 // not for the rest of a character: RFC 3629, 3
+		width += 1 if c & 0xC0 != 0x80 else 0 // not for the rest of a character: [spec:rfc-3629#3]
 	}
 	return
 }
 
-// Strong letters are yellow as well, as our terminal shows no others. Services 9.16
+// Strong letters are yellow as well, as our terminal shows no others. Services 9.16 [doc:services/09#9]
 style_set :: proc "contextless" (w: ^Writer, style: model.Style) {
 	style := style
 	style &= {.Strong, .Code}

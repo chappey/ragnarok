@@ -7,6 +7,7 @@ the clock of whoever plays it, and each step begins at its frame. Services 95
   text.odin  reading and writing it as text
   song.odin  a beat as a song of the tracker
 */
+// [doc:services/95#95]
 package drums
 
 import "lib:media/midi"

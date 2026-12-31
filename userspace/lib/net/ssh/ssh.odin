@@ -12,6 +12,7 @@ There is one key exchange (curve25519-sha256), three ciphers (ChaCha20-Poly1305,
 kinds of host keys (Ed25519, ECDSA with P-256, RSA with SHA-256), two ways to log in (an Ed25519 key, a password),
 and one session. Left out: compression, forwarding, agents, certificates, keyboard-interactive, all with SHA-1.
 */
+// [doc:services/59#59]
 package lib_ssh
 
 import "lib:crypto/hash"

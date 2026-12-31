@@ -1,10 +1,10 @@
 // The names that an issuer may vouch for. What we cannot read or compare fails the chain, critical or not.
-// RFC 5280, 4.2.1.10: https://www.rfc-editor.org/rfc/rfc5280.html#section-4.2.1.10
+// [spec:rfc-5280#4.2.1.10]
 package certificate
 
 import "../../strings"
 
-// The kinds of GeneralName that we compare, by their tags. RFC 5280, 4.2.1.6
+// The kinds of GeneralName that we compare, by their tags. [spec:rfc-5280#4.2.1.6]
 NAME_MAIL      :: CONTEXT | 1
 NAME_DNS       :: CONTEXT | 2
 NAME_DIRECTORY :: CONTEXT | CONSTRUCTED | 4
@@ -55,7 +55,7 @@ constraints_check :: proc "contextless" (issuer: ^Certificate, all: []Certificat
 // The subject and every alternative name of one certificate.
 @(private="file")
 names_check :: proc "contextless" (issuer, c: ^Certificate, left: ^int) -> Error {
-	EMAIL_ADDRESS :: "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x01" // RFC 5280, appendix A.1
+	EMAIL_ADDRESS :: "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x01" // [spec:rfc-5280#A.1]
 
 	outer := Der{data = c.subject}
 	subject := Der{data = der_read(&outer, SEQUENCE)}
@@ -228,7 +228,7 @@ directory_within :: proc "contextless" (name, base: []u8) -> (within, known: boo
 	return true, !base_parts.failed
 }
 
-// The next AttributeTypeAndValue of one part of a Name. RFC 5280, 4.1.2.4
+// The next AttributeTypeAndValue of one part of a Name. [spec:rfc-5280#4.1.2.4]
 @(private="file")
 attribute_next :: proc "contextless" (part: ^Der) -> (kind: string, tag: u8, text: string) {
 	one := Der{data = der_read(part, SEQUENCE)}
@@ -245,7 +245,7 @@ is_text :: proc "contextless" (tag: u8) -> bool {
 	return tag == UTF8_STRING || tag == PRINTABLE_STRING || tag == IA5_STRING
 }
 
-// Without regard to case and to how many spaces there are. RFC 5280, 7.1
+// Without regard to case and to how many spaces there are. [spec:rfc-5280#7.1]
 @(private="file")
 text_equal :: proc "contextless" (one, other: string) -> bool {
 	a, b := strings.trim(one), strings.trim(other)
@@ -278,7 +278,7 @@ mail_split :: proc "contextless" (mail: string) -> (user, host: string) {
 	return
 }
 
-// Empty if it names none. RFC 3986, 3.2: https://www.rfc-editor.org/rfc/rfc3986.html#section-3.2
+// Empty if it names none. [spec:rfc-3986#3.2]
 @(private="file")
 uri_host :: proc "contextless" (uri: string) -> string {
 	at := 0

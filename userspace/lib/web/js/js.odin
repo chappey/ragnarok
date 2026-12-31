@@ -15,6 +15,7 @@ clock. `Atomics.wait` throws unless the host can wait (`VM.on_wait`), as a page 
 Modules are in module.odin, and `import()` needs a host that fetches them (`VM.on_import`). `eval` and `new Function` are there, but the
 host has to allow them (`VM.can_evaluate`).
 */
+// [doc:security#4]
 package js
 
 import "base:intrinsics"

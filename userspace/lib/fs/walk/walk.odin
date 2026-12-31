@@ -6,6 +6,7 @@ caller can use the same connection for other files between two calls of next. Se
 After the walk, check `failed`, the number of folders that could not be read, and `is_cut`, which means that some entries
 are missing for lack of memory. A folder that does not exist counts as empty, also the one to start from.
 */
+// [doc:services/56#56]
 package walk
 
 import "lib:ipc"

@@ -16,6 +16,7 @@ Clusters count as used if a file or folder refers to them, whatever the allocati
 has left allocated are freed the next time. All disk access goes through `move`. Not supported: adding files to existing
 folders, dates, names that are not ASCII, and volumes with FLAGS_ONE_FAT. Microsoft FAT 1.03. Services 73
 */
+// [spec:fat32-1.03] [doc:services/73#73]
 
 CLUSTERS_MOST :: 1 << 20 // our choice: 512 MiB with the smallest clusters
 NODES_MOST    :: 512 // our choice: new files and folders. entry_make needs less than 1000
@@ -563,7 +564,7 @@ table_write :: proc "contextless" (r: ^Replacer) -> Error {
 }
 
 // Sets the count of free clusters and the hint for the next one to 0xFFFFFFFF, unknown, as they are about to become wrong.
-// Microsoft FAT 1.03, "FAT32 FSInfo Sector Structure"
+// [spec:fat32-1.03], "FAT32 FSInfo Sector Structure"
 @(private)
 info_forget :: proc "contextless" (r: ^Replacer) -> Error {
 	if r.info == 0 {

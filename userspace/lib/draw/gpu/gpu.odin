@@ -16,6 +16,7 @@ Services 77
   card.odin     the other backend
   wire.odin     what that and the service with the card say to each other
 */
+// [doc:services/77#77]
 package gpu
 
 import "base:intrinsics"

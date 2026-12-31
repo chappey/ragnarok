@@ -3,6 +3,7 @@
 Converts between UTF-8, UTF-16, EUC-KR, Big5, Shift_JIS, EUC-JP, ISO-2022-JP, and the encodings with one byte per character, and
 finds an encoding by its label or byte order mark. https://encoding.spec.whatwg.org/. Services 61.2
 */
+// [doc:services/61#61]
 package charset
 
 import "lib:encoding/hex"

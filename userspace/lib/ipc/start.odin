@@ -10,6 +10,7 @@ import "lib:sys"
 How a program starts. init maps a Start into each program, which holds its arguments, its handles, and a queue of
 messages. Every connection to a service arrives as such a message. Services 2
 */
+// [doc:services/02#2]
 
 VERSION :: "0.9" // of the system, for whoever asks
 
@@ -246,13 +247,13 @@ Run_Flag :: enum u32 {
 	Audio,
 	Telemetry,
 	Launch, // it may start programs, and pass on its own grants
-	Clipboard, // it may read and write the clipboard while it has the keyboard focus. Services 5.9
+	Clipboard, // it may read and write the clipboard while it has the keyboard focus. Services 5.9 [doc:services/05#5]
 	Wallpaper, // no window: it gets one file, and draws the Picture behind all windows
 	Screen, // it may take screenshots
 	Record, // it may control `record`, which writes to a folder of its own
 	Read_Only, // a restriction: it cannot change the files it is given, even if the caller can
 	Gpu, // the service for 3D, if the machine has one. Programs draw in software without it
-	// Only from init to programs of the system. A Run with one of these is refused. Security 3.14
+	// Only from init to programs of the system. A Run with one of these is refused. Security 3.14 [doc:security#3]
 	Stop_Windows, // it may end the program of any window
 	Clock, // it may set the time
 	Power, // it may reboot and power off
@@ -272,6 +273,7 @@ Request :: struct {
 	// PROGRAMS_FOLDER. Instead of a name or an argument, the caller can pass on a file of its own: FILE_MARK, the id of its
 	// Files connection in decimal, a colon, and the path below that. The program then gets a connection to that file, and
 	// its full path as the argument. FOLDER_MARK passes a folder, and the READ marks grant only reading. Security 3.3
+	// [doc:security#3]
 	text:       [ARGS_BYTES_MOST]u8,
 }
 

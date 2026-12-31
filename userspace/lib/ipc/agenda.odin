@@ -8,6 +8,7 @@ import "lib:sys"
 The channel between the window manager and `remind`, which has no window. `remind` reads the calendar, and passes on
 notifications, alarms, and the days with events for the month view below the clock. Services 91
 */
+// [doc:services/91#91]
 
 AGENDA_LINES       :: 5 // our choice
 AGENDA_LINE_BYTES  :: 64 // our choice

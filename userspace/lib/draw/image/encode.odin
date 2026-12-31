@@ -5,7 +5,7 @@ import "../../checksum"
 import "../../compress/inflate"
 
 // Writes a PNG picture: 8 bit RGB, no filter, no interlace. It is compressed as a zlib stream,
-// RFC 1950. The picture is given row by row, so it need not be in memory twice.
+// [spec:rfc-1950]. The picture is given row by row, so it need not be in memory twice.
 
 @(private)
 DATA_BYTES :: 32768 // our choice: in one IDAT
@@ -19,7 +19,7 @@ Encoder :: struct {
 	alpha:       bool,
 	adler:       u32,
 	chunk_count: int, // of the data
-	chunk:       [DATA_BYTES + 12]u8, // length, name, data and CRC. RFC 2083, 3.2
+	chunk:       [DATA_BYTES + 12]u8, // length, name, data and CRC. [spec:rfc-2083#3.2]
 	stream:      inflate.Encoder,
 }
 
@@ -28,13 +28,13 @@ png_begin :: proc "contextless" (e: ^Encoder, width, height: int, write: inflate
 	e.write, e.user_ptr, e.failed = write, user_ptr, false
 	e.width, e.alpha, e.adler, e.chunk_count = width, alpha, 1, 0
 	send(e, transmute([]u8)string(SIGNATURE))
-	number_put(e, u32(width)) // RFC 2083, 4.1.1
+	number_put(e, u32(width)) // [spec:rfc-2083#4.1.1]
 	number_put(e, u32(height))
 	for b in ([5]u8{8, 6 if alpha else 2, 0, 0, 0}) {
 		byte_put(e, b)
 	}
 	chunk_send(e, "IHDR")
-	byte_put(e, 0x78) // RFC 1950, 2.2: deflate with a window of 32 KiB
+	byte_put(e, 0x78) // [spec:rfc-1950#2.2]: deflate with a window of 32 KiB
 	byte_put(e, 0x01)
 	inflate.encode_begin(&e.stream, packed_put, e, .Fast)
 }
@@ -50,7 +50,7 @@ packed_put :: proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
 
 // `row` has a pixel in each word, as 0xAARRGGBB. Without `alpha` its first byte does not count.
 png_row :: proc "contextless" (e: ^Encoder, row: []u32) {
-	plain: [4 * 1024 + 1]u8 // its first byte is for no filter. RFC 2083, 6.1
+	plain: [4 * 1024 + 1]u8 // its first byte is for no filter. [spec:rfc-2083#6.1]
 	count := 1
 	for pixel in row[:e.width] {
 		if count + 4 > len(plain) {

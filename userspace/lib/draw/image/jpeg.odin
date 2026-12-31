@@ -10,6 +10,7 @@ be a lie. The rows in front of a damaged place are kept. The frames of an MJPEG 
 the Huffman tables, and then the typical ones of K.3 are meant. This file reads a picture that has all in one scan; jpeg_scans.odin has
 those with several.
 */
+// [spec:jpeg-t81] [spec:jfif-1.02]
 
 @(private)
 MCU_SIDE_MOST :: 32 // samples: four blocks. Table B.2
@@ -475,7 +476,7 @@ cosines_undo :: proc "contextless" (block: ^[64]i32, to: [^]u8) {
 }
 
 // One row of an MCU as 0x00RRGGBB, or as 0xCCMMYYKK with `keeps_inks`. The samples of Cb and Cr are repeated.
-// JFIF 1.02, "Conversion to and from RGB"
+// [spec:jfif-1.02], "Conversion to and from RGB"
 @(private)
 colors_make :: proc "contextless" (d: ^Jpeg_Decoder, y: int, to: [^]u32) {
 	f := &d.frame
@@ -688,8 +689,10 @@ scan_read :: proc "contextless" (d: ^Jpeg_Decoder, bytes: [^]u8, words: [^]u32, 
 JPEG_BAND_ROWS :: MCU_SIDE_MOST
 
 // For a picture that is too large to have as a whole: this first, and then jpeg_band until all rows have come. What a PDF
-// says about the colors counts unless there is a marker of Adobe: 0 for RGB or CMYK, 1 for YCbCr or YCCK. ISO 32000-1,
-// Table 13. With `inks` a picture in CMYK comes as 0xCCMMYYKK, just as the file has the samples, and jpeg_has_inks tells.
+// says about the colors counts unless there is a marker of Adobe: 0 for RGB or CMYK, 1 for YCbCr or YCCK.
+// [spec:iso-32000],
+// [spec:iso-32000#table-13]. With `inks` a picture in CMYK comes as 0xCCMMYYKK, just as the file has the samples, and
+// jpeg_has_inks tells.
 jpeg_open :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8, transform := -1, inks := false) -> (picture: Picture, error: Error) {
 	headers_read(d, data) or_return
 	d.keeps_inks = inks

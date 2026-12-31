@@ -12,6 +12,7 @@ g_crc_table: [8][256]u32 // of a byte followed by 0 to 7 zero bytes
 The CRC-32 of PNG, gzip and ZIP: RFC 1952, 8, and RFC 2083, 15. `before` is the sum of the preceding bytes. Takes eight
 bytes at a time (slicing-by-8): a CRC is linear, so each byte can be looked up by itself and the results combined.
 */
+// [spec:rfc-1952#8] [spec:rfc-2083#15]
 crc32 :: proc "contextless" (bytes: []u8, before: u32 = 0) -> u32 {
 	if g_crc_table[7][255] == 0 { // the last entry to be filled
 		for &entry, n in g_crc_table[0] {
@@ -43,7 +44,7 @@ crc32 :: proc "contextless" (bytes: []u8, before: u32 = 0) -> u32 {
 	return ~c
 }
 
-// The Adler-32 of zlib: RFC 1950, 2.2. `before` is the sum of the preceding bytes. 64 bits hold the sums of up to
+// The Adler-32 of zlib: [spec:rfc-1950#2.2]. `before` is the sum of the preceding bytes. 64 bits hold the sums of up to
 // 256 MiB, so one modulo for all of `bytes` is enough.
 adler32 :: proc "contextless" (bytes: []u8, before: u32 = 1) -> u32 {
 	a, b := u64(before & 0xFFFF), u64(before >> 16)

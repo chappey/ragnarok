@@ -7,6 +7,7 @@ texts.
 The files are from strangers. Nothing outside of the archive is ever looked for, macros and embedded objects are only
 counted, and all sizes are bounded for the whole file. No system calls: memory and bytes come from the caller.
 */
+// [spec:ecma-376-1] [spec:ecma-376-2]
 package lib_office
 
 import "lib:checksum"

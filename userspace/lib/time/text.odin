@@ -8,6 +8,7 @@ Formats dates and times for the user, the same way in all programs. Pass the loc
 offset and choice of a 24-hour clock are in ipc.window_preferences. Command-line tools have no access to those, and print
 UTC. Services 39.6
 */
+// [doc:services/39#39]
 
 TEXT_BYTES :: 40 // a buffer large enough for any of these
 SHORT      :: 3 // letters of an abbreviated month or weekday

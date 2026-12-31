@@ -13,7 +13,7 @@ from what it means there, and one that uses what is not known here gives way to 
 out without being counted, so that the user can be told. Afterwards kept_compare looks whether all others come to the same.
 */
 
-DAYS_1904 :: 1462 // from the first day of one way to count to that of the other. ECMA-376-1, 18.17.4.1
+DAYS_1904 :: 1462 // from the first day of one way to count to that of the other. [spec:ecma-376-1#18.17.4.1]
 
 // Why a formula could not stay one
 Unknown :: enum u8 {
@@ -124,6 +124,7 @@ The format that is closest to a code of another program, by the part of it for p
 `is_near` if a number would be read in another way than there: in thousands, as a fraction, with zeroes in front, or with
 a unit that is not known here. Colors, brackets around what is below 0, and the order of a date do not count.
 */
+// [spec:ecma-376-1#18.8.31]
 format_of_code :: proc "contextless" (code: string) -> (format: Format, is_near: bool) {
 	if code == "" || strings.starts_fold(code, "General") {
 		return
@@ -474,7 +475,7 @@ value_source :: proc "contextless" (m: ^Import, c: ^office.Cell, format: Format)
 	return ""
 }
 
-// 1976-11-22T08:30:00.000 as it is typed here. ECMA-376-1, 18.17.4. Nothing if it is no date
+// 1976-11-22T08:30:00.000 as it is typed here. [spec:ecma-376-1#18.17.4]. Nothing if it is no date
 @(private="file")
 date_source :: proc "contextless" (text: string, into: []u8) -> string {
 	count := 0
@@ -491,7 +492,7 @@ date_source :: proc "contextless" (text: string, into: []u8) -> string {
 	return string(into[:count]) if formulas.input_read(string(into[:count])).kind == .Number else ""
 }
 
-// -- Formulas. ECMA-376-1, 18.17.2 --
+// -- Formulas. [spec:ecma-376-1#18.17.2] --
 
 // The formula of a cell as it is written here, with its =. False if it cannot be one, with the reason in `losses`.
 @(private="file")

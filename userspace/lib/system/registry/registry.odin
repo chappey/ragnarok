@@ -3,6 +3,7 @@
 The registry of all utilities and apps: what each does, takes and needs. Help, completion, the check of what
 was typed and the options of a utility all come from here, so no other list of them exists. Services 22
 */
+// [doc:services/22#22]
 package registry
 
 import "lib:filepath"

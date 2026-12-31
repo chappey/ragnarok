@@ -6,6 +6,7 @@ Whether scripts may run in it is said here as well, and only by where it comes f
 in it what strangers wrote, such as the entries of a feed or the source of a page, so it never has scripts, and no filter
 has to find them. Services 93
 */
+// [doc:services/93#93]
 package viewer
 
 import "lib:encoding/charset"
@@ -49,7 +50,7 @@ put_html :: proc "contextless" (w: ^Writer, text: string) {
 	put(w, text[from:])
 }
 
-// What the server says it is. https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3
+// What the server says it is. [spec:rfc-9110#8.3]
 type_read :: proc "contextless" (value: string) -> (type: Type, said: charset.Encoding) {
 	kind := value
 	for i in 0 ..< len(value) {
@@ -103,6 +104,7 @@ The bytes of the page, in `into`.
 `is_site`: a site has sent exactly these as HTML, so the user may let its scripts run. Not what only looks like HTML, and not
 a file from the disk: that has no site to keep a choice for, and nobody can say who wrote it. Security 3.22
 */
+// [doc:security#3]
 page_of :: proc "contextless" (a: Answer, into: []u8) -> (data: []u8, said: charset.Encoding, is_site: bool) {
 	type := a.type if !a.is_source else .Text
 	if type != .Text && a.count <= len(into) {

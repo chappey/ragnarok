@@ -8,7 +8,7 @@ import "lib:strings"
 
 // What a line of text comes to. It knows nothing of a window, and any text is safe: its length and how deep it
 // nests are bounded, and what has no result is an Error with its place. With cells it is a formula of a spreadsheet, of
-// which cells.odin has the rest. Services 43
+// which cells.odin has the rest. Services 43 [doc:services/43#43]
 
 TEXT_MOST  :: 255 // characters, our choice
 DEPTH_MOST :: 64 // our choice: parentheses, signs and powers inside of each other

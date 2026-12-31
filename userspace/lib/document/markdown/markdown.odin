@@ -14,6 +14,7 @@ tables and task lists of GFM (https://github.github.com/gfm/). Link reference de
   inline.odin      what is in a paragraph
   extensions.odin  what is not in CommonMark
 */
+// [spec:commonmark]
 
 CONTAINERS_MOST :: 16 // our choice: lists and quotes within each other
 INLINE_BYTES    :: 64 * 1024 // our choice: longer paragraphs are looked through in parts

@@ -14,6 +14,7 @@ It is an interpreter. `open` checks a module and turns its functions into instru
 `execute.odin` goes through those. No machine code is ever made: Security 4.1. The module is hostile; the caller owns its
 bytes, which stay as they are, and all memory. Services 66
 */
+// [doc:security#4] [doc:services/66#66]
 package wasm
 
 import "base:intrinsics"

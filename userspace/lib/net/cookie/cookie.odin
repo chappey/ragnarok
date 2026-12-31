@@ -11,6 +11,7 @@ is_shared has a rule of thumb instead of the list of public suffixes.
   cookie.odin       the jar, and matching
   file.odin         the jar in a file that several windows share
 */
+// [doc:services/65#65]
 package cookie
 
 import "lib:net/url"

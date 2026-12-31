@@ -3,6 +3,7 @@
 One page of the web in a window: its tree (lib:web/html), looks (lib:web/css) and places (lib:web/layout), drawn, and searched.
 It has no network and no files; what it needs from there comes from the program that shows it. Services 64
 */
+// [doc:services/64#64]
 package page
 
 import "lib:encoding/charset"

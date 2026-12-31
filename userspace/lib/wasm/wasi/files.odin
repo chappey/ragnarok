@@ -412,6 +412,7 @@ path_text :: proc "contextless" (p: ^Path) -> string {
 Where a path from a folder leads. It can never get out of that folder: not with `..`, and not with a path from the top,
 which means nothing here. The service behind the connection would refuse both as well, see Security 3.3.
 */
+// [doc:security#3]
 @(private)
 path_read :: proc "contextless" (w: ^Wasi, fd, at, count: u64, p: ^Path) -> Errno {
 	n := folder_find(w, fd) or_return

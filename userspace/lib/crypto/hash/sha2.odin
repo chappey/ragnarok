@@ -1,6 +1,6 @@
 #+vet !unused-procedures
 // SHA-256, SHA-384, and SHA-512, fed chunk by chunk. The caller owns the state, which may be copied.
-// Services 11.1
+// Services 11.1 [doc:services/11#11]
 package lib_crypto_hash
 
 import "base:intrinsics"
@@ -18,7 +18,7 @@ Sha384 :: Sha2(u64)
 Sha512 :: Sha2(u64)
 
 sha256_begin :: proc "contextless" (h: ^Sha256) {
-	// FIPS 180-4, 5.3.3
+	// [spec:fips-180-4#5.3.3]
 	h^ = {state = {
 		0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
 		0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
@@ -26,7 +26,7 @@ sha256_begin :: proc "contextless" (h: ^Sha256) {
 }
 
 sha384_begin :: proc "contextless" (h: ^Sha384) {
-	// FIPS 180-4, 5.3.4
+	// [spec:fips-180-4#5.3.4]
 	h^ = {state = {
 		0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
 		0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4,
@@ -34,7 +34,7 @@ sha384_begin :: proc "contextless" (h: ^Sha384) {
 }
 
 sha512_begin :: proc "contextless" (h: ^Sha512) {
-	// FIPS 180-4, 5.3.5
+	// [spec:fips-180-4#5.3.5]
 	h^ = {state = {
 		0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
 		0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
@@ -60,7 +60,7 @@ sha512_end :: proc "contextless" (h: ^Sha512) -> (digest: [64]u8) {
 	return
 }
 
-// FIPS 180-4, 6.5: the leftmost 384 bits of the state.
+// [spec:fips-180-4#6.5]: the leftmost 384 bits of the state.
 sha384_end :: proc "contextless" (h: ^Sha384) -> (digest: [48]u8) {
 	sha2_end(h, digest[:])
 	return
@@ -85,7 +85,8 @@ sha2_add :: proc "contextless" (h: ^Sha2($Word), data: []u8) {
 	copy(h.block[:], data)
 }
 
-// FIPS 180-4, 5.1.1 and 5.1.2: a one bit, zeroes, then the length in bits, big-endian, in two words.
+// [spec:fips-180-4#5.1.1] and [spec:fips-180-4#5.1.2]: a one bit, zeroes, then the length in bits, big-endian, in two
+// words.
 sha2_end :: proc "contextless" (h: ^Sha2($Word), digest: []u8) {
 	at := int(h.length % size_of(h.block))
 	h.block[at] = 0x80
@@ -111,9 +112,9 @@ rotate_right :: #force_inline proc "contextless" (x: $Word, count: uint) -> Word
 	return x >> count | x << (8 * size_of(Word) - count)
 }
 
-// Takes in the block at the start of `block`. FIPS 180-4, 6.2.2 and 6.4.2
+// Takes in the block at the start of `block`. [spec:fips-180-4#6.2.2] and [spec:fips-180-4#6.4.2]
 sha2_compress :: proc "contextless" (state: ^[8]$Word, block: []u8) {
-	// The rotations and shifts of the four functions of FIPS 180-4, 4.1.2 and 4.1.3
+	// The rotations and shifts of the four functions of [spec:fips-180-4#4.1.2] and [spec:fips-180-4#4.1.3]
 	when Word == u32 {
 		ROUNDS :: 64
 		BIG_0, BIG_1 :: [3]uint{2, 13, 22}, [3]uint{6, 11, 25}
@@ -147,7 +148,7 @@ sha2_compress :: proc "contextless" (state: ^[8]$Word, block: []u8) {
 	state^ += {a, b, c, d, e, f, g, h}
 }
 
-// FIPS 180-4, 4.2.3, and the first 32 bits of each of the first 64 are those of 4.2.2
+// [spec:fips-180-4#4.2.3], and the first 32 bits of each of the first 64 are those of 4.2.2
 @(rodata)
 K := [80]u64{
 	0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,

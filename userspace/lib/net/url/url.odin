@@ -10,13 +10,14 @@ https://www.rfc-editor.org/rfc/rfc3986.html
 
 Percent-encoding is in lib:encoding/hex. The URL class for scripts has a parser of its own, lib:web/js/url.odin.
 */
+// [spec:rfc-3986] [spec:rfc-9110#4.2.4] [doc:services/57#57]
 package url
 
 import "lib:encoding/hex"
 import "lib:strconv"
 import "lib:strings"
 
-BYTES_MOST :: 12 * 1024 // our choice: a form can send 400 Japanese letters. At least 8000: https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1
+BYTES_MOST :: 12 * 1024 // our choice: a form can send 400 Japanese letters. At least 8000: [spec:rfc-9110#4.1]
 
 // What a request needs. The strings are slices of the text that was parsed.
 Url :: struct {
@@ -132,7 +133,7 @@ number_ok :: proc "contextless" (host: string) -> bool {
 }
 
 // If both have the same scheme, host and port: what one of them gets, the other may have as well.
-// https://www.rfc-editor.org/rfc/rfc9110.html#section-4.3.1
+// [spec:rfc-9110#4.3.1]
 same_origin :: proc "contextless" (a, b: Url) -> bool {
 	return a.secure == b.secure && a.port == b.port && strings.equal_fold(a.host, b.host)
 }
@@ -184,6 +185,7 @@ resolve :: proc "contextless" (into: []u8, base, reference: string) -> (text: st
 }
 
 // The same with another way to such a name, for a program that is too small to carry the tables: Services 57.4
+// [doc:services/57#57]
 resolve_with :: proc "contextless" (into: []u8, base, reference: string, host_reader: Host_Reader) -> (text: string, ok: bool) {
 	b, r := split(base), split(strings.trim_controls(reference))
 	bytes: [BYTES_MOST]u8

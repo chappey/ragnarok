@@ -1,4 +1,4 @@
-// Galois/Counter Mode, with GHASH by carry-less multiplication. SP 800-38D
+// Galois/Counter Mode, with GHASH by carry-less multiplication. [spec:sp800-38d]
 package cipher
 
 import "base:intrinsics"
@@ -17,6 +17,7 @@ With its bytes reversed, a product in GCM's field is a * b * x^-128 modulo
 x^128 + x^127 + x^126 + x^121 + 1, provided that the key is first multiplied by x. That is how all
 values are held here: reversed, and the key and its powers already times x.
 */
+// [spec:sp800-38d#6.3]
 
 @(enable_target_feature = "ssse3")
 reverse :: proc "contextless" (block: [16]u8) -> Block {
@@ -53,7 +54,7 @@ multiply :: proc "contextless" (a, b: Block) -> Block {
 	return product_reduce(sum)
 }
 
-// SP 800-38D, 7.1 step 1: the hash key is the encryption of zero.
+// [spec:sp800-38d#7.1] step 1: the hash key is the encryption of zero.
 ghash_key :: proc "contextless" (k: ^Key) {
 	zero: [1]Block
 	defer secret.wipe(&zero)
@@ -67,7 +68,7 @@ ghash_key :: proc "contextless" (k: ^Key) {
 	}
 }
 
-// Takes `data` into the hash `y`, filled up with zeroes to whole blocks. SP 800-38D, 6.4
+// Takes `data` into the hash `y`, filled up with zeroes to whole blocks. [spec:sp800-38d#6.4]
 @(enable_target_feature = "pclmul")
 ghash :: proc "contextless" (k: ^Key, y: Block, data: []u8) -> Block {
 	y, data := y, data
@@ -93,13 +94,13 @@ ghash :: proc "contextless" (k: ^Key, y: Block, data: []u8) -> Block {
 	return y
 }
 
-// The block of the counter. SP 800-38D, 7.1 step 2: a 96-bit nonce, then 32 bits, big-endian.
+// The block of the counter. [spec:sp800-38d#7.1] step 2: a 96-bit nonce, then 32 bits, big-endian.
 counter_block :: proc "contextless" (nonce: [12]u8, counter: u32) -> Block {
 	words := transmute([3]u32)nonce
 	return transmute(Block)[4]u32{words[0], words[1], words[2], intrinsics.byte_swap(counter)}
 }
 
-// SP 800-38D, 6.5 "GCTR Function". Counter 1 is for the tag, so the data starts at 2.
+// [spec:sp800-38d#6.5] "GCTR Function". Counter 1 is for the tag, so the data starts at 2.
 gcm_xor :: proc "contextless" (k: ^Key, nonce: [12]u8, data: []u8) {
 	data := data
 	stream: [4]Block
@@ -113,7 +114,7 @@ gcm_xor :: proc "contextless" (k: ^Key, nonce: [12]u8, data: []u8) {
 	}
 }
 
-// SP 800-38D, 7.1 steps 4 to 6
+// [spec:sp800-38d#7.1] steps 4 to 6
 @(enable_target_feature = "pclmul")
 gcm_tag :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8) -> [16]u8 {
 	y := ghash(k, ghash(k, {}, extra), data)

@@ -3,6 +3,7 @@
 The document model between readers and writers, as the AST of pandoc is (https://pandoc.org/MANUAL.html): a reader turns a
 format into blocks and spans, and a writer needs to know only those. Flat arrays in the caller's memory. Services 50.2
 */
+// [doc:services/50#50]
 package model
 
 import "lib:strings"

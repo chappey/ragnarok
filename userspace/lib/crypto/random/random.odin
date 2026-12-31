@@ -3,6 +3,7 @@
 Random bytes for keys and nonces: ChaCha20 with a key seeded from RDRAND. Each batch replaces the key, so the state in memory
 does not reveal earlier output. Services 12.6
 */
+// [doc:services/12#12]
 package random
 
 import "base:intrinsics"
@@ -65,7 +66,7 @@ foreign _ {
 	rdrand_64 :: proc() -> (u64, u32) ---
 }
 
-// AMD64 APM vol. 3, RDRAND. The kernel does not start without it.
+// [spec:amd64-apm] vol. 3, RDRAND. The kernel does not start without it.
 @(private, enable_target_feature = "rdrnd")
 processor_random :: proc "contextless" () -> (value: u64, ok: bool) {
 	for _ in 0 ..< TRIES_MOST {

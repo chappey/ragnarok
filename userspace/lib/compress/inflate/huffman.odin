@@ -3,7 +3,7 @@ package inflate
 import "base:intrinsics"
 
 // Huffman codes for compression: building them from the frequency of each symbol, and writing their lengths at the start of a
-// block. RFC 1951, 3.2.2 and 3.2.7. For decompression, see huffman_build.
+// block. [spec:rfc-1951#3.2.2] and [spec:rfc-1951#3.2.7]. For decompression, see huffman_build.
 
 @(private)
 LITERALS :: 288 // symbols for bytes, lengths and the end of the block. The last two are never used. 3.2.6

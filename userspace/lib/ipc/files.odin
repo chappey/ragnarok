@@ -12,6 +12,7 @@ import "lib:text/utf8"
 Files: requests of a client to the service of one volume, FAT or exFAT. Client and service share a Fs_Channel and take
 turns. Each client has at most one file or folder open for reading and one new file being written. Services 3
 */
+// [doc:services/03#3]
 
 PATH_BYTES_MOST :: 1024 // our choice
 NAME_UNITS_MOST :: 255 // UTF-16 units, on FAT32 and exFAT
@@ -106,7 +107,7 @@ fs_error_text :: proc "contextless" (error: Fs_Error) -> string {
 }
 
 // Whether a path cannot leave the folder it is appended to: names separated by single slashes, none of them "." or
-// "..". The empty path is the folder itself. Security 3.3
+// "..". The empty path is the folder itself. Security 3.3 [doc:security#3]
 path_is_below :: proc "contextless" (path: string) -> bool {
 	start := 0
 	for end in 0 ..= len(path) {
@@ -241,6 +242,7 @@ Sends one request and waits for its response. If the service crashes, init resta
 Read and Next then reopen the same file and try once more. If it was replaced meanwhile, they return Not_Open, so that
 nobody takes that for the end of the file. All other requests return Broken. Services 3.9
 */
+// [doc:services/03#3]
 fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", modified: i64 = 0) -> Fs_Error {
 	c := f.channel
 	if c == nil || (op != .Read && op != .Next) {
@@ -265,6 +267,7 @@ that hangs. It has to sleep until the next event, and may handle whatever does n
 Returning false gives up: a request that only reads then returns Busy, and any other goes on waiting. The next request on
 that connection first waits for the late response. nil: only sleep. Services 3.14
 */
+// [doc:services/03#3]
 g_fs_wait: proc "contextless" (since_us: u64) -> bool
 g_fs_waited: Files // the connection that g_fs_wait is called for
 
@@ -335,7 +338,7 @@ fs_move :: proc "contextless" (f: ^Files, from, to: string) -> Fs_Error {
 }
 
 // Overwrites part of a file in place, or appends to it. Not atomic: a power cut can leave part of the bytes written.
-// Services 3.8
+// Services 3.8 [doc:services/03#3]
 fs_write_at :: proc "contextless" (f: ^Files, path: string, offset: u64, bytes: []u8) -> Fs_Error {
 	fs_await(f) or_return
 	for done := 0; done < len(bytes); {
@@ -353,14 +356,14 @@ Fs_Room :: struct {
 }
 
 // Returns the size of a volume and its free space. Refused unless init allows it for this connection (Message.room), and
-// for a volume that is never written. What is open stays open. Services 3.10
+// for a volume that is never written. What is open stays open. Services 3.10 [doc:services/03#3]
 fs_room :: proc "contextless" (f: ^Files) -> (room: Fs_Room, error: Fs_Error) {
 	fs_call(f, .Room) or_return
 	c := f.channel
 	return {c.size, min(c.offset, c.size), max(u64(c.count), 1)}, .None
 }
 
-// The findings of a Check so far, and what Repair has done. Services 3.11, 3.12
+// The findings of a Check so far, and what Repair has done. Services 3.11, 3.12 [doc:services/03#3]
 Fs_Check :: struct {
 	state:       Fs_Check_State,
 	place_count: u32, // of `places`
@@ -726,7 +729,7 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 }
 
 // Tells the clients whose root is above or below the changed path. Others must not learn that something happens elsewhere
-// on the volume. Security 3.3
+// on the volume. Security 3.3 [doc:security#3]
 @(private)
 fs_change_tell :: proc "contextless" (path: string) {
 	for &client in g_clients {

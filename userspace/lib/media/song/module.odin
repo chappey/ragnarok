@@ -12,6 +12,7 @@ Patterns with more rows than ours become several, and shorter ones end with a Br
 things that a cell does not say, such as the volume that a sound begins with. So the song is gone through in its order, and
 each pattern is written as it is when it comes for the first time.
 */
+// [doc:services/88#88]
 
 MODULE_BYTES_MOST :: 16 << 20 // our choice
 

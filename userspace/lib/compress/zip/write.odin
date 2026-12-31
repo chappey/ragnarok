@@ -17,6 +17,7 @@ https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT. Zip64, encryption a
 
 After an error, all further calls do nothing and return the same error. So it is enough to check that of write_end.
 */
+// [spec:zip-appnote]
 
 VERSION      :: 20 // 2.0, the lowest version that has DEFLATE and folders. 4.4.3.2
 IS_DIRECTORY :: 0x10 // the MS-DOS attribute, in the external attributes. 4.4.15

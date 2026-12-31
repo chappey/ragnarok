@@ -21,6 +21,7 @@ Two sources are cited by a short name:
           It uses row vectors and the opposite direction of z, so its matrices are transposed here.
   GLSL    The OpenGL Shading Language 4.60
 */
+// [doc:services/29#29]
 package lib_math // core:math is in meta/ too, and no two packages can have one name
 
 import "base:intrinsics"

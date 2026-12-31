@@ -11,6 +11,7 @@ import "lib:strings"
 Cookies in a file, which several windows have open. None of them can write over what another has put there: each knows
 what was in the file when it last looked, so it can tell what is new there from what it has deleted itself. Services 65.6
 */
+// [doc:services/65#65]
 
 FILE_BYTES_MOST :: COOKIES_MOST * (2 * BYTES_MOST + 256) // more than all of them can take
 

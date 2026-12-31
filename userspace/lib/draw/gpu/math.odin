@@ -5,7 +5,7 @@ import "base:intrinsics"
 import "lib:math"
 
 // The names that 3D code goes by, for what lib:math has already. x is right, y is up, a camera looks along -z, and what
-// is seen ends up between -w and w (Services 29.6).
+// is seen ends up between -w and w (Services 29.6 [doc:services/29#29]).
 
 Vec2 :: math.Vector2
 Vec3 :: math.Vector3

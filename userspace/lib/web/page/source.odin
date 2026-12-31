@@ -4,6 +4,7 @@ import "lib:web/css"
 import "lib:web/html"
 
 // Which picture an <img> shows, out of those that the page has for windows and screens of all kinds. Services 65.26
+// [doc:services/65#65]
 
 // The address as it stands in the page, and how many of its pixels make one of the page.
 // https://html.spec.whatwg.org/multipage/images.html#update-the-source-set

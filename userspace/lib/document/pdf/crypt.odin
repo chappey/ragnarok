@@ -9,6 +9,7 @@ import "lib:dsa"
 Encrypted files, 7.6: the standard security handler of revisions 2 to 4. MD5 and RC4 are both broken, so they are only
 here, for reading what others have written. That a file asks its reader not to print or copy (Table 22) is not enforced.
 */
+// [spec:iso-32000#table-22]
 
 @(private)
 Crypt_Method :: enum u8 {
@@ -29,7 +30,7 @@ Crypt :: struct {
 	password:       string, // while the file is opened
 }
 
-// What a password is checked against. Table 21
+// What a password is checked against. [spec:iso-32000#table-21]
 @(private)
 Handler :: struct {
 	revision:       int,
@@ -54,7 +55,9 @@ crypt_open :: proc "contextless" (d: ^Document, trailer: Value) -> Error {
 		return .Unknown_Encryption
 	}
 	c := Crypt{password = d.crypt.password}
-	lengths := [2]int{5, 5} // to try, as Table 20 and Table 25 say different things about it, and files do as well
+	// to try, as [spec:iso-32000#table-20] and [spec:iso-32000#table-25] say different things about it, and files do as
+	// well
+	lengths := [2]int{5, 5}
 	switch version {
 	case 1: c.streams, c.strings = .Rc4, .Rc4
 	case 2, 3:
@@ -268,7 +271,7 @@ stream_method :: proc "contextless" (d: ^Document, v: Value) -> Crypt_Method {
 	if !c.is_on || v.owner.number == 0 {
 		return .None
 	}
-	// 7.4.10. The key is the usual one, as Table 25 has it, though the text of 7.4.10 says otherwise.
+	// 7.4.10. The key is the usual one, as [spec:iso-32000#table-25] has it, though the text of 7.4.10 says otherwise.
 	filter, parameters := get(d, v, "Filter"), get(d, v, "DecodeParms")
 	at := 0
 	if filter.kind == .Array {

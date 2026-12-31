@@ -7,6 +7,7 @@ import "lib:sys"
 /*
 Sound: each program writes to a ring of its own, and the audio service mixes them. Services 6
 */
+// [doc:services/06#6]
 
 STREAM_FRAMES :: 65536 // our choice: 1.4 s, so that sound goes on while a program allocates a large window
 MIX_FRAMES    :: 4096 // our choice: the most that the mixer takes at once, 85 ms
@@ -48,7 +49,7 @@ audio_write :: proc "contextless" (s: ^Audio_Stream, peer: sys.Handle, frames: [
 }
 
 // The number of the frame being heard now, to within 21 ms, for showing the position. It is behind `read`, because the
-// mixer and the driver buffer frames. Services 6.3
+// mixer and the driver buffer frames. Services 6.3 [doc:services/06#6]
 audio_heard :: proc "contextless" (s: ^Audio_Stream) -> u64 {
 	read := intrinsics.atomic_load(&s.read.count)
 	return read - min(read, MIX_FRAMES + CARD_FRAMES)

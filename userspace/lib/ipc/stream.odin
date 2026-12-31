@@ -8,6 +8,7 @@ import "lib:sys"
 Pipes between programs. A tool reads its input from one and writes its output to another. It has no access to files unless
 it was given some. Services 7
 */
+// [doc:services/07#7]
 
 PIPE_BYTES       :: 64 * 1024
 TITLE_BYTES_MOST :: 1100 // a path with its partition

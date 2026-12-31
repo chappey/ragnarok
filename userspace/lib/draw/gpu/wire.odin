@@ -7,6 +7,7 @@ texels and pictures. Only one side has it at a time. The service trusts nothing 
 there are no shaders to send, only the kinds of Shading there are. It makes no system call, so a test on a host can have both
 sides. Services 96
 */
+// [doc:services/96#96]
 
 ORDERS_MOST       :: 640 // our choice: more go in a second turn
 CHANNEL_BYTES     :: 9 << 20 // our choice: a picture of 1920 by 1080 comes back in one turn, and a larger one in parts

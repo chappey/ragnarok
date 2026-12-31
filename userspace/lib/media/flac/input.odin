@@ -26,7 +26,7 @@ Input :: struct {
 	bytes:    [INPUT_BYTES]u8,
 }
 
-// CRC-8 with x^8 + x^2 + x + 1, and CRC-16 with x^16 + x^15 + x^2 + 1. RFC 9639, 9.1.8 and 9.3
+// CRC-8 with x^8 + x^2 + x + 1, and CRC-16 with x^16 + x^15 + x^2 + 1. [spec:rfc-9639#9.1.8] and [spec:rfc-9639#9.3]
 @(private)
 g_crc_8: [256]u8
 @(private)

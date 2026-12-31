@@ -3,6 +3,7 @@
 What games do the same way: a loop that ticks at a fixed rate, a canvas of a fixed size on a window of any size, and
 keys that are down. The program owns the loop. On top of lib:ui/app, which it does not need to call. Services 31
 */
+// [doc:services/31#31]
 package game
 
 import "lib:draw"

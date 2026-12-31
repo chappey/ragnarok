@@ -7,6 +7,7 @@ The text itself is what runs, so there is no tree. A first pass with `run` off f
 anything has happened, and the same code passes over what a condition leaves out. Whoever has the machine starts the
 programs (Host). The grammar is our own. Services 70
 */
+// [doc:services/70#70]
 package shell
 
 import "lib:strings"

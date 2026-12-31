@@ -17,7 +17,7 @@ gitrepository-layout(5)
 Packing :: struct {
 	encoder: inflate.Encoder,
 	store:   ^Store,
-	sum:     u32, // Adler-32. RFC 1950, 2.2
+	sum:     u32, // Adler-32. [spec:rfc-1950#2.2]
 	error:   Error,
 }
 
@@ -107,7 +107,7 @@ object_begin :: proc "contextless" (s: ^Store, id: Id, kind: Kind, size: u64) ->
 	s.writer.begin(string(path[:count])) or_return
 	p := s.packing
 	p.store, p.sum = s, 1
-	p.error = s.writer.put({0x78, 0x01}) // RFC 1950, 2.2: DEFLATE with a window of 32 KiB
+	p.error = s.writer.put({0x78, 0x01}) // [spec:rfc-1950#2.2]: DEFLATE with a window of 32 KiB
 	inflate.encode_begin(&p.encoder, packed_put, p)
 	header: [32]u8
 	object_put(s, header_write(&header, kind, size))

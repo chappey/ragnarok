@@ -9,9 +9,10 @@ link the positions whose next three bytes have the same hash, and a match is onl
 longer one ("lazy matching"). Each block is written in the shortest of three forms: stored, with the fixed Huffman codes, or
 with codes of its own.
 */
+// [spec:rfc-1951] [spec:rfc-1951#4]
 
 @(private)
-WINDOW :: 32768 // the greatest distance of a match. RFC 1951, 2
+WINDOW :: 32768 // the greatest distance of a match. [spec:rfc-1951#2]
 @(private)
 MATCH_LEAST :: 3 // 3.2.5
 @(private)

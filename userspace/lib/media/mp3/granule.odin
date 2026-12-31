@@ -7,6 +7,7 @@ From the bits of a frame to frequencies. A frame has two granules (one in MPEG-2
 for each channel: whole numbers in a Huffman code, times a factor for each band of them. The bits may begin in the frames
 before, in what these had to spare. RFC 5219, 3
 */
+// [spec:rfc-5219#3]
 
 @(private)
 LINES :: 576

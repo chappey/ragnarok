@@ -40,7 +40,7 @@ is_blank :: proc "contextless" (c: u8) -> bool {
 	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
 
-// https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.2
+// [spec:rfc-9110#5.6.2]
 is_token :: proc "contextless" (text: string) -> bool {
 	for c in transmute([]u8)text {
 		switch c {

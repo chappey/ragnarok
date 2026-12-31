@@ -8,14 +8,15 @@ Strokes as polygons: a strip along the lines, and a piece for each corner, cap a
 way and are filled by the nonzero rule, so it does not matter where they overlap. The pen moves in the coordinates of the
 path, so that a map which stretches or slants does that to the line as well. Services 18.7
 */
+// [doc:services/18#18]
 
-Cap :: enum u8 { // by the numbers of ISO 32000-1, 8.4.3.3, table 54
+Cap :: enum u8 { // by the numbers of [spec:iso-32000#8.4.3.3], [spec:iso-32000#table-54]
 	Butt,
 	Round,
 	Square,
 }
 
-Join :: enum u8 { // 8.4.3.4, table 55
+Join :: enum u8 { // [spec:iso-32000#8.4.3.4], [spec:iso-32000#table-55]
 	Miter,
 	Round,
 	Bevel,
@@ -148,7 +149,7 @@ stroke_subpath :: proc "contextless" (pen: ^Pen, flat: ^Flat) {
 	pen_end(pen, closed)
 }
 
-// -- Dashes. ISO 32000-1, 8.4.3.6 --
+// -- Dashes. [spec:iso-32000#8.4.3.6] --
 
 // Sets the pattern to its start for a subpath, and says if that is in a line and not in a gap.
 @(private)

@@ -5,7 +5,7 @@ import "lib:strings"
 
 // Names of cells in a formula, such as B2, $B2, B2:C9 and B:B, and finding them in one. In front of each can be the name of
 // another sheet and a !, such as Costs!B2 or 'Year 2026'!B2:C9: in quotes if it has more than letters, digits, _ and dots,
-// or begins with a digit, and then a ' in it stands twice. ECMA-376-1, 18.17.2.3
+// or begins with a digit, and then a ' in it stands twice. [spec:ecma-376-1#18.17.2.3]
 
 COLUMNS_MOST :: 702 // up to ZZ. Our choice, as the next
 ROWS_MOST    :: 1 << 18

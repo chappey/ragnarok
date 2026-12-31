@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-// UTF-8. RFC 3629, 3 and 4
+// UTF-8. [spec:rfc-3629#3] and [spec:rfc-3629#4]
 package lib_utf8 // not utf8: meta/ also uses core:unicode/utf8, and package names must be unique
 
 // Decodes the first character. `count` is 0 if there is none or it is not valid UTF-8; overlong forms are not.

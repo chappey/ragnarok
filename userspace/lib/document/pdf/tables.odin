@@ -5,6 +5,7 @@ Numbers that come from elsewhere: encodings, ISO 32000-1, Annex D, as Unicode; n
 Glyph List; and the widths of the standard 14 fonts, from Adobe's Core 14 AFM files, made smaller. For the
 last two see LICENSE.
 */
+// [spec:iso-32000]
 
 // StandardEncoding. D.2
 @(rodata)

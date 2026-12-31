@@ -11,6 +11,7 @@ import "lib:system/registry"
 What every stream utility does first and last, in `tools` or in a program of its own: it takes its two pipes
 and its files, puts out text, may write a file, and ends. Services 22.10
 */
+// [doc:services/22#22]
 
 FILES_MOST    :: 16 // init gives no program more
 OPERANDS_MOST :: 32 // no line has more words

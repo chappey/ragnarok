@@ -11,8 +11,9 @@ Host names outside ASCII (IDNA). Requests, cookies, and everything stored for a 
 returns: `xn--mnchen-3ya.de` for `münchen.de`. host_shown converts it back for display. Never parse its result again.
 https://www.unicode.org/reports/tr46/#Processing. Services 57.4, Security 3.39
 */
+// [doc:services/57#57] [doc:security#3]
 
-HOST_BYTES :: 253 // https://www.rfc-editor.org/rfc/rfc1035.html#section-3.1: 255 with the lengths of its first and last part
+HOST_BYTES :: 253 // [spec:rfc-1035#3.1]: 255 with the lengths of its first and last part
 
 @(private="file")
 RUNES :: 256 // our choice: of a name with all that its characters become on the way
@@ -369,6 +370,7 @@ one script, or of those that Japanese, Korean and Chinese have together with Lat
 https://www.unicode.org/reports/tr39/#Restriction_Level_Detection wants, and must not be all of letters that look like ones of
 ASCII, unless the last part is in the same script. Letters from right to left are not shown, as nothing here puts them in order.
 */
+// [doc:security#3]
 @(private="file")
 is_clear :: proc "contextless" (n: ^Name) -> bool {
 	TOGETHER := [?]Scripts{{.Latin, .Han, .Hiragana, .Katakana}, {.Latin, .Han, .Hangul}, {.Latin, .Han, .Bopomofo}}

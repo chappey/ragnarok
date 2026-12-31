@@ -6,7 +6,7 @@ import "lib:ipc"
 import "lib:sys"
 
 // Pictures on the clipboard. They are too large for the window's memory, so each comes and goes in memory that is
-// only there meanwhile. Services 5.22
+// only there meanwhile. Services 5.22 [doc:services/05#5]
 
 IMAGE_WAIT_US :: u64(2_000_000) // our choice
 

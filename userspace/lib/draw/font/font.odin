@@ -2,6 +2,7 @@
 TrueType outlines from an OpenType file, drawn as coverage. Services 15. The caller owns the file and
 all memory; the file is hostile, and every read of it is checked. Fixed point throughout.
 */
+// [doc:services/15#15]
 package font
 
 import "lib:math"

@@ -378,7 +378,7 @@ hash_read :: proc "contextless" (word: string) -> (kind: hash.Kind, digest: stri
 	return
 }
 
-// Whether a digest is what is written there in base64, of either kind. https://www.rfc-editor.org/rfc/rfc4648.html#section-5
+// Whether a digest is what is written there in base64, of either kind. [spec:rfc-4648#5]
 @(private)
 is_digest :: proc "contextless" (text: string, digest: []u8) -> bool {
 	at := 0

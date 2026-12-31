@@ -8,6 +8,7 @@ the memory for a Decoder or Encoder. Input and output are streams, so neither ha
   deflate.odin  compression: finding matches, and writing blocks
   huffman.odin  building the Huffman codes for compression
 */
+// [spec:rfc-1951] [spec:rfc-1950] [spec:rfc-1952]
 package inflate
 
 import "../../checksum"
@@ -50,7 +51,7 @@ Format :: enum u8 {Raw, Zlib, Gzip}
 // Returns the next piece of the input, which has to stay valid until the next call. An empty one means the end.
 Read :: proc "contextless" (user_ptr: rawptr) -> []u8
 
-// A canonical Huffman code for decoding. RFC 1951, 3.2.2
+// A canonical Huffman code for decoding. [spec:rfc-1951#3.2.2]
 Huffman :: struct {
 	count:  [16]u16, // codes of each length
 	symbol: [288]u16, // in the order of their codes
@@ -135,7 +136,7 @@ note :: proc "contextless" (d: ^Decoder, error: Error) {
 header_read :: proc "contextless" (d: ^Decoder) {
 	switch d.format {
 	case .Raw:
-	case .Zlib: // RFC 1950, 2.2
+	case .Zlib: // [spec:rfc-1950#2.2]
 		method, flags := bits_read(d, 8), bits_read(d, 8)
 		if method & 15 != 8 || method >> 4 > 7 || (method << 8 | flags) % 31 != 0 || flags & 32 != 0 {
 			note(d, .Bad_Header)
@@ -162,7 +163,7 @@ trailer_read :: proc "contextless" (d: ^Decoder) {
 		if stored != d.checksum {
 			note(d, .Bad_Checksum)
 		}
-	case .Gzip: // RFC 1952, 2.3.1
+	case .Gzip: // [spec:rfc-1952#2.3.1]
 		bits_read(d, d.bit_count % 8)
 		if number_read(d, 4) != d.checksum {
 			note(d, .Bad_Checksum)
@@ -199,7 +200,8 @@ byte_put :: proc "contextless" (d: ^Decoder, value: u8) {
 	d.written += 1
 }
 
-// Reads up to 32 bits, the least significant bit of each byte first: RFC 1951, 3.1.1. A count of 0 only refills `d.bits`.
+// Reads up to 32 bits, the least significant bit of each byte first: [spec:rfc-1951#3.1.1]. A count of 0 only refills
+// `d.bits`.
 @(private)
 bits_read :: proc "contextless" (d: ^Decoder, count: uint) -> u32 {
 	for d.bit_count <= 56 {
@@ -315,7 +317,7 @@ symbol_long :: proc "contextless" (h: ^Huffman, bits: u64) -> (symbol: int, take
 	return 0, 0
 }
 
-// RFC 1951, 3.2.3
+// [spec:rfc-1951#3.2.3]
 @(private)
 block_begin :: proc "contextless" (d: ^Decoder) {
 	if d.is_last {
@@ -342,7 +344,7 @@ block_begin :: proc "contextless" (d: ^Decoder) {
 	}
 }
 
-// Copies a stored block, until `written` reaches `end`. RFC 1951, 3.2.4
+// Copies a stored block, until `written` reaches `end`. [spec:rfc-1951#3.2.4]
 @(private)
 stored_read :: proc "contextless" (d: ^Decoder, end: int) {
 	for d.left > 0 && d.written < end && d.error == .None {
@@ -372,7 +374,7 @@ stored_read :: proc "contextless" (d: ^Decoder, end: int) {
 	}
 }
 
-// RFC 1951, 3.2.6. Only the first call builds them: a malicious file can have millions of empty blocks.
+// [spec:rfc-1951#3.2.6]. Only the first call builds them: a malicious file can have millions of empty blocks.
 @(private)
 fixed_codes_build :: proc "contextless" () {
 	if g_fixed_literals.count[8] != 0 {
@@ -387,7 +389,7 @@ fixed_codes_build :: proc "contextless" () {
 	huffman_build(&g_fixed_distances, lengths[:DISTANCES])
 }
 
-// Reads the two codes at the start of a block with dynamic codes. RFC 1951, 3.2.7
+// Reads the two codes at the start of a block with dynamic codes. [spec:rfc-1951#3.2.7]
 @(private)
 codes_read :: proc "contextless" (d: ^Decoder) {
 	literals := int(bits_read(d, 5)) + 257
@@ -454,7 +456,7 @@ DISTANCE_EXTRA := [30]u8{
 	9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
 }
 
-// Decodes a block with Huffman codes, until its end or until `written` reaches `end`. RFC 1951, 3.2.5
+// Decodes a block with Huffman codes, until its end or until `written` reaches `end`. [spec:rfc-1951#3.2.5]
 @(private)
 coded_read :: proc "contextless" (d: ^Decoder, end: int) {
 	literals := &g_fixed_literals if d.is_fixed else &d.literals

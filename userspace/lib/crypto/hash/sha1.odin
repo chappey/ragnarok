@@ -3,6 +3,7 @@
 SHA-1, and HMAC, HKDF, PBKDF2 and the PRF of 802.11 over it. Collisions of SHA-1 are known, so it is only for formats and protocols
 that prescribe it: Wi-Fi keys, git, the WebSocket handshake, and WebCrypto. Services 11.3
 */
+// [doc:services/11#11]
 package lib_crypto_hash
 
 import "base:intrinsics"
@@ -18,7 +19,7 @@ Sha1 :: struct {
 }
 
 sha1_begin :: proc "contextless" (h: ^Sha1) {
-	h^ = {state = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0}} // FIPS 180-4, 5.3.1
+	h^ = {state = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0}} // [spec:fips-180-4#5.3.1]
 }
 
 sha1_add :: proc "contextless" (h: ^Sha1, data: []u8) {
@@ -41,7 +42,7 @@ sha1_add :: proc "contextless" (h: ^Sha1, data: []u8) {
 
 // Wipes the state.
 sha1_end :: proc "contextless" (h: ^Sha1) -> (digest: [SHA1_BYTES]u8) {
-	// FIPS 180-4, 5.1.1: a one, zeroes, and the length in bits at the end of a block
+	// [spec:fips-180-4#5.1.1]: a one, zeroes, and the length in bits at the end of a block
 	bits := h.length * 8
 	at := int(h.length % size_of(h.block))
 	h.block[at] = 0x80
@@ -61,7 +62,7 @@ sha1_end :: proc "contextless" (h: ^Sha1) -> (digest: [SHA1_BYTES]u8) {
 	return
 }
 
-// FIPS 180-4, 6.1.2, with the schedule in the 16 words that are still needed
+// [spec:fips-180-4#6.1.2], with the schedule in the 16 words that are still needed
 @(private = "file")
 sha1_block :: proc "contextless" (state: ^[5]u32, block: [^]u8) {
 	w: [16]u32
@@ -99,7 +100,7 @@ Hmac_Sha1 :: struct {
 	inner, outer: Sha1,
 }
 
-// RFC 2104, section 2: a key longer than a block is hashed first.
+// [spec:rfc-2104#2]: a key longer than a block is hashed first.
 hmac_sha1_begin :: proc "contextless" (m: ^Hmac_Sha1, key: []u8) {
 	pad: [64]u8
 	defer secret.wipe(&pad)
@@ -143,7 +144,8 @@ hmac_sha1 :: proc "contextless" (key, data: []u8) -> [SHA1_BYTES]u8 {
 	}
 }
 
-// RFC 5869, section 2.3, with HMAC-SHA1. `key` is what hmac_sha1(salt, secret) gave. False if `out` is longer than 255 hashes.
+// [spec:rfc-5869#2.3], with HMAC-SHA1. `key` is what hmac_sha1(salt, secret) gave. False if `out` is longer than 255
+// hashes.
 hkdf_expand_sha1 :: proc "contextless" (key, info, out: []u8) -> bool {
 	if len(out) > 255 * SHA1_BYTES {
 		return false

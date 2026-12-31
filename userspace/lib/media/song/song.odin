@@ -7,6 +7,7 @@ Songs as trackers have them: patterns of notes on 16 tracks, an order in which t
   recording.odin  recordings as sounds, and those as text
   player.odin     from a song to frames
 */
+// [doc:services/88#88]
 package song
 
 import "lib:encoding/ini"

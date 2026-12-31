@@ -3,6 +3,7 @@
 Reads PDF files, ISO 32000-1:2008, whose section numbers are used all over this package. The caller owns the
 bytes of the file, which stay as they are, and one block of memory for all else. The file is hostile. Services 55
 */
+// [spec:iso-32000] [doc:services/55#55]
 package lib_pdf
 
 import "lib:draw"

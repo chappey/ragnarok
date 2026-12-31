@@ -10,6 +10,7 @@ https://pubs.opengroup.org/onlinepubs/9699919799/utilities/pax.html#tag_20_92_13
 	}
 	if g_reader.error != .None {} // then some entries are missing
 */
+// [doc:services/07#7]
 package tar
 
 import "lib:compress/zip"

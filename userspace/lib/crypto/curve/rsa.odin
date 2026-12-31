@@ -3,6 +3,7 @@
 Checking RSA signatures, PKCS #1 v1.5 and PSS, after RFC 8017. Nothing here is secret, so the time
 taken varies with the values. Services 13.2
 */
+// [spec:rfc-8017] [doc:services/13#13]
 package curve
 
 import "base:intrinsics"
@@ -12,7 +13,7 @@ RSA_BITS_LEAST :: 2048
 RSA_BITS_MOST  :: 4096
 RSA_BYTES_MOST :: RSA_BITS_MOST / 8
 
-// RFC 8017, 9.2, note 1: the DER of DigestInfo up to the digest itself
+// [spec:rfc-8017#9.2], note 1: the DER of DigestInfo up to the digest itself
 @(rodata)
 DIGEST_INFOS := [hash.Kind][19]u8 {
 	.Sha256 = {0x30, 0x31, 0x30, 0x0D, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20},
@@ -25,6 +26,7 @@ Whether `signature` signs the digest `value` under the public key. Modulus and e
 big-endian, with or without leading zeroes. PSS is as TLS 1.3 has it: MGF1 over the same hash and
 a salt as long as the digest. RFC 8017, 8.1.2 and 8.2.2
 */
+// [spec:rfc-8017#8.1.2] [spec:rfc-8017#8.2.2]
 rsa_verify :: proc "contextless" (modulus, exponent: []u8, digest: hash.Kind, value, signature: []u8, pss: bool) -> bool {
 	digits, power := bytes_trim(modulus), bytes_trim(exponent)
 	k := len(digits)
@@ -47,7 +49,7 @@ rsa_verify :: proc "contextless" (modulus, exponent: []u8, digest: hash.Kind, va
 	return pkcs1_check(em[:k], digest, value)
 }
 
-// em = signature^e mod n, false if the signature is not below n. RFC 8017, 5.2.2
+// em = signature^e mod n, false if the signature is not below n. [spec:rfc-8017#5.2.2]
 rsa_public :: proc "contextless" (em, modulus: []u8, e: []u64, signature: []u8) -> bool {
 	count := (len(modulus) + 7) / 8
 	n, s, rr, base, result: Limbs
@@ -70,6 +72,7 @@ rsa_public :: proc "contextless" (em, modulus: []u8, e: []u64, signature: []u8) 
 Builds the one block a good signature can give and compares all of it: the padding of the signature
 is never parsed. RFC 8017, 8.2.2 and 9.2
 */
+// [spec:rfc-8017#8.2.2] [spec:rfc-8017#9.2]
 pkcs1_check :: proc "contextless" (em: []u8, digest: hash.Kind, value: []u8) -> bool {
 	info := DIGEST_INFOS[digest][:]
 	// 00 01 FF .. FF 00, then the DigestInfo
@@ -84,7 +87,7 @@ pkcs1_check :: proc "contextless" (em: []u8, digest: hash.Kind, value: []u8) -> 
 	return string(em) == string(want[:len(em)])
 }
 
-// EMSA-PSS-VERIFY with a salt as long as the digest. Unmasks `em` in place. RFC 8017, 9.1.2
+// EMSA-PSS-VERIFY with a salt as long as the digest. Unmasks `em` in place. [spec:rfc-8017#9.1.2]
 pss_check :: proc "contextless" (em: []u8, bits: int, digest: hash.Kind, value: []u8) -> bool {
 	em := em
 	// The encoded message has `bits` bits, one byte less than the modulus if that is 8i + 1 bits.
@@ -105,7 +108,7 @@ pss_check :: proc "contextless" (em: []u8, bits: int, digest: hash.Kind, value: 
 		return false
 	}
 
-	// MGF1, RFC 8017, B.2.1: db ^= Hash(h || 0) || Hash(h || 1) || ...
+	// MGF1, [spec:rfc-8017#B.2.1]: db ^= Hash(h || 0) || Hash(h || 1) || ...
 	for at := 0; at < len(db); at += size {
 		counter := u32(at / size)
 		c := [4]u8{u8(counter >> 24), u8(counter >> 16), u8(counter >> 8), u8(counter)}

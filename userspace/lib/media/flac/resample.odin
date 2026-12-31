@@ -157,7 +157,7 @@ Side :: enum u8 {
 	Right_Back,
 }
 
-// What goes where. RFC 9639, 9.1.3, and the same order in WAVE files
+// What goes where. [spec:rfc-9639#9.1.3], and the same order in WAVE files
 @(private, rodata)
 g_sides := [CHANNELS_MOST][CHANNELS_MOST]Side {
 	{0 = .Both},

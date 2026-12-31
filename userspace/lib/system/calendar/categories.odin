@@ -9,6 +9,7 @@ Categories are words like `#work` in the titles, as in notes, so the file needs 
 the same meaning as before. A name has its color from its letters, so that stays when other events come and go; only
 if two would have the same one, the later name takes the next that is free. Services 41.1
 */
+// [doc:services/41#41]
 
 CATEGORIES_MOST      :: 32 // our choice. Events of others have none
 CATEGORY_BYTES_MOST  :: 32

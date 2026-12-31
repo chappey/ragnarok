@@ -11,6 +11,7 @@ The shapes, groups, gradients, patterns, <use>, <symbol>, clips, filters and tex
 attributes, in style="" or from a <style> with simple selectors. Left out, and not drawn: pictures, markers, masks of
 several shapes, text on paths, scripts and whatever moves. The opacity of a group counts for each shape in it by itself.
 */
+// [doc:services/69#69]
 package svg
 
 import "lib:draw"
