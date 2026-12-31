@@ -418,6 +418,45 @@ get_from :: proc "contextless" (vm: ^VM, from: ^Object, key, this: Value) -> (va
 	return UNDEFINED, true
 }
 
+/*
+`get` for a key that the object's own table does not have, as with most methods and getters: those are in its class. `hint` is
+where the key was in the table that had it the last time. Whatever is special about an object is left to `get`.
+*/
+@(private)
+get_above :: proc "contextless" (vm: ^VM, from: ^Object, key: Value, hint: ^u32) -> (value: Value, ok: bool) {
+	#partial switch from.kind {
+	case .Object, .Error:
+	case .Host: // What is above it hides its names, or it has none.
+		if class := (^Host)(from).class; class != nil && class.find != nil && (!class.names_behind || is_int(key)) {
+			return get_from(vm, from, key, object_value(from))
+		}
+	case:
+		return get_from(vm, from, key, object_value(from))
+	}
+	for o := from.proto; o != nil && o.kind == .Object; o = o.proto {
+		burn(vm, 1) or_return
+		t := &o.table
+		at := hint^
+		if at >= t.count || t.entries[at].key != key {
+			entry := table_find(t, key)
+			if entry == nil {
+				continue
+			}
+			at = u32((uintptr(entry) - uintptr(t.entries)) / size_of(Entry))
+			hint^ = at
+		}
+		entry := &t.entries[at]
+		if .Lazy in entry.flags {
+			break
+		}
+		if .Accessor in entry.flags {
+			return accessor_get(vm, entry.value, object_value(from))
+		}
+		return keep(vm, entry.value), true
+	}
+	return get_from(vm, from, key, object_value(from))
+}
+
 @(private="file")
 accessor_get :: proc "contextless" (vm: ^VM, accessor, this: Value) -> (value: Value, ok: bool) {
 	getter := (^Accessor)(as_pointer(accessor)).get
@@ -435,6 +474,10 @@ get_index :: proc "contextless" (vm: ^VM, from: Value, #any_int index: int) -> (
 	if is_array(from) {
 		if a := (^Array)(as_object(from)); index < int(a.count) && a.items[index] != HOLE {
 			return keep(vm, a.items[index]), true
+		}
+	} else if is_object(from) && as_object(from).kind == .View && !is_big_item((^View)(as_object(from)).item) {
+		if item, has := view_load(vm, (^View)(as_object(from)), index); has {
+			return item, true
 		}
 	}
 	key := index_key(vm, index) or_return

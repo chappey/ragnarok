@@ -609,6 +609,13 @@ put_part :: proc "contextless" (b: ^Builder, s: ^String, from, to: int) {
 	}
 }
 
+// Only ASCII, all of it at once
+@(private)
+put_narrow :: proc "contextless" (b: ^Builder, text: string) {
+	s := String{data = raw_data(text), length = u32(len(text))}
+	put_string(b, &s)
+}
+
 // In UTF-8
 @(private)
 put_text :: proc "contextless" (b: ^Builder, text: string, halves := false) {

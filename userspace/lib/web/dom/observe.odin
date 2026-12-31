@@ -320,7 +320,7 @@ nodes_static :: proc "contextless" (d: ^Dom, ends: [2]Id) -> (v: Value, ok: bool
 // A NodeList that stays as it is
 @(private)
 list_static :: proc "contextless" (d: ^Dom, list: ^js.Array) -> (v: Value, ok: bool) {
-	h := record_new(d, .Node_List, .List, &LIST_CLASS, js.UNDEFINED, js.int_value(i32(List.Static)), js.object_value(list)) or_return
+	h := record_new(d, .Node_List, .List, &STATIC_CLASS, js.UNDEFINED, js.int_value(i32(List.Static)), js.object_value(list)) or_return
 	return js.object_value(h), true
 }
 

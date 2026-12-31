@@ -32,6 +32,9 @@ Host_Class :: struct {
 	// A name that the object has from above, such as a method, hides that of `find`. As Web IDL has it without
 	// LegacyOverrideBuiltIns: https://webidl.spec.whatwg.org/#dfn-named-property-visibility
 	names_behind: bool,
+	// For an object that has the items of an array under its numbers: that array, so that whoever reads one item after the
+	// other need not ask `find` for each. `find` has to say the same.
+	items:        proc "contextless" (h: ^Host) -> ^Array,
 }
 
 #assert(size_of(Host) == 64) // what it was before there were classes
@@ -105,6 +108,17 @@ host_find :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Fou
 		return
 	}
 	return {keep(vm, value), flags & PLAIN, nil}, true
+}
+
+// The item at an index of an object that has `items`. HOLE if there is none, or if it has to be looked up like any property.
+@(private)
+host_item :: #force_inline proc "contextless" (o: ^Object, index: int) -> Value {
+	class := (^Host)(o).class
+	if class == nil || class.items == nil {
+		return HOLE
+	}
+	a := class.items((^Host)(o))
+	return a.items[index] if index >= 0 && index < int(a.count) else HOLE
 }
 
 @(private)

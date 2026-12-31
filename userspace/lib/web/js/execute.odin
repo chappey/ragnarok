@@ -1114,7 +1114,7 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 				case .Get_Property, .Get_Method:
 					at := below(sp, 1)
 					from, key, value := at[0], constants[operand], UNDEFINED
-					found := false
+					found, is_above := false, false
 					if is_object(from) {
 						t := &as_object(from).table
 						hint := insts[pc]
@@ -1123,17 +1123,23 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 								hint = u32((uintptr(entry) - uintptr(t.entries)) / size_of(Entry))
 								insts[pc] = hint
 							} else {
-								hint = max(u32)
+								is_above = true
 							}
 						}
-						if hint != max(u32) && .Accessor not_in t.entries[hint].flags {
+						if !is_above && .Accessor not_in t.entries[hint].flags {
 							value, found = t.entries[hint].value, true
 						}
 					}
 					pc += 1
 					if !found {
 						vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
-						v, ok := get(vm, from, key)
+						v: Value
+						ok: bool
+						if is_above {
+							v, ok = get_above(vm, as_object(from), key, &insts[pc - 1])
+						} else {
+							v, ok = get(vm, from, key)
+						}
 						if !ok || vm.error != .None {
 							break failed
 						}
@@ -1185,6 +1191,8 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 							if item, has := view_load(vm, (^View)(as_object(from)), int(as_int(at[1]))); has {
 								value = item
 							}
+						} else if a.kind == .Host {
+							value = host_item(a, int(as_int(at[1])))
 						}
 					}
 					if value == HOLE {

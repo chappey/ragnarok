@@ -450,6 +450,10 @@ item_at :: proc "contextless" (vm: ^VM, o: ^Object, index: int) -> (v: Value, ha
 		if a := (^Array)(o); index < int(a.count) && a.items[index] != HOLE {
 			return keep(vm, a.items[index]), true, true
 		}
+	} else if o.kind == .Host {
+		if item := host_item(o, index); item != HOLE {
+			return keep(vm, item), true, true
+		}
 	}
 	key := index_key(vm, index) or_return
 	if !has_key(vm, o, key) {
@@ -800,7 +804,10 @@ joined :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_locale: bo
 			put_string(&b, separator)
 		}
 		v := get_index(vm, object_value(o), i) or_return
-		if !is_nullish(v) {
+		if is_int(v) && !is_locale { // without a string for each, of which a long array of numbers would make as many
+			buffer: [NUMBER_TEXT]u8
+			put_narrow(&b, integer_text(buffer[:], i64(as_int(v))))
+		} else if !is_nullish(v) {
 			if is_locale {
 				key := key_of(vm, "toLocaleString") or_return
 				method := get(vm, v, key) or_return

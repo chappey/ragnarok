@@ -39,6 +39,15 @@ L_ROOT, L_KIND, L_WHAT, L_VERSION, L_LENGTH, L_INDEX, L_NODE :: 0, 1, 2, 3, 4, 5
 @(private)
 LIST_CLASS := js.Host_Class{find = list_find, keys = list_keys, trace = record_trace, names_behind = true}
 
+// Of one that is .Static
+@(private)
+STATIC_CLASS := js.Host_Class{find = list_find, keys = list_keys, trace = record_trace, names_behind = true, items = static_items}
+
+@(private)
+static_items :: proc "contextless" (h: ^js.Host) -> ^js.Array {
+	return (^js.Array)(js.as_object(slot(h, L_WHAT)^))
+}
+
 // A list that goes with the tree. `what` is a name to look for.
 @(private)
 list_of :: proc "contextless" (d: ^Dom, root: Value, kind: List, what := js.UNDEFINED) -> (v: Value, ok: bool) {
@@ -51,7 +60,7 @@ list_of :: proc "contextless" (d: ^Dom, root: Value, kind: List, what := js.UNDE
 	is_nodes := kind == .Kids || kind == .Name || kind == .Static || kind == .Labels
 	id, _ := node_in(d, root)
 	is_options := kind == .Options && doc(d).nodes[id].tag == .Select
-	h := record_new(d, .Options_Collection if is_options else .Node_List if is_nodes else .Html_Collection, .List, &OPTIONS_CLASS if is_options else &LIST_CLASS, root, js.int_value(i32(kind)), what, js.UNDEFINED, js.UNDEFINED,
+	h := record_new(d, .Options_Collection if is_options else .Node_List if is_nodes else .Html_Collection, .List, &OPTIONS_CLASS if is_options else &STATIC_CLASS if kind == .Static else &LIST_CLASS, root, js.int_value(i32(kind)), what, js.UNDEFINED, js.UNDEFINED,
 		js.UNDEFINED, js.UNDEFINED) or_return
 	if what == js.UNDEFINED {
 		kin_note(d, of_, KIN_LIST + u32(kind), h)
@@ -530,7 +539,7 @@ ask :: proc "contextless" (vm: ^VM, this: Value, args: []Value, how: Ask) -> (re
 	case .Matches: return js.bool_value(found != 0), true
 	case .All:
 	}
-	h := record_new(d, .Node_List, .List, &LIST_CLASS, js.UNDEFINED, js.int_value(i32(List.Static)), js.object_value(list)) or_return
+	h := record_new(d, .Node_List, .List, &STATIC_CLASS, js.UNDEFINED, js.int_value(i32(List.Static)), js.object_value(list)) or_return
 	return js.object_value(h), true
 }
 
