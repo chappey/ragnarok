@@ -146,13 +146,13 @@ plan_close :: proc "contextless" (l: ^Layout, p: ^Plan) {
 }
 
 // Whether the columns of a subgrid are the rows of the grid around it, as one of them has vertical writing. That is all
-// that counts of it: a grid that is vertical as a whole is laid out like any other, as its text is.
+// that counts of it: a grid that is vertical as a whole is laid out like any other, as its text is, but for those of is_aside_grid.
 // https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows
 @(private)
 is_turned :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	b := &l.boxes[box]
 	if b.kind != .Grid || l.boxes[b.parent].kind != .Grid {
-		return false
+		return b.kind == .Grid && b.turned
 	}
 	s := style(l, box)
 	rare := css.rare_of(l.c, s)
@@ -161,6 +161,32 @@ is_turned :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	}
 	crosses := (s.word[.Writing_Mode] == .Horizontal_Tb) != (style(l, b.parent).word[.Writing_Mode] == .Horizontal_Tb)
 	return crosses != is_turned(l, b.parent)
+}
+
+// Whether the columns of a vertical grid are its rows here. Our choice, as is_aside for blocks: only if the grid and all in it have a
+// size of their own. It is asked once, for Box.turned.
+@(private = "file")
+is_aside_grid :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	b, s := &l.boxes[box], style(l, box)
+	if !is_upright(s) || !is_sized(l, box) || l.boxes[b.parent].kind == .Grid || is_upright(style(l, b.parent)) || contains(l, b) != .None {
+		return false
+	}
+	if lanes, _ := lanes_is(l, box); lanes || b.first == 0 {
+		return false
+	}
+	for child := b.first; child != 0; child = l.boxes[child].next {
+		k := &l.boxes[child]
+		if k.kind == .Lines && !k.solid {
+			continue
+		}
+		if k.out || k.kind == .Lines || !is_sized(l, child) {
+			return false
+		}
+		if rare := css.rare_of(l.c, style(l, child)); k.kind == .Grid && (css.is_subgrid(l.c, rare.columns) || css.is_subgrid(l.c, rare.rows)) {
+			return false
+		}
+	}
+	return true
 }
 
 // Which of the properties are for an axis: those of the columns (0) or of the rows (1)
@@ -213,7 +239,16 @@ gap_of :: proc "contextless" (l: ^Layout, p: ^Plan, box: u32, which: int) -> f32
 // Whether the first column of a grid is at its right. https://www.w3.org/TR/css-grid-1/#grid-concepts
 @(private)
 columns_back :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	if l.boxes[box].kind == .Grid && l.boxes[box].turned {
+		return begins_behind(style(l, box), true)
+	}
 	return from_right(style(l, box)) && !is_turned(l, box)
+}
+
+// Whether the first row is at its bottom, as columns are where text runs up. See is_aside_grid.
+@(private)
+rows_back :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	return l.boxes[box].turned && begins_behind(style(l, box), false)
 }
 
 // Whether a subgrid counts its tracks the other way than the grid around it.
@@ -1462,6 +1497,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	}
 	room := b.w - across(b.pad)
 	inside := max(known - upright(b.pad), 0) if is_known else f32(-1)
+	b.turned = is_aside_grid(l, box)
 	p: Plan
 	plan_open(l, &p, box, room, inside) or_return
 	defer plan_close(l, &p)
@@ -1648,6 +1684,11 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	for item := first; item != 0 && back; item = item_next(l, l.boxes[item].next) { // from here on x is from the left
 		turn_over(&l.boxes[item], b.pad[.Left], room)
 	}
+	if rows_back(l, box) {
+		for item := first; item != 0; item = item_next(l, l.boxes[item].next) {
+			turn_under(&l.boxes[item], b.pad[.Top], inside)
+		}
+	}
 	b.h = known if is_known else bottom + upright(b.pad)
 	if gives {
 		b.h = max(b.h, (tracks_sum(rows, rows.tracks[:rows.count]) if !contained else natural) + upright(b.pad))
@@ -1785,13 +1826,18 @@ side_word :: proc "contextless" (word: css.Word, back: bool) -> css.Word {
 @(private)
 justify_of :: proc "contextless" (l: ^Layout, box, item: u32) -> css.Word {
 	word, back := item_word(l, box, item, axis_name(l, box, 0)), l.boxes[box].kind == .Grid && columns_back(l, box)
-	if s := style(l, item); back && !(from_right(s) && s.word[.Writing_Mode] == .Horizontal_Tb) {
-		#partial switch word { // where the item itself begins: https://www.w3.org/TR/css-align-3/#valdef-self-position-self-start
-		case .Self_Start: word = .End
-		case .Self_End:   word = .Start
-		}
+	return flow_word(l, box, 0, side_word(self_word(l, box, item, 0, word), back))
+}
+
+// What is said of where the item of a grid itself begins, as the start and the end of the grid.
+// https://www.w3.org/TR/css-align-3/#valdef-self-position-self-start
+@(private)
+self_word :: proc "contextless" (l: ^Layout, box, item: u32, which: int, word: css.Word) -> css.Word {
+	if l.boxes[box].kind != .Grid || word != .Self_Start && word != .Self_End {
+		return word
 	}
-	return flow_word(l, box, 0, side_word(word, back))
+	back := columns_back(l, box) if which == 0 else rows_back(l, box)
+	return .Start if (begins_behind(style(l, item), which == 0) == back) == (word == .Self_Start) else .End
 }
 
 // How an item stands: in the direction of the lines (0) or across it (1)

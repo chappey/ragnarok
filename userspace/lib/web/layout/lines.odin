@@ -138,9 +138,56 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 	begun := false // there is something in the line
 	own := style(l, box)
 	number := l.boxes[box].item
-	for ; number != 0; number = l.items[number].next {
+	noted := l.boxes[box].noted
+	gone: f32 // of `spaces`: what is gone at the end of a base
+	for at := number; at != 0 && noted; at = l.items[at].next { // before `pens` is used for this line
+		if item := &l.items[at]; item.kind == .Atom || item.kind == .Float {
+			if !l.boxes[item.box].sized {
+				edges_make(l, item.box, 0)
+			}
+			widths_find(l, item.box)
+		}
+	}
+	p := &l.pens
+	if noted {
+		pens_clear(p)
+	}
+	for ; number != 0 || noted && p.depth > 0; number = l.items[number].next {
 		item := &l.items[number]
 		s := &l.c.styles[item.style]
+		if noted { // as in lines_lay
+			for p.depth > 0 && !is_part_in(l, item.part, p.notes[p.depth - 1].head) {
+				p.depth -= 1
+				note := p.notes[p.depth]
+				fit := note_fit(l, p, note.head, number, note.x, line - note.x, l.boxes[box].turned)
+				line, word = note.x + fit.before + fit.after, note.word + fit.before + fit.after
+				spaces, held = 0, 0
+				note_leave(p, fit)
+				begun &&= !p.bare
+				if p.owes && p.depth == 0 && !is_noted_next(l, number, 0) {
+					least = max(least, word)
+					word, p.owes = 0, false
+				}
+			}
+			if number == 0 {
+				break
+			}
+			for p.depth < len(p.notes) {
+				note := note_of(l, item.part, p.notes[p.depth - 1].head if p.depth > 0 else 0)
+				if note == 0 {
+					break
+				}
+				if from, _, _, ok := base_place(l, p, note, line); !ok || spaces == 0 || line + spaces - gone < from - 0.01 {
+					gone = 0
+				}
+				line += spaces - gone
+				word += max(held - gone, 0)
+				spaces, held, gone = 0, 0, 0
+				note_begin(p, note, line, word, !begun)
+			}
+		}
+		noting := noted && p.depth > 0
+		began := line + spaces
 		switch item.kind {
 		case .Text:
 			w := wrap_of(s)
@@ -153,7 +200,7 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 				solid, end, breaks, ends := word_next(item.text, at, w)
 				wide := wide_of(l, own, s, item.text[at:solid], line + spaces) - hung_wide(l, box, s, item, at, solid, end)
 				if solid > at {
-					if w.all || (w.breaks && s.word[.Overflow_Wrap] == .Anywhere) {
+					if !noting && (w.all || (w.breaks && s.word[.Overflow_Wrap] == .Anywhere)) {
 						first := at
 						if is_east(char_next(item.text, &first)) {
 							least = max(least, l.measure(l.user_ptr, s, item.text[at:first]))
@@ -174,15 +221,23 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 					} else {
 						spaces += blank
 						held += blank
+						gone = l.measure(l.user_ptr, s, " ") if item.text[stop - 1] == ' ' else 0
 					}
 				}
-				if ends || breaks && !(solid == len(item.text) && is_held_behind(l, item, w)) {
-					least = max(least, word)
-					word, held = 0, 0
+				if (ends || breaks && !(solid == len(item.text) && is_held_behind(l, item, w))) && !noting {
+					if noted && !ends && end == len(item.text) && is_noted_next(l, item.next, 0) {
+						p.owes = true
+					} else {
+						least = max(least, word)
+						word, held = 0, 0
+					}
 				}
-				if ends {
+				if ends && !noting {
 					most = max(most, line)
-					line, spaces, begun = 0, 0, false
+					line, spaces, begun, began = 0, 0, false, 0
+					if noted {
+						pens_clear(p)
+					}
 				}
 				at = end
 			}
@@ -202,7 +257,7 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 			above := style(l, box)
 			line += spaces + b.most + extra
 			spaces = 0
-			if white := above.word[.White_Space]; white == .Nowrap || white == .Pre {
+			if white := above.word[.White_Space]; white == .Nowrap || white == .Pre || noting {
 				word += held + b.least + extra
 			} else {
 				least = max(least, word, b.least + extra)
@@ -219,13 +274,25 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 			least = max(least, b.least + across(b.margin))
 			floated += b.most + across(b.margin)
 		case .Break:
+			if noting {
+				break
+			}
 			least = max(least, word)
 			most = max(most, line)
-			word, line, spaces, held, begun = 0, 0, 0, 0, false
+			word, line, spaces, held, begun, began = 0, 0, 0, 0, false, 0
+			if noted {
+				pens_clear(p)
+			}
 		case .Chance:
+			if noting {
+				break
+			}
 			least = max(least, word)
 			word, held = 0, 0
 		case .Out:
+		}
+		if noted {
+			pens_grow(l, p, item, began, line + spaces)
 		}
 	}
 	if indent := indent_of(l, box, 0); indent > 0 {
@@ -270,7 +337,8 @@ Line :: struct {
 	using reach: Reach,
 	apart:   [APART_MOST]Apart,
 	apart_count: int,
-	bare:    bool, // all in it so far is an annotation without a base
+	began:   f32, // where the pen was before the item that it is at
+	using pens: ^Pens, // those of Layout
 }
 
 // How far something goes up and down from a baseline
@@ -382,7 +450,7 @@ raised :: proc "contextless" (l: ^Layout, line: ^Line, box, above: u32) -> (up: 
 		case .Super: up += outer.size / 3
 		case .Baseline:
 			v := s.length[.Vertical_Shift]
-			up += v.px + f32(v.part) * css.line_of(s) / 10000 + annotation_raised(l, at, s, outer)
+			up += v.px + f32(v.part) * css.line_of(s) / 10000
 		case .Middle:
 			own := half_leading(l, s)
 			up += outer.size / 4 - (own.ascent - own.descent) / 2
@@ -396,25 +464,6 @@ raised :: proc "contextless" (l: ^Layout, line: ^Line, box, above: u32) -> (up: 
 		}
 	}
 	return
-}
-
-// How far up a ruby annotation stands. It stays in the line, behind what it is for, but its letters end where those of that do, above or
-// below. The element around it says which. https://www.w3.org/TR/css-ruby-1/#rubypos
-@(private = "file")
-annotation_raised :: proc "contextless" (l: ^Layout, item: u32, s, outer: ^css.Style) -> f32 {
-	node := &l.d.nodes[l.items[item].node]
-	side := outer.word[.Ruby_Position]
-	#partial switch node.tag {
-	case .Rt:
-		if l.d.nodes[node.parent].tag != .Ruby { // else it is where the <rtc> is
-			return 0
-		}
-	case .Rtc: side = s.word[.Ruby_Position]
-	case: return 0
-	}
-	ascent, descent := l.metrics(l.user_ptr, s)
-	outer_ascent, outer_descent := l.metrics(l.user_ptr, outer)
-	return descent - outer_descent if side == .Under else outer_ascent - ascent
 }
 
 @(private)
@@ -518,7 +567,7 @@ open_draw :: proc "contextless" (l: ^Layout, box, number: u32, line: ^Line, arou
 	bottom := length(s.length[.Padding_Bottom], around) + s.length[.Border_Bottom_Width].px
 	item.frag = frag_add(l, {
 		kind = .Back, node = item.node, style = item.style, x = line.x, y = up + ascent + top, w = -1,
-		h = ascent + descent + top + bottom, ends = {.Left} if begins else {}, apart = apart, level = item.level, gap = 255, above = number,
+		h = ascent + descent + top + bottom, ends = {.Left} if begins else {}, apart = apart, level = item.level, gap = 255, above = number, part = item.part,
 	})
 }
 
@@ -538,28 +587,6 @@ chain_draw :: proc "contextless" (l: ^Layout, box, above: u32, line: ^Line, arou
 
 @(private)
 STEPS_MOST :: 4_000_000 // our choice: words and more in one box
-
-// Whether a text is a ruby annotation with nothing that it stands over. We leave those in the line, but the line still begins behind
-// one, so it cannot be broken there. https://www.w3.org/TR/css-ruby-1/#line-breaks
-@(private)
-is_baseless :: proc "contextless" (l: ^Layout, item: ^Item) -> bool {
-	d := l.d
-	id := l.items[item.above].node if item.above != 0 else 0
-	if id == 0 || d.nodes[id].tag != .Rt || d.nodes[d.nodes[id].parent].tag != .Ruby {
-		return false
-	}
-	for at := d.nodes[d.nodes[id].parent].first; at != 0 && at != id; at = d.nodes[at].next {
-		if d.nodes[at].kind != .Text {
-			return false
-		}
-		for c in transmute([]u8)html.text_of(d, d.nodes[at].text) {
-			if !html.is_space(c) {
-				return false
-			}
-		}
-	}
-	return true
-}
 
 // Lays out the lines of a box, whose corner is at `x` and f.y in the flow.
 @(private)
@@ -581,7 +608,8 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	b.frag_first = u32(l.frag_count)
 	strut := half_leading(l, own)
 	least_height := max(strut.ascent + strut.descent, 1)
-	line := Line{first = l.frag_count, reach = REACH_NONE}
+	line := Line{first = l.frag_count, reach = REACH_NONE, pens = &l.pens}
+	pens_clear(line.pens)
 	line_begin(l, f, &line, x, around, top, least_height)
 	line.x = indent_of(l, box, around)
 	line.indent = line.x
@@ -601,19 +629,71 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		line.first = l.frag_count
 		line_begin(l, f, line, x, around, top, least)
 		line.x, line.indent, line.blanks, line.filled = 0, 0, {}, false
-		line.reach, line.apart_count, line.bare = REACH_NONE, 0, false
+		line.reach, line.apart_count = REACH_NONE, 0
+		line.began = 0
+		pens_clear(line.pens)
 		chain_draw(l, box, above, line, around)
 		return false
 	}
-	loop: for number != 0 {
+	// An annotation is not broken. It gets its place when all of it is in the line.
+	room_of :: #force_inline proc "contextless" (line: ^Line) -> f32 {
+		return line.right - line.left if line.depth == 0 else 1e9
+	}
+	loop: for number != 0 || line.depth > 0 {
 		budget += 1
 		if budget > STEPS_MOST {
 			l.cut = true
 			break
 		}
 		item := &l.items[number]
+		if b.noted {
+			for line.depth > 0 && !is_part_in(l, item.part, line.notes[line.depth - 1].head) {
+				note := line.notes[line.depth - 1]
+				if line.gone_text != nil && line.gone_at >= note.x - 0.01 {
+					line.x -= line.gone
+				}
+				fit := note_fit(l, line.pens, note.head, number, note.x, line.x - note.x, b.turned)
+				if note.x + fit.before + fit.after > line.right - line.left + 0.01 && mark.item != 0 { // with its base
+					number, at, above = mark.item, mark.at, mark.above
+					mark_return(l, &line, &mark)
+					if finish(l, box, f, &line, &fits, x, around, top, least_height, number, at, above, false) {
+						break loop
+					}
+					mark = {}
+					continue loop
+				}
+				note_end(l, box, &line, fit, note.x, number)
+				if tall := max(line.ascent, strut.ascent) + max(line.descent, strut.descent); line.depth == 0 && tall > least_height + 0.01 && l.float_count > f.floats { // a float further down can be in its way
+					line_begin(l, f, &line, x, around, top, tall)
+				}
+				if line.owes && line.depth == 0 && !is_noted_next(l, number, 0) {
+					line.owes = false
+					if number != 0 {
+						new := mark_make(l, &line, number, 0, above, 0)
+						fits = new if has_room(&line, dots) else fits
+						mark_set(&mark, new, depth_of(l, above))
+					}
+				}
+			}
+			if number == 0 {
+				break
+			}
+			for line.depth < len(line.notes) {
+				note := note_of(l, item.part, line.notes[line.depth - 1].head if line.depth > 0 else 0)
+				if note == 0 {
+					break
+				}
+				if from, _, _, ok := base_place(l, line.pens, note, line.x); ok && line.gone_text != nil && line.gone_at >= from - 0.01 {
+					line.x -= line.gone
+					line.blanks = {}
+				}
+				note_begin(line.pens, note, line.x, 0, !line.filled)
+			}
+			line.began = line.x
+		}
+		noting := line.depth > 0
 		s := &l.c.styles[item.style]
-		room := line.right - line.left
+		room := room_of(&line)
 		switch item.kind {
 		case .Open:
 			left, margin_left := item_edges(l, item, around)
@@ -631,13 +711,16 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			line.filled |= right > 0 || margin_right != 0
 			if open := &l.items[above]; open.frag != 0 && open.frag >= u32(line.first) {
 				frag := &l.frags[open.frag]
-				frag.w = line.x - frag.x
+				frag.w = line.x - frag.x if frag.w < 0 else frag.w // or it is around annotations
 				frag.ends += {.Right}
 			}
 			line.x += margin_right
 			above = item.above
 		case .Text:
 			wrap := wrap_of(s)
+			if noting {
+				wrap.wraps, wrap.breaks, wrap.all = false, false, false
+			}
 			ascent, descent := l.metrics(l.user_ptr, s)
 			up, apart := raised(l, &line, box, item.above)
 			frag := u32(0)
@@ -648,14 +731,14 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 					l.cut = true
 					break loop
 				}
-				if !line.filled && !wrap.keeps && item.text[at] == ' ' { // at the start of a line
+				if (!line.filled || line.bare) && !wrap.keeps && item.text[at] == ' ' { // at the start of a line
 					at += 1
 					frag = 0
 					continue
 				}
 				solid, end, breaks, ends_line := word_next(item.text, at, wrap)
 				wide := wide_of(l, own, s, item.text[at:solid], line.left + line.x)
-				room = line.right - line.left
+				room = room_of(&line)
 				hung := hung_wide(l, box, s, item, at, solid, end)
 				if over := line.x + wide - room; hung == 0 && over > 0.01 && wrap.wraps {
 					hung = trimmed_wide(l, s, item.text[at:solid], over)
@@ -730,7 +813,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 					}
 					at = solid
 				} else if solid > at {
-					line.bare = (line.bare || !line.filled) && is_baseless(l, item)
+					line.bare = false
 					text_put(l, &line, own, &frag, item, at, solid, wide, ascent, descent, up, apart, s)
 					line.hung = hung
 				}
@@ -738,7 +821,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				if stop := before_break(item.text, end) if ends_line else end; stop > at {
 					blanks_put(l, &line, own, &frag, item, at, stop, wrap, b.turned, ascent, descent, up, apart, s)
 				}
-				if ends_line {
+				if ends_line && !noting {
 					line_grow(&line, s, ascent, descent, up, apart)
 					line.filled = true
 					at = end
@@ -752,6 +835,10 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				}
 				at = end
 				if breaks && !line.bare && !(solid == len(item.text) && is_held_behind(l, item, wrap)) {
+					if b.noted && at == len(item.text) && is_noted_next(l, item.next, 0) {
+						line.owes = true
+						continue
+					}
 					new := mark_make(l, &line, number, at, above, frag)
 					fits = new if has_room(&line, dots) else fits
 					outer := item.above
@@ -767,7 +854,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			k := &l.boxes[item.box]
 			wide := k.w + across(k.margin)
 			outer := &l.c.styles[l.items[item.above].style] if item.above != 0 else own
-			wraps := wrap_of(outer).wraps
+			wraps := wrap_of(outer).wraps && !noting
 			depth := depth_of(l, item.above)
 			if line.filled && line.x + wide > room + 0.01 && wraps {
 				if mark.item != 0 && mark.item != number && mark.depth < depth {
@@ -842,6 +929,9 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			}
 			wait(l, item.box)
 		case .Break:
+			if noting {
+				break
+			}
 			line.filled = true
 			ascent, descent := l.metrics(l.user_ptr, s)
 			line_grow(&line, s, ascent, descent, 0, 0)
@@ -856,9 +946,15 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				line_begin(l, f, &line, x, around, top, least_height)
 			}
 		case .Chance:
+			if noting {
+				break
+			}
 			new := mark_make(l, &line, item.next, 0, above, 0)
 			mark_set(&mark, new, depth_of(l, item.above))
 			fits = new if item.next != 0 && wrap_of(s).wraps && has_room(&line, dots) else fits
+		}
+		if b.noted {
+			pens_grow(l, line.pens, item, line.began, line.x)
 		}
 		number = l.items[number].next
 		at = 0
@@ -898,6 +994,9 @@ line_grow :: proc "contextless" (line: ^Line, s: ^css.Style, ascent, descent, up
 
 @(private)
 reach_grow :: proc "contextless" (line: ^Line, apart: u8, ascent, descent: f32) {
+	if line.depth > 0 { // see note_end
+		return
+	}
 	reach := &line.reach if apart == 0 else &line.apart[apart - 1].reach
 	reach^ = {max(reach.ascent, ascent), max(reach.descent, descent)}
 }
@@ -930,7 +1029,7 @@ frag_put :: proc "contextless" (l: ^Layout, line: ^Line, frag: ^u32, item: ^Item
 		frag^ = frag_add(l, {
 			kind = .Text, node = item.node, style = item.style, x = x, y = up + ascent, w = wide, h = ascent + descent,
 			ascent = ascent, text = item.text[first:to], apart = apart, level = item.level, above = item.above,
-			gap = item.gap if from == 0 else 255,
+			gap = item.gap if from == 0 else 255, part = item.part,
 		})
 	}
 }
@@ -980,7 +1079,7 @@ atom_put :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, number: u32, 
 	} else {
 		apart = ALONE
 	}
-	frag_add(l, {kind = .Picture, box = item.box, x = line.x, y = h - below, w = wide, h = h, ends = ends, apart = apart, level = item.level, gap = item.gap})
+	frag_add(l, {kind = .Picture, box = item.box, x = line.x, y = h - below, w = wide, h = h, ends = ends, apart = apart, level = item.level, gap = item.gap, part = item.part})
 }
 
 // The free space of a new line
@@ -1018,6 +1117,9 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 	}
 	if turned {
 		dots = line_order(l, box, line, dots)
+		if l.boxes[box].noted {
+			notes_order(l, box, line)
+		}
 	}
 	frags := l.frags[line.first:l.frag_count]
 	if !l.d.quirks || line.reach == REACH_NONE { // https://quirks.spec.whatwg.org/#the-line-height-calculation-quirk
@@ -1059,7 +1161,9 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 	baseline := line.y + line.ascent
 	for &frag in frags {
 		frag.top, frag.tall = line.y, height
-		blank_leave(&frag, line.gone_at, line.gone)
+		if frag.part == 0 || note_of(l, frag.part) == 0 { // an annotation can be over them
+			blank_leave(&frag, line.gone_at, line.gone)
+		}
 		frag.x += shift
 		switch frag.apart {
 		case 0: frag.y = baseline - frag.y

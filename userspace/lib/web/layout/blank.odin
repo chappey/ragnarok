@@ -193,7 +193,7 @@ gone_take :: proc "contextless" (l: ^Layout, line: ^Line) {
 		ascent, descent := l.metrics(l.user_ptr, &l.c.styles[item.style])
 		frag_add(l, {
 			kind = .Text, node = item.node, style = item.style, x = line.gone_at, y = line.gone_up + ascent, w = line.gone, h = ascent + descent,
-			ascent = ascent, text = string(([^]u8)(line.gone_text)[:1]), apart = line.gone_apart, level = item.level, above = item.above,
+			ascent = ascent, text = string(([^]u8)(line.gone_text)[:1]), apart = line.gone_apart, level = item.level, above = item.above, part = item.part,
 			gap = item.gap if line.gone_text == raw_data(item.text) else 255,
 		})
 	}

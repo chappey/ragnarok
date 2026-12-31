@@ -103,11 +103,12 @@ Words :: enum u8 {
 	Column_Rule_Break, Row_Rule_Break, Column_Rule_Seen, Row_Rule_Seen, Rule_Overlap, // see lib:web/layout/gaps.odin
 	Font_Caps, // font-variant-caps
 	Ruby_Position, // which side of a text its annotations are at
+	Ruby_Align, Ruby_Overhang, // see lib:web/layout/ruby.odin
 	Font_Kerning, // letters are never moved towards each other here
 	Synthesis_Weight, Synthesis_Style, Synthesis_Caps, Synthesis_Position, // none if a look that the font lacks is not made up
 }
 WORDS_INHERITED :: bit_set[Words; u128] {
-	.Font_Caps, .Ruby_Position, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
+	.Font_Caps, .Ruby_Position, .Ruby_Align, .Ruby_Overhang, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .Hanging_Punctuation, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
 }

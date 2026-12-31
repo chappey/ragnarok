@@ -337,6 +337,8 @@ KNOWN := [?]Known {
 	{"row-rule-style", Property(P_OTHERS + int(Others.Row_Rule_Style)), .None},
 	{"row-rule-visibility-items", Property(P_WORDS + int(Words.Row_Rule_Seen)), .None},
 	{"row-rule-width", Property(P_OTHERS + int(Others.Row_Rule_Width)), .None},
+	{"ruby-align", Property(P_WORDS + int(Words.Ruby_Align)), .None},
+	{"ruby-overhang", Property(P_WORDS + int(Words.Ruby_Overhang)), .None},
 	{"ruby-position", Property(P_WORDS + int(Words.Ruby_Position)), .None},
 	{"rule", 0, .Both_Rules},
 	{"rule-break", 0, .Both_Breaks},
@@ -540,6 +542,8 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		#partial switch w {
 		case .Normal, .Small_Caps, .All_Small_Caps, .Petite_Caps, .All_Petite_Caps, .Unicase, .Titling_Caps: return true
 		}
+	case .Ruby_Align: return w == .Start || w == .Center || w == .Space_Between || w == .Space_Around
+	case .Ruby_Overhang: return w == .Auto || w == .Spaces
 	case .Ruby_Position: return w == .Alternate || w == .Over || w == .Under || w == .Inter_Character
 	case .Font_Kerning: return w == .Auto || w == .None // `normal` would want it to be done
 	case .Synthesis_Weight, .Synthesis_Caps, .Synthesis_Position: return w == .Auto || w == .None

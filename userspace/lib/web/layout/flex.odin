@@ -943,7 +943,7 @@ aligned :: proc "contextless" (word: css.Word, spare: f32) -> css.Word {
 
 @(private)
 align_of :: proc "contextless" (l: ^Layout, box, item: u32) -> css.Word {
-	return flow_word(l, box, 1, item_word(l, box, item, axis_name(l, box, 1)))
+	return flow_word(l, box, 1, self_word(l, box, item, 1, item_word(l, box, item, axis_name(l, box, 1))))
 }
 
 // Where the first item begins, and what is added between two. Backwards, it is counted from the right.

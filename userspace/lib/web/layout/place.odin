@@ -165,10 +165,15 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 		dx, dy: f32
 		own: f32 // the baseline of its own text: what is in an element inside of it can be higher or lower
 		has_own := false
+		in_note := l.d.nodes[p.id].tag == .Rtc // else what is over the text of an element is not in its box
 		for p.frag < b.frag_count {
 			f := &l.frags[b.frag_first + p.frag]
 			p.steps += 1
-			if f.kind == .Back && f.box == 0 || f.kind == .Text && f.text == "" || !is_of(l, f.above, p) {
+			note := note_of(l, f.part) if f.part != 0 && !in_note else 0
+			for note != 0 && !(l.items[note].base != 0 && is_of(l, l.items[note].above, p)) { // or in one that is in it
+				note = note_of(l, f.part, note)
+			}
+			if f.kind == .Back && f.box == 0 || f.kind == .Text && f.text == "" || !is_of(l, f.above, p) || note != 0 {
 				p.frag += 1
 				continue
 			}

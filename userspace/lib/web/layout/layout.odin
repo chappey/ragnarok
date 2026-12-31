@@ -51,8 +51,9 @@ Box :: struct {
 	style:   u32,
 	kind:    Kind,
 	solid:   bool, // Lines: there is something in it to see
-	turned:  bool, // Lines: some of it can run from right to left, so each line is put in order: see bidi_make
+	turned:  bool, // Lines: some of it can run from right to left, so each line is put in order: see bidi_make. Grid: see is_aside_grid
 	from_right: bool, // Lines: they begin at the right
+	noted:   bool, // Lines: there are annotations in it, see ruby.odin
 	floats, out: bool, // it floats, or is positioned
 	follows: u32, // the box of its anchor, or 0, on the axes `along`: see anchor.odin
 	along:   [2]bool,
@@ -136,6 +137,11 @@ Item :: struct {
 	above: u32, // the Open around it
 	frag:  u32, // Open: what draws its box in this line, or 0
 	text:  string,
+	part:  u32, // of a ruby that it is in: the item that this begins with, or 0. That one has all that follows, see ruby.odin
+	base:  u32, // of an annotation: what it is for, or 0. Of a base: the first one of those beside it
+	outer: u32, // the part that the ruby is in, or 0
+	notes: bool, // it is an annotation
+	spans: bool, // and that is for all bases beside `base`
 }
 
 // A part of a line, from the corner of its Lines
@@ -149,6 +155,7 @@ Frag :: struct {
 	style: u32,
 	box:   u32,
 	above: u32, // the inline element that it is of, or 0
+	part:  u32, // as that of its item
 	x, y, w, h: f32, // y is the way up from the baseline until the line is done
 	ascent: f32,
 	top, tall: f32, // of the line, without what is because of the cuts between columns
@@ -286,9 +293,11 @@ Layout :: struct {
 	content_w: f32, // how wide the lines of the last flex container were, with its borders, if they stand beside each other
 	vague:    int, // heights so far that are a part of another one
 	spaced:   bool, // the text so far ends in a space
+	has_notes: bool, // there is an <rt> or an <rtc> in it
 	counters: css.Counters, // at the element that is being built
 	last_found: u32, // the box that box_of found the last time
 	group:    Group, // that is being shown
+	pens:     Pens, // of the line that is being filled or measured, see ruby.odin
 	letter:   u32, // the style of the element whose ::first-letter is in the next text, or 0
 	clamp:    Clamp, // of the flow that is being laid out, see clamp.odin
 	plan:     ^Plan, // of the grid around what is laid out, see grid.odin
@@ -438,6 +447,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.span, l.view, l.whole, l.cut_last = 0, 0, false, 0
 	l.c.style_count = l.c.made_count
 	l.cut, l.laid, l.laid_most = false, 0, 0
+	l.has_notes = false
 	l.frames[0] = {rect = {-1e7, -1e7, 2e7, 2e7}}
 	l.page_width, l.page_height = l.width, 0
 	top := top if top != 0 else l.d.html
@@ -456,6 +466,9 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	for box in 1 ..< u32(l.box_count) {
 		if l.boxes[box].kind == .Lines {
 			bidi_make(l, box)
+			if l.has_notes {
+				ruby_make(l, box)
+			}
 		}
 	}
 	anchors_note(l)
@@ -528,6 +541,12 @@ from_right :: css.from_right
 @(private)
 turn_over :: proc "contextless" (k: ^Box, edge, room: f32) {
 	k.x = 2 * edge + room + k.margin[.Left] - k.margin[.Right] - k.x - k.w
+}
+
+// The same from the top to the bottom
+@(private)
+turn_under :: proc "contextless" (k: ^Box, edge, room: f32) {
+	k.y = 2 * edge + room + k.margin[.Top] - k.margin[.Bottom] - k.y - k.h
 }
 
 @(private)

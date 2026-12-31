@@ -48,6 +48,9 @@ is_held :: proc "contextless" (before, c: rune, w: Wrap) -> bool {
 is_held_behind :: proc "contextless" (l: ^Layout, item: ^Item, w: Wrap) -> bool {
 	for number := item.next; number != 0; number = l.items[number].next {
 		next := &l.items[number]
+		if next.part != 0 && note_of(l, next.part) != note_of(l, item.part) { // it is over the text, and not behind it
+			continue
+		}
 		#partial switch next.kind {
 		case .Open, .Close: continue
 		case .Text:

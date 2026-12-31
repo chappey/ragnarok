@@ -697,7 +697,7 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 			case "last": // as we do for one that stands alone: https://www.w3.org/TR/css-align-3/#baseline-values
 				if pieces[1].d.word == .Baseline {
 					pieces = pieces[1:]
-					pieces[0].d.word = .Self_End
+					pieces[0].d.word = .End // the baselines are those of the container, wherever the item itself begins
 				}
 			}
 		}
@@ -724,6 +724,9 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 			property_ := of_word(.Overflow_Wrap) // https://www.w3.org/TR/css-text-3/#word-break-property
 			put(c, property_, {kind = .Word, word = .Anywhere})
 			return true
+		}
+		if d.kind == .Word && d.word == .None && property == of_word(.Ruby_Overhang) { // as it was called: https://drafts.csswg.org/css-ruby-1/#ruby-overhang
+			d.word = .Spaces
 		}
 		if d.kind != .Word || !word_fits(Words(at - P_WORDS), d.word) {
 			return false

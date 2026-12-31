@@ -131,6 +131,9 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 			number = above
 		}
 		parent := l.c.styles[number]
+		if is_ruby_blank(d, id, &parent) {
+			return false
+		}
 		text_add(l, b, id, html.text_of(d, n.text), &parent, number)
 		return false
 	}
@@ -179,6 +182,9 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 			item_add(l, b, {kind = .Open, node = id, style = n.user, above = from})
 			if b.last != 0 {
 				b.above = b.last
+			}
+			if n.tag == .Rt || n.tag == .Rtc { // a line of its own begins
+				l.has_notes, l.spaced = true, true
 			}
 			if s.before != 0 {
 				generated_add(l, b, s.before, id)
@@ -306,6 +312,9 @@ node_leave :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 	above := l.items[b.above].above
 	item_add(l, b, {kind = .Close, node = id, style = n.user, above = above})
 	b.above = above
+	if n.tag == .Rt || n.tag == .Rtc { // the one around goes on behind the base
+		l.spaced = false
+	}
 }
 
 // Where a part of a table goes, with tables and rows around it that nobody wrote.

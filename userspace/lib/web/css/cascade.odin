@@ -93,6 +93,8 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Margin_Trim: return .None
 	case .Font_Caps: return .Normal
 	case .Ruby_Position: return .Alternate
+	case .Ruby_Align: return .Space_Around
+	case .Ruby_Overhang: return .Auto
 	case .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position: return .Auto
 	}
 	return .None

@@ -210,14 +210,10 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 /*
 Whether the boxes in a block stand beside each other, as its lines would run down. https://www.w3.org/TR/css-writing-modes-4/#block-flow
 Our choice, as text never runs down here: only if there is none, nothing floats, and the block and all in it have a size of their own.
-Nor may a positioned box go by where it would have stood from left to right, as waiting_lay takes that for its left edge.
+So has a positioned box that goes by where it would have stood: see waiting_lay.
 */
 @(private)
 is_aside :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-	is_sized :: proc "contextless" (s: ^css.Style) -> bool {
-		w, h := s.length[.Width], s.length[.Height]
-		return w.kind == .Length && w.part == 0 && h.kind == .Length && h.part == 0
-	}
 	is_held :: proc "contextless" (l: ^Layout, s: ^css.Style) -> bool {
 		texts := &css.rare_of(l.c, s).anchored
 		for p in ([2]css.Lengths{.Left, .Right}) {
@@ -229,24 +225,47 @@ is_aside :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	}
 	b := &l.boxes[box]
 	s := style(l, box)
-	if !is_upright(s) || b.kind != .Block || b.has_legend || s.clamps || !is_sized(s) || is_upright(style(l, b.parent)) || s.rare != 0 && css.has_columns(l.c, s) {
+	if !is_upright(s) || b.kind != .Block || b.has_legend || s.clamps || !is_sized(l, box) || is_upright(style(l, b.parent)) || s.rare != 0 && css.has_columns(l.c, s) {
 		return false
 	}
 	has_some := false
 	for child := b.first; child != 0; child = l.boxes[child].next {
 		k := &l.boxes[child]
-		if k.out && !is_held(l, style(l, child)) {
-			return false
-		}
-		if k.out || k.kind == .Lines && !k.solid {
+		if k.out {
+			if !is_held(l, style(l, child)) {
+				is_sized(l, child) or_return
+				has_some = true
+			}
 			continue
 		}
-		if k.floats || k.kind == .Lines || !is_sized(style(l, child)) {
+		if k.kind == .Lines && !k.solid {
+			continue
+		}
+		if k.floats || k.kind == .Lines || !is_sized(l, child) && !is_sized_by_ratio(l, child) {
 			return false
 		}
 		has_some = true
 	}
 	return has_some
+}
+
+// Whether a box says how large it is, whatever is in it or around it
+@(private)
+is_sized :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	s := style(l, box)
+	return is_fixed(s.length[.Width]) && is_fixed(s.length[.Height])
+}
+
+// Whether it says that of one side, and the other one follows from its ratio
+@(private = "file")
+is_sized_by_ratio :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	w, h := style(l, box).length[.Width], style(l, box).length[.Height]
+	return ratio_of(l, box) > 0 && (is_fixed(w) && is_auto(h) || is_auto(w) && is_fixed(h))
+}
+
+@(private = "file")
+is_fixed :: #force_inline proc "contextless" (v: css.Len) -> bool {
+	return v.kind == .Length && v.part == 0
 }
 
 @(private = "file")
@@ -271,7 +290,10 @@ aside_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, inside: f32) {
 			continue
 		}
 		edges_make(l, child, inside) // a part is one of the height here
-		w, _ := width_from(l, child, .Width, inside)
+		w, ok := width_from(l, child, .Width, inside)
+		if !ok {
+			w, _ = width_ratio(l, child, -1, inside, inside)
+		}
 		lay_alone(l, child, inside, width_limit(l, child, w, f.width), height_around = inside)
 		margin_add(&at, k.margin[.Right if from_end else .Left])
 		at.y += at.more + at.less
@@ -912,6 +934,10 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 		word, back = static_words(l, b.parent, box)
 	} else {
 		back = parent.from_right if parent.kind == .Lines else from_right(style(l, b.parent))
+		if is_aside(l, b.parent) { // the next box there would begin at another side
+			back = begins_behind(style(l, b.parent), true)
+			word[1] = .End if begins_behind(style(l, b.parent), false) else .Start
+		}
 	}
 	if b.fixed { // the holder is a grid: see areas_give
 		area = {area.x + b.flexed, area.y + b.base, b.w, b.h}
