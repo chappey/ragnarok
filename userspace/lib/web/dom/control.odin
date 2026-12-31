@@ -1,5 +1,6 @@
 package dom
 
+import "lib:web/css"
 import "lib:web/html"
 import "lib:web/js"
 import "lib:web/page"
@@ -888,11 +889,22 @@ is_rendered :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 		if at == html.ROOT {
 			return true
 		}
-		if s := page.style_of(d.view, at); s != nil && s.word[.Display] == .None {
+		if s := page.style_of(d.view, at); s != nil && (s.word[.Display] == .None || at != id && skips_inside(d, s)) {
 			return false
 		}
 	}
 	return false // no slot shows it
+}
+
+// Whether nothing of what is in an element is shown, though it is itself. In a line, and for what a table is made of, the
+// property says nothing. https://www.w3.org/TR/css-contain-2/#skips-its-contents
+@(private = "file")
+skips_inside :: proc "contextless" (d: ^Dom, s: ^css.Style) -> bool {
+	#partial switch s.word[.Display] {
+	case .Inline, .Contents, .Table, .Inline_Table, .Table_Row, .Table_Cell, .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group:
+		return false
+	}
+	return css.rare_of(&d.view.c, s).seen == .Hidden
 }
 
 // Whether a script can give the keyboard to it. https://html.spec.whatwg.org/multipage/interaction.html#focusable-area
