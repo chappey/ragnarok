@@ -185,6 +185,9 @@ scripts_start :: proc "contextless" () {
 		picture = proc "contextless" (_: rawptr, img: html.Ref, asks: bool) -> dom.Picture {return picture_state(img, asks)},
 		picture_pixels = proc "contextless" (_: rawptr, img: html.Ref) -> (draw.Surface, bool) {return picture_pixels(img)},
 		allows = proc "contextless" (_: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool {
+			if kind == .Address { // a script that its own address has. Who put it there is not known, so it counts as in the page.
+				return policy_allows({kind = kind, address = text, by_parser = true}, node)
+			}
 			return policy_allows({kind = kind, text = text}, node)
 		},
 		store = store_of_page,
@@ -952,8 +955,10 @@ module_missing :: proc "contextless" (address, why: string) {
 script_missing :: proc "contextless" (script: html.Ref, why: string) {
 	src, _ := html.attr(&g_page.d, html.find(&g_page.d, script), "src")
 	line: [200]u8
-	wrong_add(fmt.bprintf(line[:], "No %s from %s: %s", "page for a frame" if is_frame(html.find(&g_page.d, script)) else "script", src[:min(len(src), 140)], why))
-	dom.script_fail(g_scripts.dom, script)
+	said := fmt.bprintf(line[:], "No %s from %s: %s", "page for a frame" if is_frame(html.find(&g_page.d, script)) else "script", src[:min(len(src), 140)], why)
+	if !dom.script_fail(g_scripts.dom, script) {
+		wrong_add(said)
+	}
 }
 
 /*

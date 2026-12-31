@@ -772,7 +772,9 @@ frame_step :: proc "contextless" (d: ^Dom, element: html.Ref, serial: u32) -> bo
 			continue
 		}
 		fresh_clear(d, id)
-		if d.hooks.fetch != nil {
+		if lacks_address(d, id) {
+			script_lose(d, id) or_return
+		} else if d.hooks.fetch != nil {
 			f.waits = html.ref_of(doc(d), id)
 			d.hooks.fetch(d.hooks.user_ptr, f.waits)
 			return true

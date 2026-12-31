@@ -107,6 +107,8 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 		frame_attr_note(d, id)
 	} else if tag == .Input && name == "type" {
 		typed_note(d, id)
+	} else if tag == .Script && name == "src" {
+		script_attr_note(d, id)
 	} else if tag == .Details && (name == "open" || name == "name") {
 		details_note(d, id, name, had)
 	}

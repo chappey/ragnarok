@@ -150,12 +150,25 @@ xhr_send :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 		return
 	}
 	error_forget(vm)
-	slot(h, X_SERIAL)^ = js.int_value(i32(serial))
-	xhr_tell(d, h, "loadstart") or_return
-	if !taken && xhr_state(h) == .Opened && slot(h, X_SENT)^ == js.TRUE {
-		return js.UNDEFINED, xhr_fail(d, h, "error")
+	if !taken { // which the script hears of once it is over, as if a server had been asked
+		d.ask_serial = max(d.ask_serial + 1, 1) & 0x3FFF_FFFF
+		serial = max(d.ask_serial, 1)
 	}
-	return js.UNDEFINED, true
+	slot(h, X_SERIAL)^ = js.int_value(i32(serial))
+	if !taken {
+		_ = later(d, xhr_lost, js.object_value(h), js.int_value(i32(serial))) or_return
+	}
+	return js.UNDEFINED, xhr_tell(d, h, "loadstart")
+}
+
+// Nobody was asked, and it was not given up or opened again since.
+@(private = "file")
+xhr_lost :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	h, _ := js.as_host(args[0])
+	if int_of(h, X_SERIAL) != int(js.as_int(args[1])) {
+		return js.UNDEFINED, true
+	}
+	return js.UNDEFINED, xhr_fail(of(vm), h, "error")
 }
 
 @(private)

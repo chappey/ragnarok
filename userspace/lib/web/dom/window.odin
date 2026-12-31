@@ -5,6 +5,7 @@ import "lib:encoding/charset"
 import "lib:fmt"
 import "lib:math"
 import "lib:net/url"
+import "lib:strings"
 import "lib:web/css"
 import "lib:web/html"
 import "lib:web/js"
@@ -796,7 +797,9 @@ scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
 			continue
 		}
 		if has || kind == .Module {
-			if d.hooks.fetch != nil {
+			if lacks_address(d, id) {
+				script_lose(d, id) or_return
+			} else if d.hooks.fetch != nil {
 				d.hooks.fetch(d.hooks.user_ptr, html.ref_of(doc, id))
 			}
 			continue
@@ -805,6 +808,40 @@ scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
 		vm.temps_count = temps
 	}
 	return true
+}
+
+// The `src` of a <script> is another one. If it was put somewhere without anything that could run, it runs now.
+// https://html.spec.whatwg.org/multipage/scripting.html#script-processing-model
+@(private)
+script_attr_note :: proc "contextless" (d: ^Dom, id: Id) {
+	if !bit(d.fresh[:], id) || doc(d).nodes[id].space != .None || !has_attr(d, id, "src") || !is_shown(d, id) {
+		return
+	}
+	if f := frame_around(d, id); f == nil || f.parts == nil { // or else its turn is still to come: frame_step
+		scripts_start(d, id, id)
+	}
+}
+
+// Whether a script says that it has an address, but not which one: then nothing is asked for.
+@(private)
+lacks_address :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	src, has := attr_of(d, id, "src")
+	return has && src == ""
+}
+
+// Has a script hear `error` once the one that runs is over.
+@(private)
+script_lose :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	v := wrap(d, id) or_return
+	js.keep(&d.vm, v)
+	_, ok := later(d, proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		if id, has := node_in(d, args[0]); has {
+			event_send(d, id, "error", {})
+		}
+		return js.UNDEFINED, vm.error == .None
+	}, v)
+	return ok
 }
 
 // What is in elements in a <script> does not count.
@@ -895,6 +932,7 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 		as_native(d, proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 			for at in (^int)(data)^ ..< doc(d).node_count {
 				details_came(d, Id(at))
+				style_tell_later(d, Id(at))
 			}
 			return true
 		}, &from)
@@ -922,6 +960,11 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 			jobs_run(d)
 			continue
 		}
+		if lacks_address(d, id) {
+			id := id
+			as_native(d, proc "contextless" (d: ^Dom, data: rawptr) -> bool {return script_lose(d, (^Id)(data)^)}, &id)
+			continue
+		}
 		if _, has := attr_of(d, id, "src"); has || kind == .Module {
 			return html.ref_of(doc(d), id), true
 		}
@@ -947,15 +990,49 @@ script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string,
 	frame_resume(d, script)
 }
 
-// One that did not come
-script_fail :: proc "contextless" (d: ^Dom, script: html.Ref) {
+/*
+The text of a script whose address has all of it, if the page may have that. It stays where it is until the next object is made.
+https://fetch.spec.whatwg.org/#data-urls
+Left out: one with `integrity`, as only the program can look at that.
+*/
+@(private = "file")
+script_unpack :: proc "contextless" (d: ^Dom, id: Id) -> (text, name: string, ok: bool) {
+	name, _ = attr_of(d, id, "src")
+	name = strings.trim_controls(name)
+	data := url.data_open(name) or_return
+	if d.hooks.allows == nil && has_policy(d, owner_of(d, id)) { // and nobody is there who could say what that means
+		return
+	}
+	if d.ended != .None || script_kind(d, id) != .Classic || has_attr(d, id, "integrity") || !is_allowed(d, .Address, id, name) {
+		return
+	}
+	d.vm.temps_count = 0
+	spend(d, len(name) / 16)
+	b, has_room := js.vm_new_buffer(&d.vm, len(data.rest) + 3)
+	if !has_room {
+		js.exception_take(&d.vm)
+		ended_note(d)
+		return
+	}
+	js.keep(&d.vm, js.object_value(b))
+	count := url.data_next(&data, b.bytes[:b.length]) or_return
+	return string(b.bytes[:count]), name, true
+}
+
+// One that did not come, or that the program asks nobody for as its address is a data URL: then it `ran`, if it may
+script_fail :: proc "contextless" (d: ^Dom, script: html.Ref) -> (ran: bool) {
 	if id := html.find(doc(d), script); id != 0 && is_frame(&doc(d).nodes[id]) {
 		frame_came(d, {asked = script})
-		return
+		return false
 	} else if id != 0 {
+		if text, name, ok := script_unpack(d, id); ok {
+			script_run(d, script, text, name)
+			return true
+		}
 		event_send(d, id, "error", {})
 	}
 	frame_resume(d, script)
+	return false
 }
 
 // The address of what `Hooks.fetch` asks for, whole, as `src` says it in the document that the element belongs to
@@ -984,6 +1061,7 @@ read_end :: proc "contextless" (d: ^Dom) {
 
 // And all else that the page needs is there, but for what is in its frames: the page has loaded once they have.
 load_end :: proc "contextless" (d: ^Dom) {
+	styles_tell(d)
 	styles_flush(d) // it was shown by now, so what a listener of the event changes is a change
 	d.load_due = true
 	load_send(d)

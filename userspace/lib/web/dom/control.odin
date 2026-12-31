@@ -48,6 +48,9 @@ holds :: proc "contextless" (d: ^Dom, id: Id) -> (text: string, is_on: bool) {
 		return d.hooks.sends(d.hooks.user_ptr, id)
 	}
 	_, is_on = attr_of(d, id, "checked")
+	if t := typed_find(d, id); t != nil && t.items[T_ON] != js.UNDEFINED {
+		is_on = t.items[T_ON] == js.TRUE
+	}
 	has: bool
 	if text, has = typed_text(d, id); has {
 		return
@@ -72,10 +75,11 @@ sends :: proc "contextless" (user_ptr: rawptr, id: Id) -> (value: string, ok: bo
 /*
 What scripts have done to a control if there is no program that keeps them: its text, in UTF-8 or UNDEFINED if they have set none,
 the bytes that are picked, and from which end. Only controls with a text of any kind have this. A number, a date or a color has to be one,
-and nobody checks that here, so those hold what their attribute says.
+and nobody checks that here, so those hold what their attribute says. The last one is whether a checkbox or radio button is on, or
+UNDEFINED as long as its attribute says so.
 */
 @(private = "file")
-T_TEXT, T_FROM, T_TO, T_WAY :: 0, 1, 2, 3
+T_TEXT, T_FROM, T_TO, T_WAY, T_ON :: 0, 1, 2, 3, 4
 
 // What is picked in a control: bytes of its text, and the end that moves if the user goes on
 @(private = "file")
@@ -121,11 +125,42 @@ typed_put :: proc "contextless" (d: ^Dom, id: Id, text: Value, p: Picked) -> boo
 		d.typed = js.hidden_name(vm) or_return
 	}
 	element := js.keep(vm, wrap(d, id) or_return)
-	list := js.array_of(vm, text, js.int_value(i32(p.from)), js.int_value(i32(p.to)), js.int_value(i32(p.way)))
+	before := typed_find(d, id)
+	is_on := before.items[T_ON] if before != nil else js.UNDEFINED
+	list := js.array_of(vm, text, js.int_value(i32(p.from)), js.int_value(i32(p.to)), js.int_value(i32(p.way)), is_on)
 	(list != nil) or_return
 	js.keep(vm, js.object_value(list))
 	h, _ := js.as_host(element)
 	return js.hidden_set(vm, h, d.typed, js.object_value(list))
+}
+
+// Switches a checkbox or a radio button on or off, which turns off the one of its group that was on.
+// https://html.spec.whatwg.org/multipage/input.html#concept-fe-checked
+@(private = "file")
+check_set :: proc "contextless" (d: ^Dom, id: Id, is_on: bool) -> bool {
+	note :: proc "contextless" (d: ^Dom, id: Id, is_on: bool) -> bool {
+		if typed_find(d, id) == nil {
+			typed_put(d, id, js.UNDEFINED, {}) or_return
+		}
+		typed_find(d, id).items[T_ON] = js.bool_value(is_on)
+		page.value_changed(d.view, id)
+		return true
+	}
+	if d.hooks.act != nil {
+		act(d, id, {act = .On if is_on else .Off})
+		return true
+	}
+	kind := html.control_of(doc(d), id)
+	if kind != .Checkbox && kind != .Radio {
+		return true
+	}
+	if is_on && kind == .Radio {
+		spend(d, doc(d).node_count)
+		if other := html.radio_on(doc(d), id, sends, d); other != 0 {
+			note(d, other, false) or_return
+		}
+	}
+	return note(d, id, is_on)
 }
 
 // Whether a control takes any text. https://html.spec.whatwg.org/multipage/input.html#states-of-the-type-attribute
@@ -237,7 +272,9 @@ typed_note :: proc "contextless" (d: ^Dom, id: Id) {
 		}
 		return
 	}
-	js.hidden_set(&d.vm, d.wrappers[id], d.typed, js.UNDEFINED)
+	t := typed_find(d, id)
+	js.keep(&d.vm, t.items[T_TEXT]) // where `text` is
+	t.items[T_TEXT], t.items[T_FROM], t.items[T_TO], t.items[T_WAY] = js.UNDEFINED, js.int_value(0), js.int_value(0), js.int_value(0)
 	#partial switch html.control_of(doc(d), id) {
 	case .Text, .File:
 	case: // These hold nothing but their attribute.
@@ -263,7 +300,8 @@ typed_reset :: proc "contextless" (d: ^Dom, form: Id) {
 		}
 		spend(d, doc(d).node_count)
 		if html.form_of(doc(d), Id(i)) == form {
-			typed_find(d, Id(i)).items[T_TEXT] = js.UNDEFINED
+			t := typed_find(d, Id(i))
+			t.items[T_TEXT], t.items[T_ON] = js.UNDEFINED, js.UNDEFINED
 		}
 	}
 }
@@ -372,7 +410,7 @@ control_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			s := text_or_empty(vm, v) or_return
 			return js.UNDEFINED, attr_from(d, id, "value", js.string_value(s))
 		}
-	case .Checked: act(d, id, {act = .On if js.to_boolean(v) else .Off})
+	case .Checked: return js.UNDEFINED, check_set(d, id, js.to_boolean(v))
 	case .Start, .End, .Way:
 		at: i32
 		way: Way
@@ -834,11 +872,34 @@ labeled :: proc "contextless" (d: ^Dom, label: Id) -> Id {
 
 // -- The keyboard --
 
+// Whether nothing around an element, nor itself, is out of sight by its styles. That of a <canvas> counts as well, though only the
+// canvas is seen. https://html.spec.whatwg.org/multipage/interaction.html#focusable-area
+@(private = "file")
+is_rendered :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	if d.hooks.look == nil {
+		return true
+	}
+	if d.sheets_due || d.trees_due || !d.view.c.is_made {
+		look_now(d)
+	}
+	spend(d, page.styles_refresh(d.view))
+	for at := id; at != 0; at = html.flat_parent(doc(d), at) {
+		spend(d, 1)
+		if at == html.ROOT {
+			return true
+		}
+		if s := page.style_of(d.view, at); s != nil && s.word[.Display] == .None {
+			return false
+		}
+	}
+	return false // no slot shows it
+}
+
 // Whether a script can give the keyboard to it. https://html.spec.whatwg.org/multipage/interaction.html#focusable-area
 @(private)
 takes_focus :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	doc := doc(d)
-	if !page.is_there(d.view, id) || page.is_inert(d.view, id) {
+	if !page.is_there(d.view, id) || page.is_inert(d.view, id) || !is_rendered(d, id) {
 		return false
 	}
 	#partial switch html.control_of(doc, id) {
@@ -854,10 +915,24 @@ takes_focus :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	return has_attr(d, id, "tabindex") || has_attr(d, id, "contenteditable") || n.tag == .A && has_attr(d, id, "href") || n.tag == .Summary
 }
 
+// Whether a <label> gets the keyboard itself, and does not give it on to its control: with a number as its `tabindex`, if it is shown
+// https://html.spec.whatwg.org/multipage/forms.html#the-label-element
+@(private = "file")
+label_keeps_focus :: proc "contextless" (d: ^Dom, label: Id) -> bool {
+	value, _ := attr_of(d, label, "tabindex")
+	if _, is_number := whole_read(value); !is_number {
+		return has_attr(d, label, "contenteditable")
+	}
+	return is_rendered(d, label)
+}
+
 @(private)
 element_focus :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_element(vm, this) or_return
-	if takes_focus(d, id) {
+	if n := &doc(d).nodes[id]; n.tag == .Label && n.space == .None && !label_keeps_focus(d, id) {
+		id = labeled(d, id)
+	}
+	if id != 0 && takes_focus(d, id) {
 		focus_move(d, id) or_return
 	}
 	return js.UNDEFINED, true
@@ -875,11 +950,15 @@ element_blur :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 @(private)
 focus_move :: proc "contextless" (d: ^Dom, to: Id) -> bool {
 	from := page.focused(d.view)
-	if from == to || d.hooks.act == nil {
+	if from == to {
 		return true
 	}
 	refs := [2]html.Ref{html.ref_of(doc(d), from) if from != 0 else {}, html.ref_of(doc(d), to) if to != 0 else {}}
-	act(d, to, {act = .Focus})
+	if d.hooks.act != nil {
+		act(d, to, {act = .Focus})
+	} else {
+		page.point(d.view, to, .Focus)
+	}
 	for name in ([2]string{"blur", "focusout"}) {
 		focus_tell(d, refs[0], refs[1], name) or_return
 	}
@@ -981,56 +1060,63 @@ click :: proc "contextless" (d: ^Dom, target: ^js.Host, id: Id, e: ^js.Host) -> 
 	if which == 0 || kind != .None && html.is_disabled(doc, which) {
 		return dispatch(d, target, e)
 	}
-	if doc.nodes[which].tag == .Summary || kind == .Submit || kind == .Image || kind == .Reset {
-		js.keep(&d.vm, wrap(d, which) or_return)
-		is_fine = dispatch(d, target, e) or_return
-		if !is_fine {
-			return false, true
-		}
-		if kind == .None {
-			details := details_of(d, which)
-			return true, details == 0 || details_turn(d, details)
-		}
-		spend(d, doc.node_count)
-		form := html.form_of(doc, which)
-		if form == 0 || html.control_of(doc, which) != kind || html.is_disabled(doc, which) {
-			return true, true
-		}
-		return true, form_ask_reset(d, form) if kind == .Reset else form_ask_send(d, form, which)
-	}
-	if d.hooks.act == nil {
-		return dispatch(d, target, e)
-	}
+	js.keep(&d.vm, wrap(d, which) or_return)
 	whose := html.ref_of(doc, which)
+	if kind == .None {
+		inner := html.ref_of(doc, id)
+		is_fine = dispatch(d, target, e) or_return
+		if which = html.find(doc, whose); !is_fine || which == 0 {
+			return is_fine, true
+		}
+		if doc.nodes[which].tag == .Label {
+			return true, label_click(d, which, html.find(doc, inner))
+		}
+		details := details_of(d, which)
+		return true, details == 0 || details_turn(d, details)
+	}
 	before: html.Ref // the radio button that was on
 	was := false
-	if kind == .Checkbox || kind == .Radio {
+	has_state := kind == .Checkbox || kind == .Radio
+	if has_state {
 		was = is_checked(d, which)
 		if kind == .Radio {
 			spend(d, doc.node_count)
-			if other := html.radio_on(doc, which, d.hooks.sends, d.hooks.user_ptr); other != 0 {
+			if other := html.radio_on(doc, which, sends, d); other != 0 {
 				before = html.ref_of(doc, other)
 			}
 		}
-		act(d, which, {act = .Off if kind == .Checkbox && was else .On})
+		check_set(d, which, !(kind == .Checkbox && was)) or_return
 	}
 	is_fine = dispatch(d, target, e) or_return
 	which = html.find(doc, whose)
 	if which == 0 {
 		return is_fine, true
 	}
-	if kind != .Checkbox && kind != .Radio {
-		if is_fine {
-			act(d, which, {act = .Press})
-		}
-		return is_fine, true
-	}
 	if !is_fine {
-		act(d, which, {act = .On if was else .Off})
-		if other := html.find(doc, before); other != 0 {
-			act(d, other, {act = .On})
+		if has_state {
+			check_set(d, which, was) or_return
+			if other := html.find(doc, before); other != 0 {
+				check_set(d, other, true) or_return
+			}
 		}
 		return false, true
+	}
+	// What follows is up to what it is by now, as a listener can have made it another one.
+	#partial switch now := html.control_of(doc, which); now {
+	case .Submit, .Image, .Reset:
+		spend(d, doc.node_count)
+		form := html.form_of(doc, which)
+		if form == 0 || html.is_disabled(doc, which) {
+			return true, true
+		}
+		return true, form_ask_reset(d, form) if now == .Reset else form_ask_send(d, form, which)
+	case .Checkbox, .Radio:
+		if now != kind {
+			return true, true
+		}
+	case:
+		act(d, which, {act = .Press})
+		return true, true
 	}
 	if page.is_there(d.view, which) && !(kind == .Radio && was) {
 		for name in ([2]string{"input", "change"}) {
@@ -1047,4 +1133,55 @@ click :: proc "contextless" (d: ^Dom, target: ^js.Host, id: Id, e: ^js.Host) -> 
 		}
 	}
 	return true, true
+}
+
+// An element is clicked by a script, or by its <label>.
+@(private)
+click_make :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	v := wrap(d, id) or_return
+	js.keep(&d.vm, v)
+	h, _ := js.as_host(v)
+	type := text_value(&d.vm, "click") or_return
+	e := event_make(d, .Mouse_Event, type, {.Ready, .Bubbles, .Cancelable, .Composed}) or_return
+	_ = click(d, h, id, e) or_return
+	return true
+}
+
+// https://html.spec.whatwg.org/multipage/dom.html#interactive-content
+@(private = "file")
+is_interactive :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	n := &doc(d).nodes[id]
+	if n.kind != .Element || n.space != .None {
+		return false
+	}
+	#partial switch n.tag {
+	case .A:             return has_attr(d, id, "href")
+	case .Audio, .Video: return has_attr(d, id, "controls")
+	case .Img:           return has_attr(d, id, "usemap")
+	case .Input:         return html.control_of(doc(d), id) != .Hidden
+	case .Button, .Details, .Embed, .Iframe, .Label, .Select, .Textarea: return true
+	}
+	return false
+}
+
+// Gives a click on a <label> on to its control, unless that or something else in it takes clicks for itself: `inner` is what was
+// clicked, or 0 if that is gone.
+// https://html.spec.whatwg.org/multipage/forms.html#the-label-element
+@(private = "file")
+label_click :: proc "contextless" (d: ^Dom, label, inner: Id) -> bool {
+	doc := doc(d)
+	control := labeled(d, label)
+	if control == 0 {
+		return true
+	}
+	for at := inner; at != 0 && at != label; at = event_above(d, at, 0, true) {
+		spend(d, 1)
+		if at == control || is_interactive(d, at) {
+			return true
+		}
+	}
+	if kind := html.control_of(doc, control); kind == .None || kind == .Hidden || html.is_disabled(doc, control) {
+		return true
+	}
+	return click_make(d, control)
 }

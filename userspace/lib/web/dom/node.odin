@@ -249,8 +249,7 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 			sheets_forget_gone(d)
 		}
 		if n := &doc(d).nodes[up]; n.kind == .Element && n.tag == .Style {
-			sheet_moved(d, up)
-			sheet_forget(d, up)
+			style_changed(d, up)
 		}
 		work := d.view.c.work
 		page.node_removed(d.view, id, up)
@@ -302,6 +301,7 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id, notes := true) {
 			d.trees_due |= load.has_shadow
 			if load.has_sheet {
 				sheet_moved(d, parent)
+				styles_placed(d, id)
 			}
 			d.pictures_due |= load.has_picture
 			d.frames_due |= load.has_frame
@@ -353,8 +353,7 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id, notes := true) {
 	}
 	roots_find(d, parent, is_there)
 	if up := &doc.nodes[parent]; is_there && up.kind == .Element && up.tag == .Style {
-		sheet_moved(d, parent)
-		sheet_forget(d, parent)
+		style_changed(d, parent)
 	}
 }
 
@@ -552,8 +551,7 @@ data_set :: proc "contextless" (d: ^Dom, id: Id, text: string, is_part := false)
 	if up := doc.nodes[id].parent; doc.nodes[id].kind == .Text && is_in_page(d, up) {
 		page.text_changed(d.view, up)
 		if doc.nodes[up].tag == .Style {
-			sheet_moved(d, up)
-			sheet_forget(d, up)
+			style_changed(d, up)
 		}
 	}
 	return true

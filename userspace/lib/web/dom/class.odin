@@ -1241,11 +1241,7 @@ element_click :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	if html.control_of(doc(d), id) != .None && html.is_disabled(doc(d), id) {
 		return js.UNDEFINED, true
 	}
-	h, _ := js.as_host(this)
-	type := text_value(vm, "click") or_return
-	e := event_make(d, .Mouse_Event, type, {.Ready, .Bubbles, .Cancelable, .Composed}) or_return
-	_ = click(d, h, id, e) or_return
-	return js.UNDEFINED, true
+	return js.UNDEFINED, click_make(d, id)
 }
 
 @(private)

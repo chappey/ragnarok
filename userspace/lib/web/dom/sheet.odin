@@ -191,6 +191,84 @@ sheet_forget :: proc "contextless" (d: ^Dom, id: Id) {
 	}
 }
 
+// The text of a <style> in the page is another one.
+@(private)
+style_changed :: proc "contextless" (d: ^Dom, id: Id) {
+	sheet_moved(d, id)
+	sheet_forget(d, id)
+	style_tell_later(d, id)
+}
+
+// Each <style> in `top` is in the page now.
+@(private)
+styles_placed :: proc "contextless" (d: ^Dom, top: Id) {
+	for at := top; at != 0; at = html.following(doc(d), at, top) {
+		spend(d, 1)
+		style_tell_later(d, at)
+	}
+}
+
+/*
+Has a <style> hear `load` once the script is over, and only once if it changes again before that.
+https://html.spec.whatwg.org/multipage/semantics.html#update-a-style-block
+(Limit: one with @import hears nothing, as only the program knows whether that came.)
+*/
+@(private)
+style_tell_later :: proc "contextless" (d: ^Dom, id: Id) {
+	n := &doc(d).nodes[id]
+	if n.kind != .Element || n.tag != .Style || n.space != .None || !is_in_page(d, id) {
+		return
+	}
+	if type, _ := attr_of(d, id, "type"); type != "" && !html.same(type, "text/css") {
+		return
+	}
+	was, mark := d.is_changing, d.vm.temps_count
+	d.is_changing = true
+	defer d.is_changing, d.vm.temps_count = was, mark
+	later_once(d, id, proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		if id, has := node_in(d, args[0]); has {
+			style_tell(d, id)
+		}
+		return js.UNDEFINED, vm.error == .None
+	})
+}
+
+@(private = "file")
+style_tell :: proc "contextless" (d: ^Dom, id: Id) {
+	texts: for at := doc(d).nodes[id].first; at != 0; at = doc(d).nodes[at].next {
+		for rest := html.text_of(doc(d), doc(d).nodes[at].text); rest != ""; {
+			before := len(rest)
+			r, more := css.rule_next(&rest)
+			spend(d, (before - len(rest)) / 16)
+			if !more {
+				break
+			}
+			if r.head == "" || r.head[0] != '@' {
+				break texts
+			}
+			if starts(r.head[1:], "import") {
+				return
+			}
+			if !starts(r.head[1:], "charset") && !starts(r.head[1:], "layer") { // nothing else can stand before one
+				break texts
+			}
+		}
+	}
+	event_send(d, id, "load", {})
+}
+
+// Tells those that wait for it at once, as the page waits for them with its own `load`.
+@(private)
+styles_tell :: proc "contextless" (d: ^Dom) {
+	for &t in d.timers {
+		if id := html.find(doc(d), t.about) if t.id != 0 && t.about.id != 0 else 0; id != 0 && doc(d).nodes[id].tag == .Style {
+			t = {}
+			style_tell(d, id)
+		}
+	}
+}
+
 @(private)
 sheets_forget_gone :: proc "contextless" (d: ^Dom) {
 	if d.sheet_list == js.UNDEFINED {
