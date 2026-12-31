@@ -33,6 +33,7 @@ paint :: proc "contextless" (p: ^Page, to: draw.Surface, x, y: int) {
 	draw.fill(to, area, p.l.ground & 0xFFFFFF if p.has_page else 0xFFFFFF)
 	p.corner_count, p.in_group, p.text_ground, p.window = 0, false, {}, area
 	p.spread, p.shadows = 0, {}
+	p.group_used, p.group_depth, p.piece_count = 0, 0, 0
 	shapes_ask(p)
 	if p.has_page && p.l.ground_style != 0 {
 		ground_picture(p, to, pixels_of(p.l.ground_at, {x, y}, {area.x, area.y}), &p.styles[p.l.ground_style])
@@ -51,6 +52,10 @@ run_paint :: #force_no_inline proc "contextless" (p: ^Page, to: draw.Surface, fr
 	for i := first; i < last; {
 		o := &p.outs[i]
 		if below := effect_below(p, o.frame, effect); below != effect && depth < 8 {
+			if scene := p.frames[below].scene; scene != 0 {
+				i = scene_paint(p, to, from, corner, i, last, effect, scene, depth + 1)
+				continue
+			}
 			end := i + 1
 			for end < last && effect_below(p, p.outs[end].frame, effect) == below {
 				end += 1
@@ -123,7 +128,7 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 			thick := int(s.length[.Border_Top_Width].px) + 1
 			from, to_ := at_pixel(o.gap_x, x, area.x), at_pixel(o.gap_x + o.gap_w, x, area.x)
 			for part in ([3]draw.Rect{{r.x, r.y, from - r.x, thick}, {to_, r.y, r.x + r.w - to_, thick}, {r.x, r.y + thick, r.w, r.h - thick}}) {
-				back_paint(p, draw.clipped(into, part), r, r, s, o.ends)
+				back_paint(p, draw.clipped(into, part), r, r, s, o.ends, o.frame)
 			}
 			return
 		}
@@ -134,7 +139,7 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 			ground.w = at_pixel(o.gap_x + o.gap_w, x, area.x) - ground.x
 			ground.h = at_pixel(o.baseline + o.gap_h, y, area.y) - ground.y
 			fill(into, r, s.color[.Background_Color])
-			ground_picture(p, draw.clipped(into, r), ground, s)
+			ground_picture(p, draw.clipped(into, r), ground, s, o.frame)
 			return
 		}
 		if .Shared in o.ends {
@@ -143,7 +148,7 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 			around.w = at_pixel(o.x + o.w + s.length[.Border_Right_Width].px / 2, x, area.x) - around.x
 			around.h = at_pixel(o.y + o.h + s.length[.Border_Bottom_Width].px / 2, y, area.y) - around.y
 		}
-		back_paint(p, into, r, around, s, o.ends)
+		back_paint(p, into, r, around, s, o.ends, o.frame)
 	case .Text:
 		for mark^ < p.mark_count && p.marks[mark^].out < u32(i) {
 			mark^ += 1
@@ -223,7 +228,7 @@ fill :: proc "contextless" (to: draw.Surface, r: draw.Rect, color: u32) {
 
 // The background of a box, and its borders on the inside of `around`
 @(private)
-back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Rect, s: ^css.Style, ends: bit_set[layout.End; u8]) {
+back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Rect, s: ^css.Style, ends: bit_set[layout.End; u8], frame: u16) {
 	if around.w <= 0 || around.h <= 0 {
 		return
 	}
@@ -281,7 +286,7 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 			left = corners_keep(p, to, within, &less)
 		}
 		fill(to, within, color)
-		ground_picture(p, draw.clipped(to, within), ground_box(r, inner, s, origin), s)
+		ground_picture(p, draw.clipped(to, within), ground_box(r, inner, s, origin), s, frame)
 		if is_less {
 			corners_put(p, to, within, &less, &left)
 		}
@@ -379,12 +384,28 @@ ground_box :: proc "contextless" (r, inner: draw.Rect, s: ^css.Style, word: css.
 	return r
 }
 
+// Whether there is a transform around it. Nothing is fixed to the window then.
+// https://www.w3.org/TR/css-transforms-1/#transform-rendering
+@(private)
+is_moved :: proc "contextless" (p: ^Page, frame: u16) -> bool {
+	for at := frame; at != 0; at = p.frames[at].outer {
+		if p.frames[at].kind == .Moved {
+			return true
+		}
+	}
+	return false
+}
+
 // The pictures that begin at a box and fill the clip. https://www.w3.org/TR/css-backgrounds-3/#background-image
 @(private)
-ground_picture :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style) {
+ground_picture :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, frame := u16(0)) {
 	all: [css.GROUNDS_MOST]css.Ground
 	count := css.grounds_of(&p.c, s, &all)
-	r := p.window if s.word[.Background_Attachment] == .Fixed else r // https://www.w3.org/TR/css-backgrounds-3/#the-background-attachment
+	r := r
+	// https://www.w3.org/TR/css-backgrounds-3/#the-background-attachment
+	if s.word[.Background_Attachment] == .Fixed && !is_moved(p, frame) {
+		r = p.window
+	}
 	for i := count - 1; i >= 0; i -= 1 {
 		g := &all[i]
 		tiles_paint(p, to, r, s, g.pick, g.size, g.place, g.repeat)

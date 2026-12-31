@@ -172,6 +172,7 @@ tile_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_Sta
 	for pixels in ([2][]u32{black, white}) {
 		q.to = draw.surface(raw_data(pixels), width, width, height)
 		q.states[0] = state_first(d, inner, q.to.clip, q.masks)
+		q.states[0].view = r.view
 		tree_draw(q, content, 1, 0, &used)
 	}
 	r.work, r.asked = q.work, q.asked

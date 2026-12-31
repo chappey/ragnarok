@@ -320,7 +320,7 @@ limits_of :: proc "contextless" (p: Property) -> (limits: Limits) {
 	case .Order, .Z_Index: limits.whole = true
 	case .Orphans, .Widows, .Columns_Count, .Max_Lines, .Flex_Line_Count, .Font_Weight: limits = {true, true}
 	case .Font_Size, .Line_Height, .Flex_Grow, .Flex_Shrink, .Opacity, .Outline_Width, .Rule_Width, .Row_Rule_Width, .Columns_Width, .Columns_Height,
-	     .Background_Size, .Mask_Size, .Shape_Margin, .Shape_Threshold, .Stroke_Width, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows,
+	     .Background_Size, .Mask_Size, .Shape_Margin, .Shape_Threshold, .Perspective, .Stroke_Width, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows,
 	     .Intrinsic_Width, .Intrinsic_Height, .Aspect_Ratio, .Filter: limits.above_zero = true
 	}
 	return
@@ -368,10 +368,19 @@ values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, par
 			}
 			w.count = 0
 			matrix_ := lists_mix(c, a, b, f32(part)) or_return
-			write(&w, "matrix(")
-			for v, i in matrix_ {
-				write(&w, ", " if i > 0 else "")
-				write_number(&w, f64(v if i < 4 else v / max(c.zoom, 1e-3)))
+			zoom := max(c.zoom, 1e-3)
+			if is_plane(matrix_) {
+				write(&w, "matrix(")
+				for from, i in PLANE {
+					write(&w, ", " if i > 0 else "")
+					write_number(&w, f64(matrix_[from] if i < 4 else matrix_[from] / zoom))
+				}
+			} else {
+				write(&w, "matrix3d(")
+				for v, i in matrix_ {
+					write(&w, ", " if i > 0 else "")
+					write_number(&w, f64(v / zoom if i >= 12 && i < 15 else v))
+				}
 			}
 			write(&w, ")")
 		}

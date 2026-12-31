@@ -1,5 +1,6 @@
 package page
 
+import "lib:math"
 import "lib:web/css"
 import "lib:web/html"
 import "lib:web/layout"
@@ -75,10 +76,10 @@ look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 			by := scrolled_by(p, f.anchor) - scrolled_by(p, f.outer)
 			s.shift += {by.x if f.along.x else 0, by.y if f.along.y else 0}
 		case .Moved:
-			if f.m[0] == 1 && f.m[1] == 0 && f.m[2] == 0 && f.m[3] == 1 {
-				s.shift += {f.m[4], f.m[5]}
+			if m := css.flat_of(f.m); f.scene == 0 && !f.is_away && css.flat_is_shift(m) {
+				s.shift += {f32(m[2]), f32(m[5])}
 			} else {
-				s^ = {clip = FAR, space = u16(i), effect = u16(i), view = FAR}
+				s^ = {clip = {} if f.is_away else FAR, space = u16(i), effect = u16(i), view = FAR}
 			}
 		}
 	}
@@ -150,27 +151,29 @@ scroll_of :: proc "contextless" (p: ^Page, node: Id, make: bool) -> ^Scroll {
 
 // The transform out of the space that a frame makes, into the one around it
 @(private)
-out_of_space :: proc "contextless" (p: ^Page, space: u16) -> css.Matrix {
+out_of_space :: proc "contextless" (p: ^Page, space: u16) -> css.Flat {
 	f := &p.frames[space]
 	by := p.seen[f.outer].shift
-	return css.matrix_join(f.m, {1, 0, 0, 1, by.x, by.y})
+	return css.flat_of(css.matrix_join(f.m, css.matrix_shift(by.x, by.y)))
 }
 
+/*
+The same for painting. All boxes there are at whole pixels, and what is moved has to go around the corner of its box as that is
+drawn, so that a square that is turned upside down covers the pixels that it had.
+*/
 @(private)
-matrix_back :: proc "contextless" (m: css.Matrix) -> (back: css.Matrix, ok: bool) {
-	d := m[0] * m[3] - m[1] * m[2]
-	if abs(d) < 1e-9 {
-		return
+painted_space :: proc "contextless" (p: ^Page, space: u16) -> css.Matrix {
+	off :: proc "contextless" (f: ^layout.Frame, by: [2]f32) -> [2]f32 {
+		return {math.floor(f.x + by.x + 0.5) - f.x - by.x, math.floor(f.y + by.y + 0.5) - f.y - by.y}
 	}
-	back = {m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, 0, 0}
-	back[4] = -(back[0] * m[4] + back[2] * m[5])
-	back[5] = -(back[1] * m[4] + back[3] * m[5])
-	return back, true
-}
-
-@(private)
-through :: #force_inline proc "contextless" (m: css.Matrix, at: [2]f32) -> [2]f32 {
-	return {m[0] * at.x + m[2] * at.y + m[4], m[1] * at.x + m[3] * at.y + m[5]}
+	f := &p.frames[space]
+	by := p.seen[f.outer].shift
+	if css.flat_is_shift(css.flat_of(f.m)) { // then a box is put at whole pixels where it ends up
+		return css.matrix_join(f.m, css.matrix_shift(by.x, by.y))
+	}
+	own := off(f, by)
+	around := off(&p.frames[f.scene], by) if f.scene != 0 else own
+	return css.matrix_join(css.matrix_join(css.matrix_shift(-own.x, -own.y), f.m), css.matrix_shift(by.x + around.x, by.y + around.y))
 }
 
 // Where a point of the page is in the coordinates of what has that frame. Not ok if that is cut off there.
@@ -192,7 +195,11 @@ local :: proc "contextless" (p: ^Page, frame: u16, at: [2]f32) -> (where_: [2]f3
 		if !inside(p.seen[p.frames[chain[i]].outer].clip, at) {
 			return
 		}
-		at = through(matrix_back(out_of_space(p, chain[i])) or_return, at)
+		if p.frames[chain[i]].is_away {
+			return
+		}
+		inner := css.flat_point(css.flat_back(out_of_space(p, chain[i])) or_return, {f64(at.x), f64(at.y)}) or_return
+		at = {f32(inner.x), f32(inner.y)}
 	}
 	s := &p.seen[frame]
 	return at - s.shift, inside(s.clip, at)

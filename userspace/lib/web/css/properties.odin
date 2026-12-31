@@ -40,6 +40,7 @@ KNOWN := [?]Known {
 	{"-webkit-animation-iteration-count", Property(P_OTHERS + int(Others.Animation_Count)), .None},
 	{"-webkit-animation-name", Property(P_OTHERS + int(Others.Animation_Name)), .None},
 	{"-webkit-animation-play-state", Property(P_OTHERS + int(Others.Animation_Play)), .None},
+	{"-webkit-backface-visibility", Property(P_WORDS + int(Words.Backface_Visibility)), .None},
 	{"-webkit-background-clip", Property(P_OTHERS + int(Others.Background_Clip)), .None},
 	{"-webkit-box-orient", Property(P_WORDS + int(Words.Box_Orient)), .None},
 	{"-webkit-line-clamp", 0, .Webkit_Line_Clamp},
@@ -48,7 +49,10 @@ KNOWN := [?]Known {
 	{"-webkit-mask-position", Property(P_OTHERS + int(Others.Mask_Position)), .None},
 	{"-webkit-mask-repeat", Property(P_OTHERS + int(Others.Mask_Repeat)), .None},
 	{"-webkit-mask-size", Property(P_OTHERS + int(Others.Mask_Size)), .None},
+	{"-webkit-perspective", Property(P_OTHERS + int(Others.Perspective)), .None},
+	{"-webkit-perspective-origin", Property(P_OTHERS + int(Others.Perspective_Origin)), .None},
 	{"-webkit-text-fill-color", Property(P_COLORS + int(Colors.Color)), .None},
+	{"-webkit-transform-style", Property(P_WORDS + int(Words.Transform_Style)), .None},
 	{"-webkit-transition", 0, .Transition},
 	{"-webkit-transition-delay", Property(P_OTHERS + int(Others.Transition_Delay)), .None},
 	{"-webkit-transition-duration", Property(P_OTHERS + int(Others.Transition_Duration)), .None},
@@ -68,6 +72,7 @@ KNOWN := [?]Known {
 	{"animation-name", Property(P_OTHERS + int(Others.Animation_Name)), .None},
 	{"animation-play-state", Property(P_OTHERS + int(Others.Animation_Play)), .None},
 	{"aspect-ratio", Property(P_OTHERS + int(Others.Aspect_Ratio)), .None},
+	{"backface-visibility", Property(P_WORDS + int(Words.Backface_Visibility)), .None},
 	{"background", 0, .Background},
 	{"background-attachment", Property(P_WORDS + int(Words.Background_Attachment)), .None},
 	{"background-clip", Property(P_OTHERS + int(Others.Background_Clip)), .None},
@@ -311,6 +316,8 @@ KNOWN := [?]Known {
 	{"page-break-after", 0, .Page_Break_After},
 	{"page-break-before", 0, .Page_Break_Before},
 	{"page-break-inside", 0, .Page_Break_Inside},
+	{"perspective", Property(P_OTHERS + int(Others.Perspective)), .None},
+	{"perspective-origin", Property(P_OTHERS + int(Others.Perspective_Origin)), .None},
 	{"place-content", 0, .Place_Content},
 	{"place-items", 0, .Place_Items},
 	{"place-self", 0, .Place_Self},
@@ -382,7 +389,9 @@ KNOWN := [?]Known {
 	{"text-underline-offset", Property(P_OTHERS + int(Others.Underline_Offset)), .None},
 	{"top", Property(Lengths.Top), .None},
 	{"transform", Property(P_OTHERS + int(Others.Transform)), .None},
+	{"transform-box", Property(P_WORDS + int(Words.Transform_Box)), .None},
 	{"transform-origin", Property(P_OTHERS + int(Others.Transform_Origin)), .None},
+	{"transform-style", Property(P_WORDS + int(Words.Transform_Style)), .None},
 	{"transition", 0, .Transition},
 	{"transition-behavior", Property(P_OTHERS + int(Others.Transition_Behavior)), .None},
 	{"transition-delay", Property(P_OTHERS + int(Others.Transition_Delay)), .None},
@@ -548,6 +557,9 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Font_Kerning: return w == .Auto || w == .None // `normal` would want it to be done
 	case .Synthesis_Weight, .Synthesis_Caps, .Synthesis_Position: return w == .Auto || w == .None
 	case .Synthesis_Style: return w == .Auto || w == .None || w == .Oblique_Only
+	case .Transform_Style: return w == .Flat || w == .Preserve_3d
+	case .Backface_Visibility: return w == .Visible || w == .Hidden
+	case .Transform_Box: return w == .Content_Box || w == .Border_Box || w == .Fill_Box || w == .Stroke_Box || w == .View_Box
 	}
 	return false
 }

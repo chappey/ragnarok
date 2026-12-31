@@ -204,7 +204,7 @@ turn :: proc "contextless" (list: []$T) {
 @(private)
 is_context :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	s := style(l, box)
-	return !s.z_auto && is_layered(l, box) || s.word[.Position] == .Fixed || s.word[.Position] == .Sticky || s.opacity < 1 || css.moves(l.c, s)
+	return !s.z_auto && is_layered(l, box) || s.word[.Position] == .Fixed || s.word[.Position] == .Sticky || s.opacity < 1 || moves(l, box)
 }
 
 // Whether its z-index counts
@@ -266,7 +266,7 @@ extent_note :: proc "contextless" (l: ^Layout, frame: u16, r: Rect) {
 			return
 		case .Fixed: return
 		case .Sticky, .Following:
-		case .Moved: r = rect_moved(f.m, r)
+		case .Moved: r = rect_moved(css.flat_of(f.m), r)
 		}
 		if at == 0 {
 			break
@@ -279,14 +279,125 @@ extent_note :: proc "contextless" (l: ^Layout, frame: u16, r: Rect) {
 	}
 }
 
-// The box around a rectangle that was transformed
-rect_moved :: proc "contextless" (m: css.Matrix, r: Rect) -> Rect {
-	x0, y0, x1, y1 := f32(1e9), f32(1e9), f32(-1e9), f32(-1e9)
-	for corner in ([4][2]f32{{r.x, r.y}, {r.x + r.w, r.y}, {r.x, r.y + r.h}, {r.x + r.w, r.y + r.h}}) {
-		x, y := m[0] * corner.x + m[2] * corner.y + m[4], m[1] * corner.x + m[3] * corner.y + m[5]
-		x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+// The box around a rectangle that was transformed, without what of it is behind the eye
+rect_moved :: proc "contextless" (m: css.Flat, r: Rect) -> Rect {
+	NEAR :: 1e-4 // our choice: as much as is still in front of it
+	FAR :: 1e7
+	x0, y0, x1, y1 := f64(FAR), f64(FAR), f64(-FAR), f64(-FAR)
+	corners := [4][2]f64{{f64(r.x), f64(r.y)}, {f64(r.x) + f64(r.w), f64(r.y)}, {f64(r.x) + f64(r.w), f64(r.y) + f64(r.h)}, {f64(r.x), f64(r.y) + f64(r.h)}}
+	before: [3]f64
+	for i in 0 ..= 4 {
+		at := corners[i & 3]
+		one := [3]f64{m[0] * at.x + m[1] * at.y + m[2], m[3] * at.x + m[4] * at.y + m[5], m[6] * at.x + m[7] * at.y + m[8]}
+		add: [2][3]f64
+		count := 0
+		if i > 0 && (one.z < NEAR) != (before.z < NEAR) { // where the side goes behind it
+			add[0] = before + (one - before) * ((NEAR - before.z) / (one.z - before.z))
+			add[0].z = NEAR
+			count = 1
+		}
+		if i < 4 && one.z >= NEAR {
+			add[count] = one
+			count += 1
+		}
+		for q in add[:count] {
+			x, y := clamp(q.x / q.z, -FAR, FAR), clamp(q.y / q.z, -FAR, FAR)
+			x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+		}
+		before = one
 	}
-	return {x0, y0, x1 - x0, y1 - y0}
+	if x0 > x1 {
+		return {}
+	}
+	return {f32(x0), f32(y0), f32(x1 - x0), f32(y1 - y0)}
+}
+
+// The box of the element around that of another one, or 0. An inline element in between is one that has none.
+// https://www.w3.org/TR/css-transforms-2/#3d-rendering-contexts
+@(private)
+box_around :: proc "contextless" (l: ^Layout, box: u32) -> (around: u32) {
+	b := &l.boxes[box]
+	if b.kind == .Lines || b.item != 0 || b.node == 0 && !b.generated {
+		return
+	}
+	around = b.parent
+	for around != 0 && (l.boxes[around].kind == .Lines || l.boxes[around].node == 0) {
+		around = l.boxes[around].parent
+	}
+	return
+}
+
+// As css.moves, and also for what hides its back in a space that it shares: that is a plane of its own there.
+@(private)
+moves :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	s := style(l, box)
+	if css.moves(l.c, s) {
+		return true
+	}
+	if s.word[.Backface_Visibility] != .Hidden {
+		return false
+	}
+	around := box_around(l, box)
+	return around != 0 && css.is_deep(l.c, style(l, around))
+}
+
+// The frame of the box of an element, if that says how what is in it is seen, or 0
+@(private)
+frame_around :: proc "contextless" (l: ^Layout, around: u32) -> (frame: u16) {
+	if around == 0 || !css.moves(l.c, style(l, around)) {
+		return
+	}
+	for frame = l.boxes[around].frame; frame != 0; frame = l.frames[frame].outer {
+		if f := &l.frames[frame]; f.kind == .Moved && f.style == l.boxes[around].style && f.node == l.boxes[around].node {
+			return
+		}
+	}
+	return
+}
+
+// Adds the frame of a box that is moved by a transform, and gives it, or `place` if there is nothing to do.
+@(private)
+moved_frame :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, place: u16, frame: Frame) -> u16 {
+	b := &l.boxes[box]
+	s := style(l, box)
+	f := frame
+	around := box_around(l, box)
+	outer := frame_around(l, around)
+	shares := outer != 0 && outer == place && l.frames[outer].scene != 0 && css.is_deep(l.c, style(l, around))
+	if !shares && !css.moves(l.c, s) {
+		return place
+	}
+	at := f.rect
+	#partial switch s.word[.Transform_Box] { // https://www.w3.org/TR/css-transforms-1/#transform-box
+	case .Content_Box, .Fill_Box:
+		at = {f.x + b.pad[.Left], f.y + b.pad[.Top], b.w - across(b.pad), b.h - upright(b.pad)}
+	}
+	f.kind = .Moved
+	f.m = css.moved(l.c, s, at.w, at.h)
+	begins := !shares && css.is_deep(l.c, s)
+	if f.m == css.MATRIX_ONE && !shares && !begins && !css.rare_of(l.c, s).has_view {
+		return place
+	}
+	f.m = css.matrix_around(f.m, at.x, at.y)
+	if outer != 0 {
+		o := &l.frames[outer]
+		if view, ok := css.view_of(l.c, style(l, around), o.w, o.h); ok {
+			f.m = css.matrix_join(f.m, css.matrix_around(view, o.x, o.y))
+		}
+		if shares {
+			f.m = css.matrix_join(f.m, o.m)
+			f.scene, f.outer = o.scene, l.frames[o.scene].outer
+		}
+	}
+	f.is_away = css.is_lost(f.m, s.word[.Backface_Visibility] == .Hidden)
+	made := frame_add(l, f)
+	if made == f.outer { // there was no room
+		return place
+	}
+	if begins {
+		l.frames[made].scene = made
+	}
+	return made
 }
 
 // Another frame within `outer`, or that one itself if there is no room
@@ -478,7 +589,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		}
 		l.whole, place.whole = true, true
 	}
-	is_moved := css.moves(l.c, s)
+	is_moved := moves(l, place.box)
 	if !now && sh.count < len(sh.later) && b.kind != .Cell && b.kind != .Row {
 		is_late := position != .Static || is_moved || s.opacity < 1 || !s.z_auto && is_layered(l, place.box)
 		if is_late || b.floats {
@@ -543,14 +654,9 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			frame.outer = place.frame
 		}
 	}
-	if is_moved {
-		m := css.moved(l.c, s, b.w, b.h)
-		if m != css.MATRIX_ONE {
-			frame.kind = .Moved
-			frame.m = css.matrix_join(css.matrix_join({1, 0, 0, 1, -x, -y}, m), {1, 0, 0, 1, x, y})
-			place.frame = frame_add(l, frame)
-			frame.outer = place.frame
-		}
+	if is_moved || l.frames[place.frame].is_away { // what is in something that shares its space can be seen without that
+		place.frame = moved_frame(l, place.box, place.frame, frame)
+		frame.outer = place.frame
 	}
 	own = place.frame
 	cut, seen := own, true

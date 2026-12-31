@@ -3,7 +3,6 @@ package svg
 import "lib:draw"
 import "lib:draw/outline"
 import "lib:encoding/xml"
-import "lib:math"
 import "lib:strings"
 
 // Numbers, lengths, and what is made of them
@@ -171,57 +170,4 @@ fit_matrix :: proc "contextless" (box: [4]f64, width, height: f64, fit: Fit) -> 
 	}
 	left, top := (width - box[2] * x) * fit.part.x, (height - box[3] * y) * fit.part.y
 	return {x, 0, 0, y, left - box[0] * x, top - box[1] * y}
-}
-
-// https://www.w3.org/TR/css-transforms-1/#svg-syntax. With a mistake there is none at all.
-@(private)
-transform_read :: proc "contextless" (text: string) -> draw.Mat2D {
-	r := Reader{text = text}
-	m := draw.MAT2D_ONE
-	for {
-		gap_skip(&r)
-		first := r.at
-		for r.at < len(text) && strings.is_letter(text[r.at]) {
-			r.at += 1
-		}
-		name := text[first:r.at]
-		if name == "" {
-			break
-		}
-		for r.at < len(text) && strings.is_space(text[r.at]) {
-			r.at += 1
-		}
-		if r.at == len(text) || text[r.at] != '(' {
-			return draw.MAT2D_ONE
-		}
-		r.at += 1
-		n: [6]f64
-		count := 0
-		for count < 6 {
-			n[count] = number_next(&r) or_break
-			for r.at < len(text) && strings.is_letter(text[r.at]) { // px or deg
-				r.at += 1
-			}
-			count += 1
-		}
-		gap_skip(&r)
-		if r.at == len(text) || text[r.at] != ')' {
-			return draw.MAT2D_ONE
-		}
-		r.at += 1
-		one := draw.MAT2D_ONE
-		switch {
-		case name == "matrix" && count == 6: one = {n[0], n[1], n[2], n[3], n[4], n[5]}
-		case name == "translate" && (count == 1 || count == 2): one = draw.mat2d_translate(n[0], n[1])
-		case name == "scale" && (count == 1 || count == 2): one = draw.mat2d_scale(n[0], n[1] if count == 2 else n[0])
-		case name == "rotate" && (count == 1 || count == 3):
-			one = draw.mat2d_concat(draw.mat2d_translate(-n[1], -n[2]), draw.mat2d_rotate(math.radians(n[0])))
-			one = draw.mat2d_concat(one, draw.mat2d_translate(n[1], n[2]))
-		case name == "skewX" && count == 1: one.c = math.tan(math.radians(n[0]))
-		case name == "skewY" && count == 1: one.b = math.tan(math.radians(n[0]))
-		case: return draw.MAT2D_ONE
-		}
-		m = draw.mat2d_concat(one, m) // the last one is the innermost
-	}
-	return m
 }

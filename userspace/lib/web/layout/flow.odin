@@ -854,7 +854,7 @@ holder_of :: proc "contextless" (l: ^Layout, box: u32) -> (holder, item: u32) {
 		if holder == 0 {
 			break
 		}
-		if s := style(l, holder); !is_fixed && s.word[.Position] != .Static || css.moves(l.c, s) || is_skipping(l, &l.boxes[holder]) {
+		if s := style(l, holder); !is_fixed && s.word[.Position] != .Static || moves(l, holder) || is_skipping(l, &l.boxes[holder]) {
 			return holder, 0
 		}
 	}

@@ -1,5 +1,6 @@
 package page
 
+import "lib:draw/svg"
 import "lib:encoding/hex"
 import "lib:web/css"
 import "lib:web/html"
@@ -20,6 +21,7 @@ Svg_Text :: struct {
 	used:       int,
 	is_full:    bool,
 	root:       Id,
+	size:       [2]int, // in which it is drawn
 	links:      [LINKS_MOST]Id,
 	link_count: int,
 }
@@ -62,7 +64,7 @@ svg_box :: proc "contextless" (p: ^Page, node: Id) -> (size: [2]f32, ok: bool) {
 
 // Writes one as SVG, to be drawn with that many pixels. Not ok if there is not enough room.
 svg_text :: proc "contextless" (p: ^Page, node: Id, size: [2]int, into: []u8) -> (text: string, ok: bool) {
-	w := Svg_Text{p = p, into = into, root = node}
+	w := Svg_Text{p = p, into = into, root = node, size = size}
 	node_write(&w, node, true, size)
 	if w.link_count > 0 {
 		w.used -= len("</svg>")
@@ -146,7 +148,7 @@ node_write :: proc "contextless" (w: ^Svg_Text, top: Id, styled: bool, size := [
 		} else if n.kind == .Element {
 			name := html.element_name(d, id).local
 			switch name {
-			case "style", "script", "title", "desc", "metadata", "foreignObject", "mask", "pattern": skip = true
+			case "style", "script", "title", "desc", "metadata", "foreignObject", "mask": skip = true
 			}
 			if !skip {
 				put(w, "<")
@@ -254,7 +256,53 @@ attributes_write :: proc "contextless" (w: ^Svg_Text, id: Id, size: [2]int, styl
 			}
 		}
 	}
+	if styled && n.user != 0 && id != w.root {
+		moves_write(w, id)
+	}
 	put(w, "\"")
+}
+
+@(private)
+put_decimal :: proc "contextless" (w: ^Svg_Text, value: f32) {
+	put(w, " -" if value < 0 else " ")
+	whole := u64(min(abs(f64(value)), 1e9) * 1e6 + 0.5)
+	put_number(w, int(whole / 1e6))
+	put(w, ".")
+	for step := u64(1e5); step > 0; step /= 10 {
+		put_number(w, int(whole / step % 10))
+	}
+}
+
+// What the sheets say of how a part of a drawing is moved. https://www.w3.org/TR/css-transforms-1/#svg-transform
+@(private)
+moves_write :: proc "contextless" (w: ^Svg_Text, id: Id) {
+	d, c := &w.p.d, &w.p.c
+	s := &w.p.styles[d.nodes[id].user]
+	around: ^css.Style
+	room: [2]f32
+	if above := d.nodes[id].parent; above == w.root && d.nodes[above].user != 0 {
+		around, room = &w.p.styles[d.nodes[above].user], {f32(w.size.x), f32(w.size.y)}
+	}
+	moves := css.part_moves(c, s, around, room)
+	for one, i in ([2]css.Part_Move{moves.list, moves.single}) {
+		if moves.has_list if i == 0 else moves.has_single {
+			put(w, ";" + svg.PAGE_TRANSFORM + ":" if i == 0 else ";" + svg.PAGE_SINGLE + ":")
+			for v in one {
+				put_decimal(w, v)
+			}
+		}
+	}
+	if moves.has_origin {
+		put(w, ";transform-origin:")
+		for one in moves.origin {
+			put_decimal(w, f32(one.part) / 100 if one.part != 0 else one.px)
+			put(w, "%" if one.part != 0 else "")
+		}
+	}
+	#partial switch s.word[.Transform_Box] {
+	case .Fill_Box, .Content_Box:  put(w, ";transform-box:fill-box")
+	case .Stroke_Box, .Border_Box: put(w, ";transform-box:stroke-box")
+	}
 }
 
 // Notes what a value names that is somewhere else in the page.

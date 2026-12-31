@@ -96,6 +96,9 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Ruby_Align: return .Space_Around
 	case .Ruby_Overhang: return .Auto
 	case .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position: return .Auto
+	case .Transform_Style: return .Flat
+	case .Backface_Visibility: return .Visible
+	case .Transform_Box: return .View_Box
 	}
 	return .None
 }
@@ -834,6 +837,7 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Rotate:            return &r.rotate
 	case .Scale:             return &r.scale
 	case .Transform_Origin:  return &r.origin
+	case .Perspective_Origin: return &r.view_at
 	case .Box_Shadow:        return &r.shadow
 	case .Object_Fit:        return &r.fit
 	case .Object_Position:   return &r.fit_at
@@ -953,6 +957,16 @@ shape_threshold_put :: proc "contextless" (c: ^Sheets, s: ^Style, threshold: f32
 	}
 	if r, ok := rare_make(c, s); ok {
 		r.shape_threshold = threshold
+	}
+}
+
+@(private)
+perspective_put :: proc "contextless" (c: ^Sheets, s: ^Style, away: f32, has_view: bool) {
+	if !has_view && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.perspective, r.has_view = away, b32(has_view)
 	}
 }
 
@@ -1078,6 +1092,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Aspect_Ratio: ratio_put(c, s, rare_of(c, from).ratio, bool(rare_of(c, from).ratio_auto))
 	case .Shape_Margin: shape_margin_put(c, s, len_grown(rare_of(c, from).shape_margin, by))
 	case .Shape_Threshold: shape_threshold_put(c, s, rare_of(c, from).shape_threshold)
+	case .Perspective: perspective_put(c, s, rare_of(c, from).perspective * by, bool(rare_of(c, from).has_view))
 	case .Box_Shadow:
 		s.shadowed = from.shadowed
 		rare_put(c, s, p, rare_of(c, from).shadow)
@@ -1086,7 +1101,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 		rare_put(c, s, p, rare_of(c, from).mask)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Perspective_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
 	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Shape_Outside:
 		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
@@ -1171,6 +1186,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Aspect_Ratio: ratio_put(c, s, d.number, d.word == .Auto)
 	case .Shape_Margin: shape_margin_put(c, s, length_make(c, d, sizes))
 	case .Shape_Threshold: shape_threshold_put(c, s, d.number)
+	case .Perspective: perspective_put(c, s, max(in_pixels(c, d.number, d.unit, sizes), 0) if d.kind == .Length else 0, d.kind == .Length)
 	case .Box_Shadow:
 		s.shadowed = d.span.count > 0
 		rare_put(c, s, p, d.span)
@@ -1179,7 +1195,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		rare_put(c, s, p, d.span)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Perspective_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
 	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Shape_Outside:
 		rare_put(c, s, p, d.span)

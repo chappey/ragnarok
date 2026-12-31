@@ -523,25 +523,11 @@ smooth_step :: proc "contextless" (x: f32) -> f32 {
 	tail := 0.5 / (d * d)
 	return tail if x > 0 else 1 - tail
 }
-/*
-Draws a run aside, on black and on white, so that it is known what can be seen through, and then as its transform wants
-it. What is too large for that, or within another such run, is only shifted.
-https://www.w3.org/TR/css-transforms-1/#transform-rendering
-*/
+
+// How much room a run takes in the space of a frame that is around all of it, of what is `shown` there. `nests`: there are
+// other spaces in that one.
 @(private)
-group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]int, first, last: int, effect: u16, depth: int) {
-	f := &p.frames[effect]
-	m := out_of_space(p, effect)
-	back, ok := matrix_back(m)
-	if !ok {
-		return
-	}
-	// What is seen, in the coordinates inside
-	clip := draw.intersect(pixels_of(p.seen[f.outer].clip, from, corner), to.clip)
-	if clip.w <= 0 || clip.h <= 0 {
-		return
-	}
-	shown := layout.rect_moved(back, {f32(clip.x - corner.x + from.x), f32(clip.y - corner.y + from.y), f32(clip.w), f32(clip.h)})
+run_area :: proc "contextless" (p: ^Page, first, last: int, space: u16, shown: layout.Rect) -> (area: layout.Rect, nests, ok: bool) {
 	x0, y0, x1, y1 := f32(1e9), f32(1e9), f32(-1e9), f32(-1e9)
 	for &o in p.outs[first:last] {
 		s := &p.seen[o.frame]
@@ -551,52 +537,193 @@ group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]
 		} else if o.kind == .Text {
 			reach += text_reach(p, &o)
 		}
-		r := layout.Rect{o.x + s.shift.x - reach, o.y + s.shift.y - reach, o.w + 2 * reach, o.h + 2 * reach}
-		if s.space == effect {
-			r = cut(cut(r, s.clip), shown)
+		r := cut({o.x + s.shift.x - reach, o.y + s.shift.y - reach, o.w + 2 * reach, o.h + 2 * reach}, s.clip)
+		for at := s.space; at != space && at != 0 && r.w > 0 && r.h > 0; {
+			nests = true
+			outer := &p.seen[p.frames[at].outer]
+			r = cut(layout.rect_moved(css.flat_of(painted_space(p, at)), r), outer.clip)
+			at = outer.space
 		}
-		if r.w > 0 && r.h > 0 {
+		if r = cut(r, shown); r.w > 0 && r.h > 0 {
 			x0, y0, x1, y1 = min(x0, r.x), min(y0, r.y), max(x1, r.x + r.w), max(y1, r.y + r.h)
 		}
 	}
-	if x1 <= x0 || y1 <= y0 {
+	return {x0, y0, x1 - x0, y1 - y0}, nests, x1 > x0 && y1 > y0
+}
+
+@(private)
+GROUP_DEPTH :: 3 // our choice, like the next one: transforms in transforms. Each one draws all that is in it twice
+@(private)
+GROUP_BANDS :: 16
+
+/*
+Draws a run aside, on black and on white, so that it is known what can be seen through, and then as its transform wants
+it, in bands of rows if there is no room for all of it. What is too large even for that, or too deep within other such runs,
+is only shifted. Only what is on the right side of all `cuts` is drawn: see scene.odin.
+https://www.w3.org/TR/css-transforms-1/#transform-rendering
+*/
+@(private)
+group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]int, first, last: int, effect: u16, depth: int, cuts: [][3]f32 = nil) {
+	f := &p.frames[effect]
+	m := css.flat_of(painted_space(p, effect))
+	back, ok := css.flat_back(m)
+	if !ok || f.is_away {
 		return
 	}
-	left, top := int(math.floor(x0)), int(math.floor(y0))
-	w, h := int(min(x1 - f32(left), 1e6)) + 1, int(min(y1 - f32(top), 1e6)) + 1
-	if p.in_group || w * h > GROUP_PIXELS {
-		middle := [2]f32{f.x + f.w / 2, f.y + f.h / 2}
-		by := through(m, middle) - middle
-		run_paint(p, to, from - {int(by.x), int(by.y)}, corner, first, last, effect, depth)
+	effect := effect
+	// What is seen, in the coordinates inside
+	clip := draw.intersect(pixels_of(p.seen[f.outer].clip, from, corner), to.clip)
+	if clip.w <= 0 || clip.h <= 0 {
 		return
 	}
-	p.in_group = true
-	for &buffer, i in p.group {
-		aside := draw.surface(&buffer[0], w, w, h)
-		draw.fill(aside, aside.clip, 0 if i == 0 else 0xFFFFFF)
-		run_paint(p, aside, {left, top}, {}, first, last, effect, depth)
+	if css.flat_is_shift(m) && len(cuts) == 0 && max(abs(m[2]), abs(m[5])) < 1e6 {
+		run_paint(p, draw.clipped(to, clip), from - {int(math.floor(m[2] + 0.5)), int(math.floor(m[5] + 0.5))}, corner, first, last, effect, depth)
+		return
 	}
-	p.in_group = false
-	area := draw.intersect(pixels_of(layout.rect_moved(m, {f32(left), f32(top), f32(w), f32(h)}), from, corner), clip)
-	black, white := p.group[0][:w * h], p.group[1][:w * h]
+	shown := layout.rect_moved(back, {f32(clip.x - corner.x + from.x), f32(clip.y - corner.y + from.y), f32(clip.w), f32(clip.h)})
+	// If all of it is in one more transform, both are done at once, so that its edges are as sharp as with one of them
+	for len(cuts) == 0 {
+		inner := effect_below(p, p.outs[first].frame, effect)
+		g := &p.frames[inner]
+		if inner == effect || g.kind != .Moved || g.scene != 0 || g.is_away || cut(p.seen[g.outer].clip, shown) != shown {
+			break
+		}
+		is_all := true
+		for i := first + 1; i < last && is_all; i += 1 {
+			is_all = effect_below(p, p.outs[i].frame, effect) == inner
+		}
+		if !is_all {
+			break
+		}
+		both := css.flat_join(css.flat_of(painted_space(p, inner)), m)
+		again := css.flat_back(both) or_break
+		f, m, back, effect = g, both, again, inner
+		shown = layout.rect_moved(back, {f32(clip.x - corner.x + from.x), f32(clip.y - corner.y + from.y), f32(clip.w), f32(clip.h)})
+	}
+	all, nests, any := run_area(p, first, last, effect, shown)
+	if !any {
+		return
+	}
+	left, top := int(math.floor(all.x)), int(math.floor(all.y))
+	w, h := int(min(all.x + all.w - f32(left), 1e6)) + 1, int(min(all.y + all.h - f32(top), 1e6)) + 1
+	room := GROUP_PIXELS - p.group_used
+	if nests && p.group_depth + 1 < GROUP_DEPTH {
+		room /= 2
+	}
+	rows := min(room / w, h)
+	if p.group_depth == GROUP_DEPTH || rows < min(h, 2) || h > GROUP_BANDS * rows {
+		middle := [2]f64{f64(f.x + f.w / 2), f64(f.y + f.h / 2)}
+		if place, seen := css.flat_point(m, middle); seen {
+			by := place - middle
+			run_paint(p, draw.clipped(to, clip), from - {int(clamp(by.x, -1e6, 1e6)), int(clamp(by.y, -1e6, 1e6))}, corner, first, last, effect, depth)
+		}
+		return
+	}
+	used, around := p.group_used, p.in_group
+	step := rows if rows == h else rows - 1 // two rows are mixed, so each band has the first one of the next
+	for band := 0; band < h; band += step {
+		count := min(rows, h - band)
+		p.in_group, p.group_used, p.group_depth = true, used + w * count, p.group_depth + 1
+		for &buffer, i in p.group {
+			aside := draw.surface(&buffer[used], w, w, count)
+			draw.fill(aside, aside.clip, 0 if i == 0 else 0xFFFFFF)
+			run_paint(p, aside, {left, top + band}, {}, first, last, effect, depth)
+		}
+		p.in_group, p.group_used, p.group_depth = around, used, p.group_depth - 1
+		is_last := band + count == h
+		part := Aside {
+			black = p.group[0][used:][:w * count], white = p.group[1][used:][:w * count],
+			w = w, h = count, left = left, top = top + band,
+			low = -1 if band == 0 else 0, high = count if is_last else step,
+		}
+		area := draw.intersect(pixels_of(layout.rect_moved(m, {f32(left) - 1, f32(top + band) - 1, f32(w) + 2, f32(count) + 2}), from, corner), clip)
+		aside_paint(to, area, &part, back, {from.x - corner.x, from.y - corner.y}, cuts)
+		if is_last {
+			break
+		}
+	}
+}
+
+@(private)
+Aside :: struct {
+	black, white: []u32,
+	w, h:         int,
+	left, top:    int, // of it, in the space inside
+	low, high:    int, // the rows that it is for: from the first of them to before the last
+}
+
+/*
+Each pixel is as what lies under it, at up to 4 x 4 places if that is much. What is made larger keeps its edges: between two
+of its pixels only as much is mixed as one on the page has of both.
+*/
+@(private)
+aside_paint :: proc "contextless" (to: draw.Surface, area: draw.Rect, a: ^Aside, back: css.Flat, by: [2]int, cuts: [][3]f32) {
+	reach_of :: #force_inline proc "contextless" (back: css.Flat, at: [2]f64, q: f64) -> [2]f64 { // how far one pixel is inside
+		x := [2]f64{back[0] - at.x * back[6], back[1] - at.x * back[7]} / q
+		y := [2]f64{back[3] - at.y * back[6], back[4] - at.y * back[7]} / q
+		return {math.sqrt(x.x * x.x + x.y * x.y), math.sqrt(y.x * y.x + y.y * y.y)}
+	}
+	is_even := css.flat_is_even(back)
+	reach := reach_of(back, {}, back[8]) if is_even else {}
 	for row in area.y ..< area.y + area.h {
-		for column in area.x ..< area.x + area.w {
-			at := through(back, {f32(column - corner.x + from.x) + 0.5, f32(row - corner.y + from.y) + 0.5}) - {f32(left) + 0.5, f32(top) + 0.5}
-			if at.x <= -1 || at.y <= -1 || at.x >= f32(w) || at.y >= f32(h) {
-				continue
+		columns: for column in area.x ..< area.x + area.w {
+			x, y := f64(column + by.x) + 0.5, f64(row + by.y) + 0.5
+			for one in cuts {
+				if one.x * f32(x) + one.y * f32(y) + one.z < 0 {
+					continue columns
+				}
 			}
-			sx, sy := int(at.x + 1) - 1, int(at.y + 1) - 1
-			fx, fy := u32((at.x - f32(sx)) * 256), u32((at.y - f32(sy)) * 256)
-			sum: [4]u32 // red, green, blue and what shows through, times 65536
-			for part in 0 ..< 4 {
-				px, py := sx + part & 1, sy + part >> 1
-				weight := (fx if part & 1 == 1 else 256 - fx) * (fy if part >> 1 == 1 else 256 - fy)
-				if px < 0 || py < 0 || px >= w || py >= h {
-					sum[3] += 255 * weight
+			if !is_even {
+				at, seen := css.flat_point(back, {x, y})
+				if !seen {
 					continue
 				}
-				b, c := black[py * w + px], white[py * w + px]
-				sum += {b >> 16 & 255, b >> 8 & 255, b & 255, max(c >> 8 & 255, b >> 8 & 255) - b >> 8 & 255} * weight
+				reach = reach_of(back, at, back[6] * x + back[7] * y + back[8])
+			}
+			taps := clamp(int(math.ceil(max(reach.x, reach.y) / 2 - 0.01)), 1, 4)
+			sum: [4]u32 // red, green, blue and what shows through, times 65536, of all places
+			any := false
+			for tap in 0 ..< taps * taps {
+				off := [2]f64{f64(tap % taps) + 0.5, f64(tap / taps) + 0.5} / f64(taps) - 0.5
+				at, seen := css.flat_point(back, {x, y} + off)
+				at -= {f64(a.left) + 0.5, f64(a.top) + 0.5}
+				if !seen || at.x <= -1 || at.y <= -1 || at.x >= f64(a.w) || at.y >= f64(a.h) {
+					sum[3] += 255 << 16
+					continue
+				}
+				sx, sy := int(at.x + 1) - 1, int(at.y + 1) - 1
+				if sy < a.low || sy >= a.high {
+					if taps == 1 {
+						continue columns
+					}
+					sum[3] += 255 << 16
+					continue
+				}
+				any = true
+				mixed :: #force_inline proc "contextless" (part, reach: f64) -> u32 {
+					part := clamp((part - 0.5) / reach + 0.5, 0, 1) if reach < 1 && reach > 0 else part
+					return u32(part * 256 + 0.5)
+				}
+				fx, fy := mixed(at.x - f64(sx), reach.x), mixed(at.y - f64(sy), reach.y)
+				for part in 0 ..< 4 {
+					px, py := sx + part & 1, sy + part >> 1
+					weight := (fx if part & 1 == 1 else 256 - fx) * (fy if part >> 1 == 1 else 256 - fy)
+					if weight == 0 {
+						continue
+					}
+					if px < 0 || py < 0 || px >= a.w || py >= a.h {
+						sum[3] += 255 * weight
+						continue
+					}
+					b, c := a.black[py * a.w + px], a.white[py * a.w + px]
+					sum += {b >> 16 & 255, b >> 8 & 255, b & 255, max(c >> 8 & 255, b >> 8 & 255) - b >> 8 & 255} * weight
+				}
+			}
+			if !any {
+				continue
+			}
+			if taps > 1 {
+				sum /= u32(taps * taps)
 			}
 			pixel := &to.pixels[row * to.pitch + column]
 			clear := sum[3] >> 16

@@ -7,7 +7,8 @@ import "lib:web/html"
 Animations, of which only the end is shown, as pages are told that nothing should move: what the last keyframe says stays
 if the animation wants that, and an element is as it is without one if not. One that never ends has no such state, and
 leaves the element as it is too. If that is hidden, as each of several words or pictures in turn, it is as in the first
-keyframe that shows it, unless it still waits for its turn then. https://www.w3.org/TR/css-animations-1/
+keyframe that shows it, unless it still waits for its turn then. If all of its keyframes say the same, that is how it is
+all the time. https://www.w3.org/TR/css-animations-1/
 
 An animation does not become a part of the style. What it leaves is put between the declarations of the element, above all
 that are not !important: https://www.w3.org/TR/css-cascade-5/#cascade-sort
@@ -552,8 +553,12 @@ animations_apply :: proc "contextless" (c: ^Sheets, made: u32, important: int) {
 			}
 		} else if one.endless && !one.paused && one.duration > 0 && one.delay <= 0 && one.name.count > 0 {
 			if set := keyframes_find(c, text_of(c, one.name)); set != nil {
-				endless[endless_count] = set
-				endless_count += 1
+				if keyframes_rest(c, set) {
+					keyframe_take(c, set, 0, important, custom_from)
+				} else {
+					endless[endless_count] = set
+					endless_count += 1
+				}
 			}
 		}
 	}
@@ -571,6 +576,33 @@ animations_apply :: proc "contextless" (c: ^Sheets, made: u32, important: int) {
 	if count := c.custom_count - custom_from; count > 0 {
 		scope_add(c, made, custom_from, count)
 	}
+}
+
+// Whether nothing changes from the first keyframe to the last one
+@(private)
+keyframes_rest :: proc "contextless" (c: ^Sheets, set: ^Keyframes) -> bool {
+	from := &c.selectors[set.first]
+	begins, ends := false, false
+	for number := set.first; number != 0; number = c.selectors[number].next {
+		s := &c.selectors[number]
+		c.animate_left -= 1 + int(s.decl_count)
+		if c.animate_left < 0 || s.decl_count != from.decl_count {
+			return false
+		}
+		begins, ends = begins || s.specificity == 0, ends || s.specificity == WHOLE
+		for &d, i in c.decls[s.decl_first:][:s.decl_count] {
+			a, b := c.decls[from.decl_first + type_of(from.decl_first)(i)], d
+			c.animate_left -= int(a.span.count + a.more.count) / 16
+			if text_of(c, a.span) != text_of(c, b.span) || text_of(c, a.more) != text_of(c, b.more) {
+				return false
+			}
+			a.span, a.more, b.span, b.more = {}, {}, {}, {}
+			if a != b {
+				return false
+			}
+		}
+	}
+	return begins && ends
 }
 
 // Whether what an element says of its opacity or visibility hides it all

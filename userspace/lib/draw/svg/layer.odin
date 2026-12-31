@@ -99,6 +99,22 @@ box_find :: proc "contextless" (r: ^Render, job: ^Job) {
 	job.box, job.ink = box(z.low, z.high), box(z.ink_low, z.ink_high)
 }
 
+// The box around an element in its own coordinates, for its own transform. https://www.w3.org/TR/css-transforms-1/#transform-box
+@(private)
+own_box :: proc "contextless" (r: ^Render, s: ^State, t: ^xml.Token, level, at, uses: int, used: ^Used, stroked: bool) -> [4]f64 {
+	own, around, view := s^, r.sizing, r.view
+	z := &r.sizing
+	z^ = {is_on = true, low = 1e300, high = -1e300, ink_low = 1e300, ink_high = -1e300}
+	bare := Bare{m = draw.MAT2D_ONE}
+	tree_draw(r, at, level, uses, used, &bare)
+	low, high := z.low, z.high
+	if stroked && own.stroke.kind != .None && t.name != "g" && t.name != "use" {
+		low, high = low - own.line.width / 2, high + own.line.width / 2
+	}
+	s^, r.sizing, r.view = own, around, view
+	return {low.x, low.y, high.x - low.x, high.y - low.y} if low.x <= high.x && low.y <= high.y else {}
+}
+
 // Instead of painting the shape in r.path
 @(private)
 sizing_add :: proc "contextless" (r: ^Render, s: ^State) {

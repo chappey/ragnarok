@@ -389,7 +389,7 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if grid_is(property, short) {
 		return grid_read(c, property, short, from, to, s)
 	}
-	if short == .None && property >= of_other(.Transform) && property <= of_other(.Transform_Origin) {
+	if short == .None && property >= of_other(.Transform) && property <= of_other(.Perspective_Origin) {
 		return move_read(c, property, from, to)
 	}
 	if short == .None && property == of_other(.Filter) {
@@ -1025,6 +1025,13 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		if len(pieces) != 1 || d.kind == .Word || !length_fits(.Padding_Top, &d) {
 			return false
 		}
+	case .Perspective: // https://www.w3.org/TR/css-transforms-2/#perspective-property
+		if d.kind == .Number && d.number == 0 {
+			d.kind, d.unit = .Length, .Px
+		}
+		if len(pieces) != 1 || d.kind != .Length && (d.kind != .Word || d.word != .None) || d.kind == .Length && d.number < 0 && !d.computed {
+			return false
+		}
 	case .Shape_Threshold: // https://www.w3.org/TR/css-shapes-1/#shape-image-threshold-property
 		if len(pieces) != 1 || d.kind != .Number && d.kind != .Percent {
 			return false
@@ -1032,7 +1039,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		d = {kind = .Number, number = clamp(d.number / (100 if d.kind == .Percent else 1), 0, 1)}
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Perspective_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play,
 	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior,

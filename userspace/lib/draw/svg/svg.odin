@@ -32,6 +32,10 @@ CLIP_POINTS     :: 8 * 1024 // of one clip
 @(private)
 CLIPS_MOST      :: 3 // within each other, that are no rectangles. The next ones are only the rectangle around
 @(private)
+CLIP_LETTER     :: 1024 // points of one letter in a clip
+@(private)
+CLIP_LEVELS     :: 8 // elements within each other, of a text in a clip
+@(private)
 USES_MOST       :: 8 // <use> of something with a <use> in it
 @(private)
 USE_WORK        :: 256 // for each element that was reached through one
@@ -135,6 +139,8 @@ State :: struct {
 	lists:                        int, // the last of Text.lists that counts
 	overflows:                    bool, // of the element itself: what is outside of its view is seen
 	filter:                       string, // of the element itself
+	moves:                        Moves, // the same, see move.odin
+	view:                         [2]f64, // what 100 % is
 	is_isolated:                  bool, // the same
 	group:                        Group, // around it
 	spread:                       f64, // how wide a text has to be, or 0
@@ -156,10 +162,12 @@ Render :: struct {
 	path:     draw.Path,
 	outline:  draw.Path, // of a clip
 	masks:    []u8, // for clips
+	clips:    bool, // letters are added to `outline`, for a clip, and not drawn
 	text:     Text,
+	text_kept: Text, // that around such letters
 	inner:    ^Render, // for the tile of a pattern, or nil
 	tile:     Tile,
-	view:     [2]f64, // what 100 % is
+	view:     [2]f64, // what 100 % is, for the element that is being drawn
 	pool:     dsa.Arena, // for filters
 	filters:  int, // within each other, that are being drawn
 	sizing:   Sizing,
@@ -366,7 +374,7 @@ render :: proc "contextless" (d: ^Drawing, to: draw.Surface, width, height: int,
 		fit.slice, fit.stretch = true, false
 	}
 	r.states[0] = state_first(d, draw.mat2d_concat(fit_matrix(d.box, f64(width), f64(height), fit), draw.mat2d_translate(0, -f64(top))), to.clip, r.masks)
-	r.view = d.box.zw
+	r.view, r.states[0].view = d.box.zw, d.box.zw
 	tree_draw(r, 0, 1, 0, nil)
 	return .Too_Complex if r.is_cut || r.work <= 0 else .None
 }
@@ -457,6 +465,7 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 	if s.is_out {
 		return
 	}
+	r.view = s.view
 	is_group, is_view, is_text := false, false, false
 	switch t.name {
 	case "g", "a", "switch":     is_group = true
@@ -475,10 +484,13 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 		s.is_out = true
 		return
 	}
-	s.clip_id, s.overflows, s.filter, s.is_isolated = "", false, "", false
+	s.clip_id, s.overflows, s.filter, s.is_isolated, s.moves = "", false, "", false, {}
 	looks_read(r, s, t)
 	if s.is_out {
 		return
+	}
+	if bare == nil && !r.text.is_measuring {
+		moves_apply(r, s, t, level, at, uses, used)
 	}
 	if bare != nil {
 		s.m, s.clip, s.opacity, s.clip_id, s.group = bare.m, bare.clip, 1, "", {}
@@ -574,7 +586,9 @@ view_enter :: proc "contextless" (r: ^Render, s: ^State, a: string, used: ^Used)
 	}
 	if box, ok := box_read(a); ok {
 		inner = draw.mat2d_concat(fit_matrix(box, max(width, 0), max(height, 0), fit_read(a)), inner)
+		width, height = box[2], box[3]
 	}
+	s.view = {width, height}
 	s.m = draw.mat2d_concat(inner, s.m)
 }
 
@@ -588,7 +602,7 @@ https://www.w3.org/TR/css-masking-1/#MaskElement
 @(private)
 clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 	one := id_find(r, s.clip_id)
-	if one == nil || s.is_hidden || r.sizing.is_on {
+	if one == nil || s.is_hidden || r.sizing.is_on || r.clips {
 		return
 	}
 	scanner := xml.Scanner{text = r.d.text, at = one.at}
@@ -641,6 +655,8 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 						shape_add(r, p, &target)
 					}
 				}
+			} else if t.name == "text" {
+				text_clip(r, s, &root, first_byte)
 			} else {
 				shape_add(r, p, &t)
 			}
@@ -665,6 +681,46 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 		r.is_cut = true
 	}
 	charge(r, r.raster.work + s.clip.rect.w * s.clip.rect.h)
+}
+
+// Adds the letters of a <text> in a <clipPath> to the clip: all of them, whatever their paint is.
+// https://www.w3.org/TR/css-masking-1/#ClipPathElement
+@(private = "file")
+text_clip :: proc "contextless" (r: ^Render, s: ^State, root: ^xml.Token, at: int) {
+	base := LEVELS_MOST - CLIP_LEVELS
+	top := &r.states[base - 1] // what is in a clip looks like that says, and not like what is cut by it
+	if uintptr(s) >= uintptr(top) {
+		r.is_cut = true
+		return
+	}
+	top^ = state_first(r.d, draw.MAT2D_ONE, s.clip.rect, nil)
+	top.view = s.view
+	looks_read(r, top, root)
+	// One letter at a time is at the end of the room for the clip
+	p, shape := &r.outline, r.path
+	r.path = draw.path_open(p.ops[CLIP_POINTS - CLIP_LETTER:], p.points[CLIP_POINTS - CLIP_LETTER:])
+	r.text_kept = r.text
+	r.clips = true
+	bare := Bare{m = draw.MAT2D_ONE, clip = top.clip}
+	tree_draw(r, at, base, 0, nil, &bare)
+	r.clips = false
+	r.text, r.path = r.text_kept, shape
+}
+
+// Puts the letter in r.path behind the others
+@(private = "file")
+letter_clip :: proc "contextless" (r: ^Render, m: draw.Mat2D) {
+	p, letter := &r.outline, &r.path
+	if letter.error != .None || max(p.point_count + letter.point_count, p.op_count + letter.op_count) > CLIP_POINTS - CLIP_LETTER {
+		r.is_cut = true
+		return
+	}
+	copy(p.ops[p.op_count:], letter.ops[:letter.op_count])
+	for q, i in letter.points[:letter.point_count] {
+		p.points[p.point_count + i] = draw.mat2d_point(m, q)
+	}
+	p.op_count += letter.op_count
+	p.point_count += letter.point_count
 }
 
 // -- Looks --
@@ -704,7 +760,7 @@ list_set :: proc "contextless" (r: ^Render, s: ^State, list: string, opacity: ^f
 		one := part_take(&list, ';')
 		key := strings.trim_controls(part_take(&one, ':'))
 		value := strings.trim_controls(part_take(&one, '!'))
-		look_set(r, s, key, value, opacity)
+		look_set(r, s, SHEET_TRANSFORM if key == "transform" else key, value, opacity)
 	}
 }
 
@@ -786,7 +842,15 @@ look_set :: proc "contextless" (r: ^Render, s: ^State, key, value: string, opaci
 		}
 	case "dominant-baseline", "alignment-baseline": s.drop = baseline_find(value)
 	case "display":   s.is_out ||= value == "none"
-	case "transform": s.m = draw.mat2d_concat(transform_read(value), s.m)
+	case "transform":        s.moves.list, s.moves.kind = value, .Attribute
+	case SHEET_TRANSFORM:
+		if _, ok := transform_read(value, true); ok {
+			s.moves.list, s.moves.kind = value, .Sheet
+		}
+	case PAGE_TRANSFORM:     s.moves.list, s.moves.kind = value, .Page
+	case PAGE_SINGLE:        s.moves.single = value
+	case "transform-origin": s.moves.origin = value
+	case "transform-box":    s.moves.box = value
 	}
 }
 
@@ -866,6 +930,10 @@ part_read :: proc "contextless" (part: ^f64, value: string) {
 shape_paint :: proc "contextless" (r: ^Render, s: ^State) {
 	if r.sizing.is_on {
 		sizing_add(r, s)
+		return
+	}
+	if r.clips {
+		letter_clip(r, s.m)
 		return
 	}
 	bounds, seen := draw.path_bounds(&r.path, s.m)

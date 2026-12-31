@@ -59,6 +59,10 @@ Page :: struct {
 	scrolls:  [SCROLLS_MOST]Scroll,
 	corner_count: int,
 	in_group: bool,
+	group_used: int, // pixels of `group` that hold what is drawn aside around this
+	group_depth: int,
+	pieces:   [PIECES_MOST]Piece, // see scene.odin
+	piece_count: int,
 	spread:   int, // pixels that were blurred for shadows of text in this painting
 	shadows:  Text_Shadows,
 	text_ground: Text_Ground,

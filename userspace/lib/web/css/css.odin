@@ -106,6 +106,7 @@ Words :: enum u8 {
 	Ruby_Align, Ruby_Overhang, // see lib:web/layout/ruby.odin
 	Font_Kerning, // letters are never moved towards each other here
 	Synthesis_Weight, Synthesis_Style, Synthesis_Caps, Synthesis_Position, // none if a look that the font lacks is not made up
+	Transform_Style, Backface_Visibility, Transform_Box, // see move.odin
 }
 WORDS_INHERITED :: bit_set[Words; u128] {
 	.Font_Caps, .Ruby_Position, .Ruby_Align, .Ruby_Overhang, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
@@ -124,7 +125,7 @@ Others :: enum u8 {
 	Background_Image, Mask, Content,
 	Grid_Columns, Grid_Rows, Grid_Auto_Columns, Grid_Auto_Rows, Grid_Areas, Column_Start, Column_End, Row_Start, Row_End,
 	Background_Size, Mask_Size, Mask_Position, Mask_Repeat, Fill, Stroke, Stroke_Width,
-	Transform, Translate, Rotate, Scale, Transform_Origin,
+	Transform, Translate, Rotate, Scale, Transform_Origin, Perspective_Origin, Perspective,
 	Box_Shadow, Object_Fit, Object_Position, Background_Origin, Background_Clip,
 	Container_Type, Container_Name, Aspect_Ratio, Counter_Reset, Counter_Increment, Counter_Set,
 	Outline_Style, Outline_Width, Outline_Offset, Outline_Color, // the style is worked out first
@@ -297,7 +298,7 @@ Rare :: struct {
 	lines: [4]Span, // in a grid, for line_read: first and last column, first and last row
 	ground_size, ground_origin, mask, mask_size, mask_at, mask_repeat: Span, // see ground.odin
 	fill, stroke, stroke_width: Span, // of a part of an SVG drawing
-	transform, translate, rotate, scale, origin: Span, // see move.odin
+	transform, translate, rotate, scale, origin, view_at: Span, // see move.odin. The last one is perspective-origin
 	shadow, fit, fit_at, ground_clip: Span, // see shine.odin
 	counter_reset, counter_increment, counter_set: Span, // see counters.odin
 	anchor_name, position_anchor, fallbacks: Span, // see anchor.odin
@@ -324,6 +325,8 @@ Rare :: struct {
 	intrinsic:  [2]Intrinsic, // width and height
 	shape_margin: Len, // how far around the shape its lines stay away
 	line_inset:  [2]Len, // text-decoration-inset, at the start and at the end
+	perspective: f32, // how far away the eye is from what is in it, if `has_view`
+	has_view:   b32,
 	shape_threshold: f32, // how solid a pixel of its picture has to be more than, of 1
 }
 

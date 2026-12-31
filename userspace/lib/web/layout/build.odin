@@ -35,6 +35,11 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 	if s.before != 0 {
 		generated_add(l, &b, s.before, top)
 	}
+	if d.nodes[top].tag == .Details && d.nodes[top].space == .None && !has_summary(d, top) {
+		_, open := html.attr(d, top, "open")
+		text_add(l, &b, top, "\u25BE Details" if open else "\u25B8 Details", s, l.boxes[box].style)
+		lines_close(l, &b)
+	}
 	id := html.flat_first(d, top)
 	for id != 0 {
 		descends := node_build(l, &b, id)
@@ -625,7 +630,7 @@ generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: I
 	if made == 0 {
 		return
 	}
-	l.boxes[made].floats, l.boxes[made].out, l.boxes[made].item = s.word[.Float] != .None, out, b.above
+	l.boxes[made].floats, l.boxes[made].out, l.boxes[made].item, l.boxes[made].generated = s.word[.Float] != .None, out, b.above, true
 	if in_line {
 		l.boxes[made].parent, l.boxes[made].line_wide = b.lines, true
 		item_add(l, b, {kind = .Out if out else .Float if s.word[.Float] != .None else .Atom, style = number, box = made})
@@ -639,6 +644,18 @@ generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: I
 	if !passed {
 		l.letter = letter
 	}
+}
+
+// Without one a <details> has a line of our own.
+// https://html.spec.whatwg.org/multipage/interactive-elements.html#the-details-element
+@(private)
+has_summary :: proc "contextless" (d: ^html.Document, details: Id) -> bool {
+	for at := d.nodes[details].first; at != 0; at = d.nodes[at].next {
+		if d.nodes[at].tag == .Summary {
+			return true
+		}
+	}
+	return false
 }
 
 // Whether something in a <details> is to be seen: its summary always, the rest if it is open.

@@ -66,6 +66,7 @@ Box :: struct {
 	line_wide: bool, // in a line
 	shared:  bool, // its borders collapse with those beside it
 	is_flat: bool, // the margins above and below it are one
+	generated: bool, // it is the ::before or ::after of the element around it
 	vague:   bool, // in a flex container: a height in it is a part of another one
 	definite: bool, // there too: it was laid out for the height that it has
 	collapsed: bool, // there too: only as high as its line, or as wide, which is `flexed`
@@ -233,6 +234,8 @@ Frame :: struct {
 	all_w, all_h: f32, // Cut and Scroll: how large it is inside
 	limit:   Rect, // Sticky: where it can be
 	m:       css.Matrix, // Moved
+	scene:   u16, // Moved: the frame that began the space that it shares with others, or 0. Then `m` is from it out of all of that
+	is_away: bool, // Moved: nothing of it is seen, see css.is_lost
 	anchor:  u16, // Following: the frame that the anchor is in
 	along:   [2]bool, // and on which axes it follows that
 }

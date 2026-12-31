@@ -16,7 +16,7 @@ as they are in the sheet are given like that, and most shorthands are empty.
 @(private = "file", rodata)
 CONSTANT := [?][2]string {
 	{"backdrop-filter", "none"},
-	{"will-change", "auto"}, {"perspective", "none"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
+	{"will-change", "auto"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
 	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"},
 	{"animation-timing-function", "ease"}, {"font-stretch", "100%"}, {"color-scheme", "normal"},
@@ -508,10 +508,20 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 			put(t, "none")
 			return
 		}
+		m := transform_of(c, s, w, h)
+		if !is_plane(m) {
+			put(t, "matrix3d(")
+			for one, i in m {
+				put(t, ", " if i > 0 else "")
+				number_put(t, one / t.zoom if i >= 12 && i < 15 else one * t.zoom if i < 12 && i & 3 == 3 else one)
+			}
+			put(t, ")")
+			return
+		}
 		put(t, "matrix(")
-		for one, i in transform_of(c, s, w, h) {
+		for from, i in PLANE {
 			put(t, ", " if i > 0 else "")
-			number_put(t, one if i < 4 else one / t.zoom)
+			number_put(t, m[from] if i < 4 else m[from] / t.zoom)
 		}
 		put(t, ")")
 	case .Translate: span_put(c, t, rare.translate, "none")
@@ -522,6 +532,21 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		pixels_put(t, point.x)
 		put(t, " ")
 		pixels_put(t, point.y)
+		if point.z != 0 {
+			put(t, " ")
+			pixels_put(t, point.z)
+		}
+	case .Perspective_Origin:
+		point := view_origin(c, s, w, h)
+		pixels_put(t, point.x)
+		put(t, " ")
+		pixels_put(t, point.y)
+	case .Perspective:
+		if rare.has_view {
+			pixels_put(t, rare.perspective)
+		} else {
+			put(t, "none")
+		}
 	case .Box_Shadow:        span_put(c, t, rare.shadow, "none")
 	case .Text_Shadow:       span_put(c, t, s.text_shadow, "none")
 	case .Object_Fit:        span_put(c, t, rare.fit, "fill")
@@ -748,8 +773,8 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 		case .Box_Shadow, .Text_Shadow:
 			shadows_put(c, s, &w, r.shadow if o == .Box_Shadow else s.text_shadow, o == .Text_Shadow)
 			return written(&w)
-		case .Transform_Origin, .Object_Position:
-			text := r.origin if o == .Transform_Origin else r.fit_at
+		case .Transform_Origin, .Perspective_Origin, .Object_Position:
+			text := r.origin if o == .Transform_Origin else r.view_at if o == .Perspective_Origin else r.fit_at
 			pieces: [PIECES_MOST]Piece
 			sizes := sizes_of(c, s)
 			both := [2]Decl{{kind = .Percent, number = 50}, {kind = .Percent, number = 50}}
