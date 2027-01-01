@@ -458,7 +458,9 @@ inline_frame :: #force_no_inline proc "contextless" (l: ^Layout, item, holder: u
 			r := inline_bounds(l, holder, next)
 			dx, dy := moved_by(l, next, holder)
 			r.x, r.y = r.x + x + dx, r.y + y + dy
-			if made = frame_add(l, {kind = .Filtered, outer = frame, node = node, style = style_, rect = r, is_inline = true}); made == frame {
+			first := inline_bounds(l, holder, next, true)
+			first.x, first.y = first.x + x + dx, first.y + y + dy
+			if made = frame_add(l, {kind = .Filtered, outer = frame, node = node, style = style_, rect = r, limit = first, is_inline = true}); made == frame {
 				return frame
 			}
 			out_add(l, {kind = .Filter, frame = made, style = style_, x = r.x, y = r.y, w = r.w, h = r.h})
@@ -478,9 +480,9 @@ is_part_of :: proc "contextless" (l: ^Layout, item, whole: u32) -> bool {
 	return false
 }
 
-// Around all boxes of an inline element, with the blocks in it, from the corner of the box that holds it
+// Around all boxes of an inline element, with the blocks in it, or only the first one, from the corner of the box that holds it
 @(private)
-inline_bounds :: proc "contextless" (l: ^Layout, holder, item: u32) -> Rect {
+inline_bounds :: proc "contextless" (l: ^Layout, holder, item: u32, is_first := false) -> Rect {
 	area := AREA_NONE
 	for child := l.boxes[holder].first; child != 0; child = l.boxes[child].next {
 		b := &l.boxes[child]
@@ -492,6 +494,9 @@ inline_bounds :: proc "contextless" (l: ^Layout, holder, item: u32) -> Rect {
 		}
 		for &frag in l.frags[b.frag_first:][:b.frag_count] {
 			if frag.kind == .Back && frag.node == l.items[item].node && frag.style == l.items[item].style {
+				if is_first {
+					return {b.x + frag.x, b.y + frag.y, frag.w, frag.h}
+				}
 				area_add(&area, {b.x + frag.x, b.y + frag.y, b.x + frag.x + frag.w, b.y + frag.y + frag.h})
 			}
 		}
@@ -710,7 +715,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		return // it has a slice of its own
 	}
 	position := s.word[.Position]
-	is_cut := s.word[.Clip_Path] == .Hidden || s.word[.Clip] == .Hidden && (position == .Absolute || position == .Fixed)
+	is_cut := s.clips == .All || s.word[.Clip] == .Hidden && (position == .Absolute || position == .Fixed)
 	if s.opacity < 0.05 || is_cut {
 		return
 	}
@@ -774,7 +779,11 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			} else if b.floats {
 				place.frame = float_frame(l, place.box, place.y, place.frame)
 			}
-			if top := top_at(l, place.box) if is_out else -1; top >= 0 {
+			top := top_at(l, place.box) if is_out else -1
+			if is_out && top < 0 {
+				place.frame = clipped_frame(l, place.box, place.frame)
+			}
+			if top >= 0 {
 				sh.tops[top], sh.waits[top] = place^, true
 				return
 			}
@@ -812,7 +821,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		}
 	}
 	frame := Frame{outer = place.frame, node = b.node, style = b.style, rect = {x, y, b.w, b.h}}
-	if position == .Fixed && place.frame == l.root_frame { // else it is in one that is transformed
+	if position == .Fixed && (place.frame == l.root_frame || is_in_window(l, place.box, place.frame)) { // else it is in one that is transformed
 		frame.kind = .Fixed
 		place.frame = frame_add(l, frame)
 		frame.outer = place.frame
@@ -835,8 +844,9 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		frame.outer = place.frame
 	}
 	if .Root in effects {
-		frame.kind = .Filtered
+		frame.kind, frame.box = .Filtered, place.box
 		place.frame = frame_add(l, frame)
+		frame.box = 0
 		if place.frame != frame.outer {
 			out_add(l, {kind = .Filter, frame = place.frame, style = b.style, x = x, y = y, w = b.w, h = b.h, ground = l.group.level})
 			if b.node == l.d.html {
@@ -936,6 +946,38 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	}
 	place.frame = frame_add(l, frame)
 	return own, true
+}
+
+// Whether a fixed box goes by the window, although it has the frame of a clip-path around it
+@(private)
+is_in_window :: proc "contextless" (l: ^Layout, box: u32, frame: u16) -> bool {
+	if f := &l.frames[frame]; f.kind != .Filtered || l.c.styles[f.style].clips == .None {
+		return false
+	}
+	holder, item := holder_of(l, box)
+	return holder == 0 && item == 0
+}
+
+/*
+The frame of a box that is placed by one further out than its parent: that of the innermost clip-path in between, which cuts it off
+all the same, or `frame`. Our choice: whatever else cuts off the element with that one then does so too.
+https://www.w3.org/TR/css-masking-1/#the-clip-path
+*/
+@(private)
+clipped_frame :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, frame: u16) -> u16 {
+	holder, _ := holder_of(l, box)
+	for at := l.boxes[box].parent; at != 0 && at != holder; at = l.boxes[at].parent {
+		b := &l.boxes[at]
+		if b.kind == .Lines || b.node == 0 && !b.generated || style(l, at).clips == .None {
+			continue
+		}
+		for one := b.frame; one != 0; one = l.frames[one].outer {
+			if l.frames[one].kind == .Filtered && l.frames[one].box == at {
+				return one
+			}
+		}
+	}
+	return frame
 }
 
 // Of a box that is in another column: only what is positioned in it by a box around it.

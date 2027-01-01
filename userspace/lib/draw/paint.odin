@@ -114,7 +114,7 @@ clip_rect :: proc "contextless" (c: ^Clip, r: Rect) {
 	c.rect = intersect(c.rect, r)
 }
 
-@(private)
+// The mask of some pixels in the rectangle of a clip that has one
 clip_row :: proc "contextless" (c: ^Clip, x, y, count: int) -> []u8 {
 	return c.masks[c.mask + (y - c.of.y) * c.of.w + x - c.of.x:][:count]
 }

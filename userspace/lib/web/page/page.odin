@@ -325,7 +325,7 @@ out_at :: proc "contextless" (p: ^Page, x, y: f32, backs := false) -> (out: int,
 			frame = o.frame
 			at, there = local(p, frame, {x, y}, backs)
 		}
-		if there && at.x >= o.x && at.x < o.x + o.w && at.y >= o.y && at.y < o.y + o.h {
+		if there && at.x >= o.x && at.x < o.x + o.w && at.y >= o.y && at.y < o.y + o.h && clips_show(p, frame, {x, y}) {
 			if (o.node != 0 || o.kind == .Text) && o.kind != .Bars && o.kind != .Filter && p.styles[o.style].word[.Pointer_Events] != .None && !is_inert(p, o.node) {
 				return i, true
 			}

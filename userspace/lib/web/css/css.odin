@@ -22,7 +22,7 @@ Counter Styles 3, for counter() and counters(), without @counter-style and symbo
 Animations 1, of March 2023        https://www.w3.org/TR/css-animations-1/
 Anchor Positioning 1, without position-area and @position-try   https://drafts.csswg.org/css-anchor-position-1/
 Multi-column Layout 1, Fragmentation 3        https://www.w3.org/TR/css-multicol-1/ https://www.w3.org/TR/css-break-3/
-Shapes 1, for shape-outside        https://www.w3.org/TR/css-shapes-1/
+Shapes 1, for shape-outside and clip-path https://www.w3.org/TR/css-shapes-1/
 Viewport 1, for zoom               https://drafts.csswg.org/css-viewport/
 Fonts 4, without what a font has to have itself, as its small capitals and ligatures. For @font-face see face.odin   https://www.w3.org/TR/css-fonts-4/
 
@@ -94,7 +94,7 @@ Words :: enum u8 {
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 	Lanes_Direction, // which way grid lanes run, and what in them is backwards
 	Lanes_Pack, // dense if later items fill the holes that they leave
-	Clip, Clip_Path, // hidden if they leave nothing, and clip if that one leaves something, which is not cut off
+	Clip, // hidden if it leaves nothing. What leaves something is not cut off
 	Text_Overflow,
 	Box_Orient, // of a -webkit-box, vertical or horizontal
 	Pointer_Events, // none if it lets the pointer through
@@ -145,7 +145,7 @@ Others :: enum u8 {
 	Column_Inset_Cap_Start, Column_Inset_Cap_End, Column_Inset_Junction_Start, Column_Inset_Junction_End, // see gaps.odin
 	Row_Inset_Cap_Start, Row_Inset_Cap_End, Row_Inset_Junction_Start, Row_Inset_Junction_End,
 	Contain, Content_Visibility, Intrinsic_Width, Intrinsic_Height,
-	Shape_Outside, Shape_Margin, Shape_Threshold, // see shape.odin
+	Shape_Outside, Shape_Margin, Shape_Threshold, Clip_Path, // see shape.odin
 	Zoom, // worked out before all others
 	Font_Ligatures, // font-variant-ligatures
 	Font_Size_Adjust, // see face.odin
@@ -273,6 +273,7 @@ Style :: struct {
 	text_shadow: Span, // for text_shadows_of
 	emphasis:    Emphasis,
 	masked:      bool, // the background is only to be seen through a picture, that of Rare.mask
+	clips:       Clips, // what Rare.clip leaves of it
 	content:     Span, // for ::before and ::after, with \" \" around texts, as it stands in the sheet
 	before, after: u32, // the styles of those two, or 0
 	scope:       u32, // of custom properties
@@ -316,6 +317,7 @@ Rare :: struct {
 	blend, will_change: Span, // mix-blend-mode and will-change, for effects_of
 	view_name:  Span, // view-transition-name, for effects_of
 	shape:      Span, // shape-outside, for shape_of
+	clip:       Span, // clip-path, for clip_of
 	moving:     Span, // the variables that `transition-property` names, for custom_moving
 	anchored:   [int(Lengths.Margin_Left) + 1]Span, // by Lengths: the texts of those that go by an anchor
 	rule_lists: [2][3]Span, // for rules_open: the styles, widths and colors of the lines between columns and rows, if there are several
@@ -339,6 +341,8 @@ Rare :: struct {
 	perspective: f32, // how far away the eye is from what is in it, if `has_view`
 	has_view:   b32,
 	shape_threshold: f32, // how solid a pixel of its picture has to be more than, of 1
+	radii_down: [4]Len, // how far round corners reach down, for those in `has_down`: see radius_down
+	has_down:   bit_set[0 ..< 4; u32],
 }
 
 // What of a box has nothing to do with what is around it. https://www.w3.org/TR/css-contain-2/#contain-property

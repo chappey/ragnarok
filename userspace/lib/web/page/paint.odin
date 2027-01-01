@@ -31,14 +31,15 @@ FOCUS :: u32(0x3584E4) // our choice: around what has the keyboard
 paint :: proc "contextless" (p: ^Page, to: draw.Surface, x, y: int) {
 	area := to.clip
 	look(p, {f32(x), f32(y), f32(area.w), f32(area.h)})
-	draw.fill(to, area, p.l.ground & 0xFFFFFF if p.has_page else 0xFFFFFF)
+	is_cut := p.has_page && p.styles[p.d.nodes[p.d.html].user].clips != .None // then its background comes with what is in <html>
+	draw.fill(to, area, p.l.ground & 0xFFFFFF if p.has_page && !is_cut else 0xFFFFFF)
 	p.corner_count, p.in_group, p.text_ground, p.window = 0, false, {}, area
 	p.spread, p.shadows = 0, {}
 	p.group_used, p.group_depth, p.piece_count = 0, 0, 0
 	rest := p.outs[p.l.out_count:]
 	p.layers, p.covers = {memory = ([^]u8)(raw_data(rest))[:len(rest) * size_of(layout.Out)]}, false
 	shapes_ask(p)
-	if p.has_page && p.l.ground_style != 0 {
+	if p.has_page && p.l.ground_style != 0 && !is_cut {
 		ground_picture(p, to, pixels_of(p.l.ground_at, {x, y}, {area.x, area.y}), &p.styles[p.l.ground_style])
 	}
 	backdrops_paint(p, to, nil, {x, y}, {area.x, area.y}, 0, p.l.out_count, 0, 0)
@@ -211,9 +212,35 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 			.Top = {r.x, r.y, r.w, w}, .Bottom = {r.x, r.y + r.h - w, r.w, w},
 			.Left = {r.x, r.y + w, w, r.h - 2 * w}, .Right = {r.x + r.w - w, r.y + w, w, r.h - 2 * w},
 		}
+		radii: Radii
+		kept: Corners
+		if is_rounded(s) { // it goes around the corners as the border does
+			out := line.width + line.offset
+			own := radii_of(&p.c, s, f32(r.w) - 2 * out, f32(r.h) - 2 * out)
+			inside := radii_around(own, line.offset)
+			radii = radii_around(own, out)
+			kept = corners_keep(p, into, r, &radii)
+			inks: [css.Side]u32
+			for side in css.Side {
+				inks[side] = ink_of(line.color, line.style, side)
+			}
+			zones := border_corners(into, r, &radii, &inside, {.Top = w, .Right = w, .Bottom = w, .Left = w}, inks)
+			if zones != {} {
+				for &zone in zones {
+					zone = {max(zone.x, w), max(zone.y, w)} if zone != {} else {0, w}
+				}
+				sides = {
+					.Top = {r.x + zones[0].x, r.y, r.w - zones[0].x - zones[1].x, w},
+					.Bottom = {r.x + zones[3].x, r.y + r.h - w, r.w - zones[3].x - zones[2].x, w},
+					.Left = {r.x, r.y + zones[0].y, w, r.h - zones[0].y - zones[3].y},
+					.Right = {r.x + r.w - w, r.y + zones[1].y, w, r.h - zones[1].y - zones[2].y},
+				}
+			}
+		}
 		for place, side in sides {
 			side_paint(into, place, side, w, line.style, ink_of(line.color, line.style, side))
 		}
+		corners_put(p, into, r, &radii, &kept)
 	}
 }
 
@@ -266,7 +293,7 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 	kept: Corners
 	round := is_rounded(s)
 	if round {
-		radii = radii_of(s, f32(r.w), f32(r.h))
+		radii = radii_of(&p.c, s, f32(r.w), f32(r.h))
 		if .Left not_in ends {
 			radii[0], radii[3] = {}, {}
 		}
@@ -310,14 +337,18 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 		inside := radii_inside(radii, f32(border[.Top]), f32(border[.Right]), f32(border[.Bottom]), f32(border[.Left]))
 		shadows_paint(p, to, inner, &inside, s, true)
 	}
-	zones := border_corners(to, around, &radii, border, s)
+	inks: [css.Side]u32
+	for side in css.Side {
+		inks[side] = border_ink(s, side)
+	}
+	edge := radii_inside(radii, f32(border[.Top]), f32(border[.Right]), f32(border[.Bottom]), f32(border[.Left]))
+	zones := border_corners(to, around, &radii, &edge, border, inks)
 	for side in css.Side {
 		w := border[side]
 		if w == 0 {
 			continue
 		}
 		style := s.word[css.Words(int(css.Words.Border_Top_Style) + int(side))]
-		ink := border_ink(s, side)
 		line: draw.Rect
 		switch side {
 		case .Top:    line = {around.x + zones[0].x, around.y, around.w - zones[0].x - zones[1].x, w}
@@ -325,7 +356,7 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 		case .Left:   line = {around.x, around.y + zones[0].y, w, around.h - zones[0].y - zones[3].y}
 		case .Right:  line = {around.x + around.w - w, around.y + zones[1].y, w, around.h - zones[1].y - zones[2].y}
 		}
-		side_paint(to, line, side, w, style, ink)
+		side_paint(to, line, side, w, style, inks[side])
 	}
 	if round {
 		corners_put(p, to, r, &radii, &kept)
@@ -659,7 +690,7 @@ picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 			for side in css.Side {
 				less[side] = s.length[css.Lengths(int(css.Lengths.Border_Top_Width) + int(side))].px + s.length[css.Lengths(int(css.Lengths.Padding_Top) + int(side))].px
 			}
-			radii := radii_of(s, f32(r.w) + less[.Left] + less[.Right], f32(r.h) + less[.Top] + less[.Bottom])
+			radii := radii_of(&p.c, s, f32(r.w) + less[.Left] + less[.Right], f32(r.h) + less[.Top] + less[.Bottom])
 			radii = radii_inside(radii, less[.Top], less[.Right], less[.Bottom], less[.Left])
 			kept := corners_keep(p, to, r, &radii)
 			picture_draw(draw.clipped(to, r), at, from)

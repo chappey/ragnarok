@@ -167,7 +167,7 @@ tile_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_Sta
 	charge(r, USE_WORK + 4 * len(black))
 	q := r.inner
 	q.work, q.asked, q.check, q.user_ptr, q.is_cut, q.view = r.work, r.asked, r.check, r.user_ptr, false, r.view
-	q.pool, q.filters = r.pool, r.filters
+	q.pool, q.filters, q.shapes = r.pool, r.filters, r.shapes
 	used := Used{is_pattern = true}
 	for pixels in ([2][]u32{black, white}) {
 		q.to = draw.surface(raw_data(pixels), width, width, height)

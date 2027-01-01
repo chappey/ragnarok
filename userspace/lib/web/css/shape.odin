@@ -8,10 +8,11 @@ import "lib:web/html"
 
 /*
 The shape that lines run along beside a float, instead of its margin box: https://www.w3.org/TR/css-shapes-1/
+And the one that is left of an element with `clip-path`: https://www.w3.org/TR/css-masking-1/#the-clip-path
 
-What comes out is a list of straight edges in no order, from the corner of the margin box, with curves in short pieces. That is
-enough to find out how far a shape reaches at some height, so which side of an edge is inside does not matter.
-Left out: the second radius of a corner in `border-radius`, words for a place in shape(), and points relative to others there.
+What comes out is a list of straight edges from the corner of the margin box, with curves in short pieces. Each line around a
+part of the shape is closed, and its edges come one after the other.
+Left out: places in shape() that are said with three or four values.
 */
 
 Shape_Box :: enum u8 {
@@ -20,6 +21,7 @@ Shape_Box :: enum u8 {
 	Padding,
 	Content,
 	Half_Border, // through the middle of the border
+	View, // of a drawing. For any other element it is the border box
 }
 
 Shape_Kind :: enum u8 {
@@ -27,6 +29,14 @@ Shape_Kind :: enum u8 {
 	Box, // with its round corners
 	Basic, // a function like circle()
 	Picture, // what is solid enough in it
+	Link, // for a clip: to a <clipPath>, in `pick.url`
+}
+
+// What a `clip-path` leaves of an element
+Clips :: enum u8 {
+	None, // there is none, so all of it
+	Part,
+	All, // it cuts all of it off
 }
 
 Shape :: struct {
@@ -45,6 +55,7 @@ Edges :: struct {
 	into:      []Edge, // or nil, to see whether a value is a good one
 	count:     int,
 	cut:       bool, // there was no room for all of them
+	is_even:   bool, // what two lines go around is outside again. https://www.w3.org/TR/SVG2/painting.html#FillRuleProperty
 	at:        [2]f32, // where the box begins that the coordinates are of
 	low, high: [2]f32, // the box around them
 }
@@ -63,11 +74,12 @@ share_of :: #force_inline proc "contextless" (v: Share, side: f32) -> f32 {
 	return clamp(v.px + v.part * side, -FAR, FAR)
 }
 
-// https://www.w3.org/TR/css-shapes-1/#shape-outside-property
+// https://www.w3.org/TR/css-shapes-1/#shape-outside-property and https://www.w3.org/TR/css-masking-1/#the-clip-path
 @(private)
-shape_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (shape: Shape, ok: bool) {
+shape_read :: proc "contextless" (c: ^Sheets, from, to: int, is_clip := false) -> (shape: Shape, ok: bool) {
 	r := Reader{c, from, to}
 	has_box := false
+	shape.box = .Border if is_clip else .Margin
 	for {
 		t := next_solid(&r)
 		#partial switch t.kind {
@@ -81,7 +93,7 @@ shape_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (shape: Shape, o
 			if html.same(name, "none") {
 				return {}, !has_box && shape.kind == .None && next_solid(&r).kind == .End
 			}
-			if has_box || shape.kind == .Picture {
+			if has_box || shape.kind == .Picture || shape.kind == .Link {
 				return
 			}
 			switch {
@@ -90,6 +102,10 @@ shape_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (shape: Shape, o
 			case html.same(name, "padding-box"):     shape.box = .Padding
 			case html.same(name, "content-box"):     shape.box = .Content
 			case html.same(name, "half-border-box"): shape.box = .Half_Border
+			// https://www.w3.org/TR/css-masking-1/#typedef-geometry-box: those of a drawing are these for a box
+			case is_clip && html.same(name, "fill-box"): shape.box = .Content
+			case is_clip && html.same(name, "stroke-box"): shape.box = .Border
+			case is_clip && html.same(name, "view-box"): shape.box = .View
 			case: return
 			}
 			has_box = true
@@ -107,6 +123,13 @@ shape_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (shape: Shape, o
 			if has_box {
 				return
 			}
+			if is_clip {
+				if t.kind != .Url {
+					return
+				}
+				shape.kind, shape.pick.url = .Link, t.text
+				continue
+			}
 			shape.pick = pick_read(&r, &t) or_return
 			shape.kind = .Picture
 		case: return
@@ -120,6 +143,14 @@ shape_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> Shape {
 		return {}
 	}
 	return shape_read(c, int(text.at), int(text.at + text.count)) or_else {}
+}
+
+clip_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> Shape {
+	text := rare_of(c, s).clip
+	if text.count == 0 {
+		return {}
+	}
+	return shape_read(c, int(text.at), int(text.at + text.count), true) or_else {}
 }
 
 // Where one of its boxes is in the margin box of an element whose border box has that size.
@@ -137,7 +168,7 @@ box_less :: proc "contextless" (s: ^Style, box: Shape_Box, margin, pad: [Side]f3
 		border := min(s.length[Lengths(int(Lengths.Border_Top_Width) + int(side))].px, pad[side])
 		switch box {
 		case .Margin:      less[side] = -margin[side]
-		case .Border:
+		case .Border, .View:
 		case .Padding:     less[side] = border
 		case .Content:     less[side] = pad[side]
 		case .Half_Border: less[side] = border / 2
@@ -146,8 +177,9 @@ box_less :: proc "contextless" (s: ^Style, box: Shape_Box, margin, pad: [Side]f3
 	return
 }
 
-// The edges of a shape that is no picture. None: nothing is in the way of the lines. False if there are too many of them.
-shape_edges :: proc "contextless" (c: ^Sheets, s: ^Style, shape: ^Shape, size: [2]f32, margin, pad: [Side]f32, into: []Edge) -> (count: int, ok: bool) {
+// The edges of a shape that is no picture, and whether they count by the rule of evenodd. None: nothing is inside. False if there
+// are too many of them.
+shape_edges :: proc "contextless" (c: ^Sheets, s: ^Style, shape: ^Shape, size: [2]f32, margin, pad: [Side]f32, into: []Edge) -> (count: int, is_even, ok: bool) {
 	at, room := shape_box(s, shape.box, size, margin, pad)
 	e := Edges{into = into, at = at, low = {FAR, FAR}, high = {-FAR, -FAR}}
 	if shape.kind == .Basic {
@@ -156,8 +188,7 @@ shape_edges :: proc "contextless" (c: ^Sheets, s: ^Style, shape: ^Shape, size: [
 	} else {
 		corners: [4][2]f32
 		for &one, i in corners {
-			v := s.length[Lengths(int(Lengths.Radius_Top_Left) + i)]
-			one = {max(of_side(v, size.x), 0), max(of_side(v, size.y), 0)}
+			one = {max(of_side(s.length[Lengths(int(Lengths.Radius_Top_Left) + i)], size.x), 0), max(of_side(radius_down(c, s, i), size.y), 0)}
 		}
 		corners_fit(&corners, size)
 		less := box_less(s, shape.box, margin, pad)
@@ -177,10 +208,49 @@ shape_edges :: proc "contextless" (c: ^Sheets, s: ^Style, shape: ^Shape, size: [
 		}
 		round_add(&e, {}, room, &corners)
 	}
+	return edges_done(&e)
+}
+
+@(private = "file")
+edges_done :: proc "contextless" (e: ^Edges) -> (count: int, is_even, ok: bool) {
 	if e.high.x <= e.low.x || e.high.y <= e.low.y { // it has no area
-		return 0, true
+		return 0, e.is_even, true
 	}
-	return e.count, !e.cut
+	return e.count, e.is_even, !e.cut
+}
+
+// The lines along edges, as a path
+edges_path :: proc "contextless" (p: ^draw.Path, edges: []Edge) {
+	for one, i in edges {
+		if i == 0 || one.a != edges[i - 1].b {
+			draw.move_to(p, f64(one.a.x), f64(one.a.y))
+		}
+		draw.line_to(p, f64(one.b.x), f64(one.b.y))
+	}
+}
+
+// -- In a drawing --
+
+// Reads a `clip-path` that is no link, for lib:draw/svg. `c` is one without any sheet, that has room for texts.
+drawing_shape :: proc "contextless" (c: ^Sheets, text: string, view: [2]f32) -> (shape: Shape, ok: bool) {
+	c.used, c.cut, c.zoom = 1, false, 1
+	c.width, c.height = view.x, view.y
+	kept := keep(c, text)
+	shape, ok = shape_read(c, int(kept.at), int(kept.at + kept.count), true)
+	return shape, ok && !c.cut && (shape.kind == .Basic || shape.kind == .Box)
+}
+
+// Its edges for the box that it is relative to. `letter` is the size of the font.
+drawing_edges :: proc "contextless" (c: ^Sheets, shape: ^Shape, at, room: [2]f32, letter: f32, into: []Edge) -> (count: int, is_even, ok: bool) {
+	e := Edges{into = into, at = at, low = {FAR, FAR}, high = {-FAR, -FAR}}
+	if shape.kind == .Basic {
+		sizes := Sizes{font = letter, root = 16, line = letter * 1.2}
+		basic_read(c, shape.basic, &sizes, room, &e) or_return
+	} else {
+		corners: [4][2]f32
+		round_add(&e, {}, room, &corners)
+	}
+	return edges_done(&e)
 }
 
 @(private = "file")
@@ -219,20 +289,20 @@ round_add :: proc "contextless" (e: ^Edges, low, high: [2]f32, corners: ^[4][2]f
 	corners_fit(corners, high - low)
 	r := corners
 	edge_add(e, {low.x + r[0].x, low.y}, {high.x - r[1].x, low.y})
-	edge_add(e, {high.x, low.y + r[1].y}, {high.x, high.y - r[2].y})
-	edge_add(e, {high.x - r[2].x, high.y}, {low.x + r[3].x, high.y})
-	edge_add(e, {low.x, high.y - r[3].y}, {low.x, low.y + r[0].y})
-	if r[0] != {} {
-		quarter_add(e, {low.x + r[0].x, low.y}, {low.x, low.y + r[0].y}, true)
-	}
 	if r[1] != {} {
 		quarter_add(e, {high.x - r[1].x, low.y}, {high.x, low.y + r[1].y}, true)
 	}
+	edge_add(e, {high.x, low.y + r[1].y}, {high.x, high.y - r[2].y})
 	if r[2] != {} {
-		quarter_add(e, {high.x - r[2].x, high.y}, {high.x, high.y - r[2].y}, true)
+		quarter_add(e, {high.x, high.y - r[2].y}, {high.x - r[2].x, high.y}, false)
 	}
+	edge_add(e, {high.x - r[2].x, high.y}, {low.x + r[3].x, high.y})
 	if r[3] != {} {
 		quarter_add(e, {low.x + r[3].x, high.y}, {low.x, high.y - r[3].y}, true)
+	}
+	edge_add(e, {low.x, high.y - r[3].y}, {low.x, low.y + r[0].y})
+	if r[0] != {} {
+		quarter_add(e, {low.x, low.y + r[0].y}, {low.x + r[0].x, low.y}, false)
 	}
 }
 
@@ -419,8 +489,8 @@ corners_read :: proc "contextless" (r: ^Reader, sizes: ^Sizes, box: [2]f32) -> (
 circle_read :: proc "contextless" (r: ^Reader, is_circle: bool, sizes: ^Sizes, box: [2]f32, e: ^Edges) -> bool {
 	c := r.c
 	Radius :: struct {
-		share:            Share,
-		is_side, is_far: bool,
+		share:                      Share,
+		is_side, is_far, is_corner: bool, // one of them, or `share`
 	}
 	radii := [2]Radius{{is_side = true}, {is_side = true}}
 	count := 0
@@ -454,19 +524,29 @@ circle_read :: proc "contextless" (r: ^Reader, is_circle: bool, sizes: ^Sizes, b
 		switch {
 		case html.same(word, "closest-side"):
 		case html.same(word, "farthest-side"): radii[count].is_far = true
+		case html.same(word, "closest-corner"): radii[count].is_corner = true // https://drafts.csswg.org/css-images-3/#typedef-radial-extent
+		case html.same(word, "farthest-corner"): radii[count].is_corner, radii[count].is_far = true, true
 		case:
 			radii[count] = {share = size_read(r, &t, sizes) or_return}
 		}
 		count += 1
 	}
-	if !is_circle && count == 1 {
-		return false
+	is_single := count == 1
+	if !is_circle && is_single { // https://drafts.csswg.org/css-images-3/#typedef-radial-size
+		radii[1] = radii[0]
 	}
 	near := [2]f32{min(abs(center.x), abs(box.x - center.x)), min(abs(center.y), abs(box.y - center.y))}
 	far := [2]f32{max(abs(center.x), abs(box.x - center.x)), max(abs(center.y), abs(box.y - center.y))}
 	size: [2]f32
 	for radius, i in radii {
 		switch {
+		case radius.is_corner:
+			corner := far if radius.is_far else near
+			if is_single && !is_circle { // as wide for its height as one up to the sides
+				size[i] = corner[i] * math.sqrt(f32(2))
+			} else {
+				size[i] = math.sqrt(corner.x * corner.x + corner.y * corner.y)
+			}
 		case !radius.is_side: size[i] = max(share_of(radius.share, math.sqrt((box.x * box.x + box.y * box.y) / 2) if is_circle else box[i]), 0)
 		case is_circle:       size[i] = max(far.x, far.y) if radius.is_far else min(near.x, near.y)
 		case:                 size[i] = far[i] if radius.is_far else near[i]
@@ -485,12 +565,13 @@ circle_read :: proc "contextless" (r: ^Reader, is_circle: bool, sizes: ^Sizes, b
 	return true
 }
 
-// Passes over a word that says what is inside of lines that cross each other. False if there is one without its comma.
+// Reads a word that says what is inside of lines that cross each other. False if there is one without its comma.
 @(private = "file")
-rule_skip :: proc "contextless" (r: ^Reader, has_comma: bool) -> bool {
+rule_read :: proc "contextless" (r: ^Reader, e: ^Edges, has_comma: bool) -> bool {
 	before := r^
 	if t := next_solid(r); t.kind == .Ident {
 		if name := text_of(r.c, t.text); html.same(name, "nonzero") || html.same(name, "evenodd") {
+			e.is_even = html.same(name, "evenodd")
 			return !has_comma || next_solid(r).kind == .Comma
 		}
 	}
@@ -498,14 +579,34 @@ rule_skip :: proc "contextless" (r: ^Reader, has_comma: bool) -> bool {
 	return true
 }
 
-// https://www.w3.org/TR/css-shapes-1/#funcdef-basic-shape-polygon
+// https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-polygon
 @(private = "file")
 polygon_read :: proc "contextless" (r: ^Reader, sizes: ^Sizes, box: [2]f32, e: ^Edges) -> bool {
-	rule_skip(r, true) or_return
+	before := r^
+	t := next_solid(r)
+	has_rule := t.kind == .Ident && !html.same(text_of(r.c, t.text), "round")
+	if has_rule {
+		r^ = before
+		rule_read(r, e, false) or_return
+		t = next_solid(r)
+	}
+	if t.kind == .Ident && html.same(text_of(r.c, t.text), "round") {
+		t = next_solid(r)
+		radius := size_read(r, &t, sizes) or_return
+		if radius.part != 0 || next_solid(r).kind != .Comma {
+			return false
+		}
+		return polygon_round(r, sizes, box, radius.px, e)
+	}
+	if has_rule && t.kind != .Comma {
+		return false
+	} else if !has_rule {
+		r^ = before
+	}
 	first := pair_read(r, sizes, box) or_return
 	last := first
 	for {
-		t := next_solid(r)
+		t = next_solid(r)
 		if t.kind == .End {
 			edge_add(e, last, first)
 			return true
@@ -520,12 +621,73 @@ polygon_read :: proc "contextless" (r: ^Reader, sizes: ^Sizes, box: [2]f32, e: ^
 }
 
 @(private = "file")
+ROUND_MOST :: 128 // our choice, for the stack: corners of one that is round. One with more is no good value
+
+// One whose corners are as round as its sides have room for, up to that radius
+@(private = "file")
+polygon_round :: #force_no_inline proc "contextless" (r: ^Reader, sizes: ^Sizes, box: [2]f32, radius: f32, e: ^Edges) -> bool {
+	points: [ROUND_MOST][2]f32
+	count := 0
+	for {
+		point := pair_read(r, sizes, box) or_return
+		if count == ROUND_MOST {
+			return false
+		}
+		points[count] = point
+		count += 1
+		t := next_solid(r)
+		if t.kind == .End {
+			break
+		}
+		if t.kind != .Comma {
+			return false
+		}
+	}
+	way_of :: proc "contextless" (from, to: [2]f32) -> (way: [2]f32, long: f32) {
+		way = to - from
+		long = math.sqrt(way.x * way.x + way.y * way.y)
+		return way / long if long > 0 else {}, long
+	}
+	start, last: [2]f32
+	for corner, i in points[:count] {
+		a, before := way_of(corner, points[(i + count - 1) % count])
+		b, after := way_of(corner, points[(i + 1) % count])
+		cosine := clamp(a.x * b.x + a.y * b.y, -1, 1) // of the angle between both sides
+		half := math.sqrt((1 - cosine) / max(1 + cosine, 1e-6)) // its tangent of a half
+		along := min(radius / half if half > 1e-3 else 0, before / 2, after / 2) // where the arc leaves the sides
+		from, to := corner + a * along, corner + b * along
+		if i == 0 {
+			start = from
+		} else {
+			edge_add(e, last, from)
+		}
+		steps := 1
+		if along > 0 {
+			steps = clamp(int(math.sqrt(along) * 6), 8, 64) // our choice, as in quarter_add
+		}
+		// As the weights of a conic that touches both sides. The middle one is the sine of half the angle
+		weight := math.sqrt((1 - cosine) / 2)
+		at := from
+		for step in 1 ..= steps {
+			t := f32(step) / f32(steps)
+			u := 1 - t
+			next_ := (u * u * from + 2 * u * t * weight * corner + t * t * to) / (u * u + 2 * u * t * weight + t * t) if step < steps else to
+			edge_add(e, at, next_)
+			at = next_
+		}
+		last = to
+	}
+	edge_add(e, last, start)
+	return true
+}
+
+@(private = "file")
 PATH_OPS :: 128 // our choice, for the stack. One with more is no good value
 
 // https://www.w3.org/TR/css-shapes-1/#funcdef-basic-shape-path
 @(private = "file")
 path_read :: #force_no_inline proc "contextless" (r: ^Reader, sizes: ^Sizes, e: ^Edges) -> bool {
-	rule_skip(r, true) or_return
+	rule_read(r, e, true) or_return
 	t := next_solid(r)
 	if t.kind != .String || next_solid(r).kind != .End {
 		return false
@@ -536,6 +698,86 @@ path_read :: #force_no_inline proc "contextless" (r: ^Reader, sizes: ^Sizes, e: 
 	outline.path_read(&p, text_of(r.c, t.text))
 	path_add(e, &p, r.c.zoom * zoom_of(sizes))
 	return p.error == .None && p.op_count > 0
+}
+
+// A place in the box: lengths or words, one for each axis, or a word alone. https://www.w3.org/TR/css-values-4/#position
+@(private = "file")
+place_read :: proc "contextless" (r: ^Reader, sizes: ^Sizes, box: [2]f32) -> (p: [2]f32, ok: bool) {
+	parts := [2]Share{{part = 0.5}, {part = 0.5}}
+	axes := [2]int{-1, -1} // that a word is for. -1: any
+	count, words := 0, 0
+	for i in 0 ..< 2 {
+		before := r^
+		t := next_solid(r)
+		if t.kind != .Ident {
+			if i == 1 && (t.kind == .Comma || t.kind == .End || t.kind == .Delim) {
+				r^ = before
+				break
+			}
+			parts[i] = share_read(r, &t, sizes) or_return
+			count += 1
+			continue
+		}
+		name := text_of(r.c, t.text)
+		axis, is_word := word_place(name, &parts[i])
+		if !is_word { // what follows the place
+			if i == 0 {
+				return
+			}
+			r^ = before
+			break
+		}
+		axes[i] = axis
+		count += 1
+		words += 1
+	}
+	if axes[0] == 1 || axes[1] == 0 {
+		if words != count || axes[0] == axes[1] {
+			return
+		}
+		parts[0], parts[1] = parts[1], parts[0]
+	}
+	return {share_of(parts[0], box.x), share_of(parts[1], box.y)}, true
+}
+
+// Where a word is on its axis, or on both (-1)
+@(private = "file")
+word_place :: proc "contextless" (name: string, v: ^Share) -> (axis: int, ok: bool) {
+	switch {
+	case html.same(name, "left"):   v^ = {}
+	case html.same(name, "right"):  v^ = {part = 1}
+	case html.same(name, "top"):    v^, axis = {}, 1
+	case html.same(name, "bottom"): v^, axis = {part = 1}, 1
+	case html.same(name, "center"): v^, axis = {part = 0.5}, -1
+	case: return
+	}
+	return axis, true
+}
+
+// A point that pulls at a curve. https://drafts.csswg.org/css-shapes-2/#typedef-shape-control-point
+@(private = "file")
+pull_read :: proc "contextless" (r: ^Reader, sizes: ^Sizes, box: [2]f32, start, end: [2]f64, is_by: bool) -> (p: [2]f64, ok: bool) {
+	before := r^
+	pair, is_pair := pair_read(r, sizes, box)
+	if !is_pair {
+		r^ = before
+		pair = place_read(r, sizes, box) or_return
+		return {f64(pair.x), f64(pair.y)}, true
+	}
+	p = {f64(pair.x), f64(pair.y)}
+	before = r^
+	if t := next_solid(r); t.kind == .Ident && html.same(text_of(r.c, t.text), "from") {
+		t = next_solid(r)
+		name := text_of(r.c, t.text) if t.kind == .Ident else ""
+		switch {
+		case html.same(name, "start"):  return p + start, true
+		case html.same(name, "end"):    return p + end, true
+		case html.same(name, "origin"): return p, true
+		}
+		return
+	}
+	r^ = before
+	return p + start if is_by else p, true
 }
 
 // https://drafts.csswg.org/css-shapes-2/#shape-function
@@ -550,12 +792,12 @@ commands_read :: #force_no_inline proc "contextless" (r: ^Reader, sizes: ^Sizes,
 	is_word :: proc "contextless" (r: ^Reader, t: ^Token, name: string) -> bool {
 		return t.kind == .Ident && html.same(text_of(r.c, t.text), name)
 	}
-	rule_skip(r, false) or_return
+	rule_read(r, e, false) or_return
 	t := next_solid(r)
 	if !is_word(r, &t, "from") {
 		return false
 	}
-	at := wide(pair_read(r, sizes, box) or_return)
+	at := wide(place_read(r, sizes, box) or_return)
 	start, pull := at, at
 	draw.move_to(&p, at.x, at.y)
 	t = next_solid(r)
@@ -582,13 +824,26 @@ commands_read :: #force_no_inline proc "contextless" (r: ^Reader, sizes: ^Sizes,
 		if is_across || html.same(name, "vline") {
 			i := 0 if is_across else 1
 			one := next_solid(r)
-			at[i] = from[i] + f64(share_of(share_read(r, &one, sizes) or_return, box[i]))
+			v: Share
+			if one.kind == .Ident && !is_by {
+				if axis, is_place := word_place(text_of(r.c, one.text), &v); !is_place || axis >= 0 && axis != i {
+					return false
+				}
+			} else {
+				v = share_read(r, &one, sizes) or_return
+			}
+			at[i] = from[i] + f64(share_of(v, box[i]))
 			draw.line_to(&p, at.x, at.y)
 			pull = at
 			t = next_solid(r)
 			continue
 		}
-		end := from + wide(pair_read(r, sizes, box) or_return)
+		end := from
+		if is_by {
+			end += wide(pair_read(r, sizes, box) or_return)
+		} else {
+			end = wide(place_read(r, sizes, box) or_return)
+		}
 		t = next_solid(r)
 		next_pull := end
 		switch {
@@ -601,7 +856,7 @@ commands_read :: #force_no_inline proc "contextless" (r: ^Reader, sizes: ^Sizes,
 			a := 2 * at - pull if is_smooth else at
 			b := a
 			if is_word(r, &t, "with") {
-				b = from + wide(pair_read(r, sizes, box) or_return)
+				b = pull_read(r, sizes, box, at, end, is_by) or_return
 				a = a if is_smooth else b
 				t = next_solid(r)
 			} else if !is_smooth {
@@ -609,7 +864,7 @@ commands_read :: #force_no_inline proc "contextless" (r: ^Reader, sizes: ^Sizes,
 			}
 			is_cubic := is_smooth && b != a
 			if t.kind == .Delim && t.char == '/' && !is_smooth {
-				b = from + wide(pair_read(r, sizes, box) or_return)
+				b = pull_read(r, sizes, box, at, end, is_by) or_return
 				is_cubic = true
 				t = next_solid(r)
 			}
@@ -624,10 +879,11 @@ commands_read :: #force_no_inline proc "contextless" (r: ^Reader, sizes: ^Sizes,
 			}
 			t = next_solid(r)
 			size: [2]f64
-			size.x = f64(share_of(size_read(r, &t, sizes) or_return, box.x))
-			size.y = size.x
+			radius := size_read(r, &t, sizes) or_return
+			size = f64(share_of(radius, math.sqrt((box.x * box.x + box.y * box.y) / 2))) // one for both counts as that of a circle
 			t = next_solid(r)
 			if t.kind != .Ident && t.kind != .Comma && t.kind != .End {
+				size.x = f64(share_of(radius, box.x))
 				size.y = f64(share_of(size_read(r, &t, sizes) or_return, box.y))
 				t = next_solid(r)
 			}
@@ -684,8 +940,9 @@ path_add :: proc "contextless" (e: ^Edges, p: ^draw.Path, zoom: f32) {
 		case .Quad: next_ += 2 // there is none
 		case .Cubic:
 			a, b, to := narrow(n[0], zoom), narrow(n[1], zoom), narrow(n[2], zoom)
-			long := max(abs(a.x - at.x), abs(a.y - at.y)) + max(abs(b.x - a.x), abs(b.y - a.y)) + max(abs(to.x - b.x), abs(to.y - b.y))
-			steps := clamp(int(math.sqrt(long) * 5), 8, 64) // our choice, as in quarter_add
+			first, second := at - 2 * a + b, a - 2 * b + to
+			bend := math.sqrt(max(first.x * first.x + first.y * first.y, second.x * second.x + second.y * second.y)) * (0.75 / draw.STRAY) // as lib:draw has it for a path
+			steps := int(math.ceil(math.sqrt(clamp(bend, 1, 256 * 256))))
 			from := at
 			for i in 1 ..= steps {
 				t := f32(i) / f32(steps)

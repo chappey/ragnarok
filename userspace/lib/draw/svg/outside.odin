@@ -13,6 +13,7 @@ Filters for a picture that somebody else draws, such as a box of a page (lib:web
     layer_filter_open    reads the list of filters, and says what there is to do
     layer_filter_rect    the pixels that are needed for those that can be seen
     layer_filter_run     carries the filters out, on a layer as layer_join makes it
+    layer_clip           leaves only what is in a <clipPath>
 */
 
 Layer_Ask :: struct {
@@ -176,4 +177,37 @@ shapes_open :: proc "contextless" (f: ^Layer_Filter, a: ^dsa.Arena, rect: draw.R
 	r.raster, r.path, r.outline = made.raster, made.path, made.outline
 	r.states[0] = state_first(f.drawing, f.m, {}, nil)
 	return true
+}
+
+Clip_Ask :: struct {
+	text:  string, // an SVG drawing
+	name:  string, // the id of a <clipPath> in that
+	box:   [4]f64, // what it is for, in pixels: x, y, width and height
+	scale: f64, // how many pixels one of the drawing has
+	view:  [2]f64, // what parts of a width and a height are of, in those of the drawing
+}
+
+@(private = "file")
+CLIP_EDGES :: 16 * 1024 // our choice
+
+// Leaves only what the <clipPath> has inside, as clip_apply does. With too little memory, or if there is none with that name, the
+// clip stays as it is. What is taken of `a` for that is for the caller to give back.
+layer_clip :: proc "contextless" (a: ^dsa.Arena, ask: Clip_Ask, clip: ^draw.Clip, fonts: [Family]^font.Font) {
+	d := (^Drawing)(raw_data(dsa.arena_reserve(a, size_of(Drawing), 16)))
+	if d == nil || draw.is_empty(clip.rect) || open(d, ask.text) != .None {
+		return
+	}
+	d.fonts = fonts
+	r := room_open(a, d, clip.rect.w, clip.rect.h, CLIP_POINTS, CLIP_EDGES, 0)
+	if r == nil {
+		return
+	}
+	r.work, r.view = WORK_LEAST, ask.view
+	s := &r.states[0]
+	s^ = state_first(d, draw.mat2d_concat(draw.mat2d_scale(ask.scale, ask.scale), draw.mat2d_translate(ask.box.x, ask.box.y)), clip.rect, nil)
+	s.clip, s.view, s.clip_id = clip^, ask.view, ask.name
+	draw.path_clear(&r.path)
+	draw.path_rect(&r.path, 0, 0, ask.box[2] / ask.scale, ask.box[3] / ask.scale)
+	clip_apply(r, s, &r.path)
+	clip^ = s.clip
 }

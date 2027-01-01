@@ -8,7 +8,7 @@ import "lib:web/layout"
 // Effects on all that is in a box: corners that are round, and transforms that are more than a shift.
 
 GROUP_PIXELS  :: 256 << 10 // our choice, like the next one: of what is drawn aside to be scaled or turned
-CORNER_PIXELS :: 192 << 10
+CORNER_PIXELS :: 256 << 10 // a circle as wide as 512 of them
 
 // Of the four corners, from the upper left one on: how far each reaches across and down
 Radii :: [4][2]f32
@@ -25,10 +25,13 @@ is_rounded :: proc "contextless" (s: ^css.Style) -> bool {
 
 // https://www.w3.org/TR/css-backgrounds-3/#corner-overlap
 @(private)
-radii_of :: proc "contextless" (s: ^css.Style, w, h: f32) -> (radii: Radii) {
+radii_of :: proc "contextless" (c: ^css.Sheets, s: ^css.Style, w, h: f32) -> (radii: Radii) {
 	for &one, i in radii {
-		v := s.length[css.Lengths(int(css.Lengths.Radius_Top_Left) + i)]
-		one = {max(v.px + f32(v.part) * w / 10000, 0), max(v.px + f32(v.part) * h / 10000, 0)}
+		across, down := s.length[css.Lengths(int(css.Lengths.Radius_Top_Left) + i)], css.radius_down(c, s, i)
+		one = {max(across.px + f32(across.part) * w / 10000, 0), max(down.px + f32(down.part) * h / 10000, 0)}
+		if one.x == 0 || one.y == 0 { // it is square then
+			one = {}
+		}
 	}
 	factor := f32(1)
 	fit :: proc "contextless" (factor: ^f32, a, b, side: f32) {
@@ -55,6 +58,23 @@ radii_inside :: proc "contextless" (radii: Radii, top, right, bottom, left: f32)
 		one -= less[i]
 		if one.x <= 0 || one.y <= 0 {
 			one = {}
+		}
+	}
+	return r
+}
+
+// Those of a line around a box, at that distance. They keep their center, unless a corner is nearly sharp.
+// https://www.w3.org/TR/css-backgrounds-3/#shadow-shape
+@(private)
+radii_around :: proc "contextless" (radii: Radii, out: f32) -> Radii {
+	r := radii
+	for &one in r {
+		if one == {} {
+			continue
+		}
+		for &radius in one {
+			part := min(radius / out, 1) - 1 if out > 0 else 0
+			radius = max(radius + out * (1 + part * part * part), 0)
 		}
 	}
 	return r
@@ -96,7 +116,7 @@ rounded_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [
 	for side in css.Side {
 		border[int(side)] = s.length[css.Lengths(int(css.Lengths.Border_Top_Width) + int(side))].px
 	}
-	radii := radii_of(s, f.w + border[int(css.Side.Left)] + border[int(css.Side.Right)], f.h + border[int(css.Side.Top)] + border[int(css.Side.Bottom)])
+	radii := radii_of(&p.c, s, f.w + border[int(css.Side.Left)] + border[int(css.Side.Right)], f.h + border[int(css.Side.Top)] + border[int(css.Side.Bottom)])
 	radii = radii_inside(radii, border[int(css.Side.Top)], border[int(css.Side.Right)], border[int(css.Side.Bottom)], border[int(css.Side.Left)])
 	kept := corners_keep(p, to, box, &radii)
 	run_paint(p, to, from, corner, first, last, effect, depth)
@@ -145,22 +165,22 @@ corners_put :: proc "contextless" (p: ^Page, to: draw.Surface, box: draw.Rect, r
 }
 
 /*
-Draws the corners of a border, where two sides meet and where they are round, and says how much of the sides that took.
+Draws the corners of a border, where two sides meet and where they are round, and says how much of the sides that took. `inside` are
+the radii of its inner edge.
 Those that are square and of one color are left to the sides. https://www.w3.org/TR/css-backgrounds-3/#corner-transitions
 */
 @(private)
-border_corners :: proc "contextless" (to: draw.Surface, r: draw.Rect, radii: ^Radii, border: [css.Side]int, s: ^css.Style) -> (zones: [4][2]int) {
+border_corners :: proc "contextless" (to: draw.Surface, r: draw.Rect, radii, inside: ^Radii, border: [css.Side]int, inks: [css.Side]u32) -> (zones: [4][2]int) {
 	inner := draw.Rect{r.x + border[.Left], r.y + border[.Top], r.w - border[.Left] - border[.Right], r.h - border[.Top] - border[.Bottom]}
-	inside := radii_inside(radii^, f32(border[.Top]), f32(border[.Right]), f32(border[.Bottom]), f32(border[.Left]))
 	for i in 0 ..< 4 {
 		beside := css.Side.Left if i == 0 || i == 3 else css.Side.Right
 		above := css.Side.Top if i < 2 else css.Side.Bottom
 		wide, high := border[beside], border[above]
-		ink_beside, ink_above := border_ink(s, beside), border_ink(s, above)
-		if wide == 0 && high == 0 || radii[i] == {} && (ink_beside == ink_above || wide == 0 || high == 0) {
+		ink_beside, ink_above := inks[beside], inks[above]
+		if wide == 0 && high == 0 || radii[i] == {} && inside[i] == {} && (ink_beside == ink_above || wide == 0 || high == 0) {
 			continue
 		}
-		zone := [2]int{min(max(wide, int(radii[i].x + 0.99)), r.w), min(max(high, int(radii[i].y + 0.99)), r.h)}
+		zone := [2]int{min(max(wide + int(inside[i].x + 0.99), int(radii[i].x + 0.99)), r.w), min(max(high + int(inside[i].y + 0.99), int(radii[i].y + 0.99)), r.h)}
 		zones[i] = zone
 		at := draw.Rect{r.x if beside == .Left else r.x + r.w - zone.x, r.y if above == .Top else r.y + r.h - zone.y, zone.x, zone.y}
 		seen := draw.intersect(at, to.clip)
@@ -169,7 +189,7 @@ border_corners :: proc "contextless" (to: draw.Surface, r: draw.Rect, radii: ^Ra
 			for x in seen.x ..< seen.x + seen.w {
 				part := u32(255)
 				if draw.contains(inner, {x, y}) {
-					part = 255 - corner_cover(inner, &inside, i, x, y)
+					part = 255 - corner_cover(inner, inside, i, x, y)
 					if part == 0 {
 						continue
 					}

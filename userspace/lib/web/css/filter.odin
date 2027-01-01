@@ -48,14 +48,10 @@ Effect :: enum u8 {
 	Moves, // both Context and Holds if it is a box that can be transformed, which an inline one is not
 }
 
-// By all but transforms and opacity. That of `mix-blend-mode` is not carried out beyond this. Most clip-paths are not either, so
-// such an element stays where it is among the others: in front of them it would cover what the clip lets show.
+// By all but transforms and opacity. That of `mix-blend-mode` is not carried out beyond this.
 effects_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> (effects: Effects) {
-	if s.masked {
+	if s.masked || s.clips != .None { // https://www.w3.org/TR/css-masking-1/#the-clip-path
 		effects = {.Context, .Root}
-	}
-	if s.word[.Clip_Path] != .Visible {
-		effects += {.Root}
 	}
 	r := rare_of(c, s)
 	if r.filter.count | r.backdrop_filter.count != 0 {

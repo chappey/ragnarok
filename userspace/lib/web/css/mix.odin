@@ -1,7 +1,9 @@
 #+vet !unused-procedures
 package css
 
+import "lib:draw/outline"
 import "lib:math"
+import "lib:strings"
 import "lib:web/html"
 
 /*
@@ -422,6 +424,7 @@ texts_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, by: Weights
 	is_way := abs(by[0] + by[1] - 1) < 1e-6 // from one to the other, and no sum
 	r, q := Reader{c, int(a.at), int(a.at + a.count)}, Reader{c, int(b.at), int(b.at + b.count)}
 	depth, first := 0, true
+	in_path := false
 	for {
 		t, u := next_solid(&r), next_solid(&q)
 		if t.kind == .End && u.kind == .End {
@@ -446,9 +449,14 @@ texts_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, by: Weights
 			amounts_put(c, w, x, y, by, limits) or_return
 			continue
 		}
+		if in_path && t.kind == .String && u.kind == .String {
+			paths_mix(w, text_of(c, t.text), text_of(c, u.text), by) or_return
+			continue
+		}
 		if t.kind != u.kind || t.char != u.char || !html.same(text_of(c, t.text), text_of(c, u.text)) {
 			return false
 		}
+		in_path = t.kind == .Function && html.same(text_of(c, t.text), "path") || in_path && t.kind != .Close
 		#partial switch t.kind {
 		case .Bad, .End: return false
 		case .Function, .Open:
@@ -469,6 +477,44 @@ texts_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, by: Weights
 		case .Close: depth -= 1
 		}
 		write(w, string(c.bytes[t.at:r.at]))
+	}
+}
+
+// The texts of two path(), if they have the same commands. https://www.w3.org/TR/css-shapes-1/#basic-shape-interpolation
+@(private = "file")
+paths_mix :: proc "contextless" (w: ^Writer, from, to: string, by: Weights) -> bool {
+	r, q := outline.Reader{text = from}, outline.Reader{text = to}
+	command := u8(0)
+	count := 0 // of the numbers behind it
+	write(w, "\"")
+	for {
+		outline.gap_skip(&r)
+		outline.gap_skip(&q)
+		if r.at == len(from) || q.at == len(to) {
+			write(w, "\"")
+			return r.at == len(from) && q.at == len(to)
+		}
+		if a := from[r.at]; strings.is_letter(a) {
+			if a != to[q.at] {
+				return false
+			}
+			write(w, from[r.at:][:1])
+			r.at += 1
+			q.at += 1
+			command, count = a, 0
+			continue
+		}
+		v: f64
+		if (command == 'a' || command == 'A') && (count % 7 == 3 || count % 7 == 4) { // what is no 0 is a yes
+			x, y := outline.flag_next(&r) or_return, outline.flag_next(&q) or_return
+			v = 1 if (by[0] if x else 0) + (by[1] if y else 0) > 0 else 0
+		} else {
+			x, y := outline.number_next(&r) or_return, outline.number_next(&q) or_return
+			v = x * by[0] + y * by[1]
+		}
+		count += 1
+		write(w, " ")
+		write_number(w, v)
 	}
 }
 

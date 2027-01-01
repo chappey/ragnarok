@@ -304,7 +304,7 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 	case .Padding:       sides_put(c, s, &t, int(Lengths.Padding_Top))
 	case .Inset:         sides_put(c, s, &t, int(Lengths.Top))
 	case .Border_Width:  sides_put(c, s, &t, int(Lengths.Border_Top_Width))
-	case .Border_Radius: sides_put(c, s, &t, int(Lengths.Radius_Top_Left))
+	case .Border_Radius: radii_put(c, s, &t)
 	case .Border_Style:  sides_put(c, s, &t, P_WORDS + int(Words.Border_Top_Style))
 	case .Border_Color:  sides_put(c, s, &t, P_COLORS + int(Colors.Border_Top_Color))
 	case .Border, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left:
@@ -409,6 +409,26 @@ sides_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, first: int) {
 	t.count = max(starts[count] - 1, starts[0])
 }
 
+// https://www.w3.org/TR/css-backgrounds-3/#border-radius
+@(private = "file")
+radii_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text) {
+	all: [2][4]Len
+	for i in 0 ..< 4 {
+		all[0][i], all[1][i] = s.length[Lengths(int(Lengths.Radius_Top_Left) + i)], radius_down(c, s, i)
+	}
+	for &v, k in all {
+		if k == 1 && v == all[0] {
+			return
+		}
+		put(t, " / " if k == 1 else "")
+		count := 4 if v[3] != v[1] else 3 if v[2] != v[0] else 2 if v[1] != v[0] else 1
+		for one, i in v[:count] {
+			put(t, " " if i > 0 else "")
+			length_put(t, one)
+		}
+	}
+}
+
 @(private = "file")
 pair_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, first, second: int) {
 	property_put(c, s, t, Property(first), 0, 0)
@@ -431,6 +451,12 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 			put(t, "infinite")
 		} else {
 			length_put(t, v)
+			if in_four(.Radius_Top_Left, p) {
+				if down := radius_down(c, s, at - int(Lengths.Radius_Top_Left)); down != v {
+					put(t, " ")
+					length_put(t, down)
+				}
+			}
 		}
 		return
 	}
@@ -596,6 +622,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Will_Change:       span_put(c, t, rare.will_change, "auto")
 	case .View_Transition_Name: span_put(c, t, rare.view_name, "none")
 	case .Shape_Outside:     span_put(c, t, rare.shape, "none")
+	case .Clip_Path:         span_put(c, t, rare.clip, "none")
 	case .Shape_Margin:      length_put(t, rare.shape_margin)
 	case .Shape_Threshold:   number_put(t, rare.shape_threshold)
 	case .Anchor_Name:       span_put(c, t, rare.anchor_name, "none")
@@ -758,10 +785,15 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 		}
 		if l.kind == .Length {
 			length(&w, l, zoom)
+			if in_four(.Radius_Top_Left, p) {
+				if down := radius_down(c, s, at - int(Lengths.Radius_Top_Left)); down != l {
+					write(&w, " ")
+					length(&w, down, zoom)
+				}
+			}
 			return written(&w)
 		}
 	case p == of_word(.Clip):      return "auto" if s.word[.Clip] == .Visible else "rect(0px, 0px, 0px, 0px)" // see clip_read
-	case p == of_word(.Clip_Path): return "inset(50%)" if s.word[.Clip_Path] == .Hidden else "none"
 	case at < P_COLORS:
 	case at < P_OTHERS:
 		write_color(&w, s.color[Colors(at - P_COLORS)])
@@ -841,7 +873,7 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 		case .Stroke_Width:     return plain(c, s, &w, p, r.stroke_width, "1px")
 		case .Background_Size, .Mask_Size, .Grid_Auto_Columns, .Grid_Auto_Rows: return plain(c, s, &w, p, rare_text(r, o)^, "auto")
 		case .Mask_Position:    return plain(c, s, &w, p, r.mask_at, "0% 0%")
-		case .Transform, .Translate, .Rotate, .Scale, .Filter, .Backdrop_Filter, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside:
+		case .Transform, .Translate, .Rotate, .Scale, .Filter, .Backdrop_Filter, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside, .Clip_Path:
 			return plain(c, s, &w, p, rare_text(r, o)^, "none")
 		case .Rule_Width, .Rule_Color, .Row_Rule_Width, .Row_Rule_Color:
 			axis, part := gap_part(o, .Rule_Style, 3)

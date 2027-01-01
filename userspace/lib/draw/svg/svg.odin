@@ -87,6 +87,7 @@ Drawing :: struct {
 	rules:          [RULES_MOST]Rule, // the less specific ones first
 	rule_count:     int,
 	has_clips:      bool,
+	has_shapes:     bool, // perhaps: a `clip-path` that is no link
 	has_patterns:   bool,
 	has_filters:    bool, // perhaps: the word is there
 	root:           int, // where its element begins
@@ -128,6 +129,7 @@ State :: struct {
 	is_hidden:                    bool,
 	clip:                         draw.Clip,
 	clip_id:                      string, // of the element itself
+	clip_shape:                   string, // the same: a `clip-path` that is no link, see cut.odin
 	in_text:                      bool,
 	letter:                       f64, // the size of the font
 	family:                       Family,
@@ -162,6 +164,7 @@ Render :: struct {
 	path:     draw.Path,
 	outline:  draw.Path, // of a clip
 	masks:    []u8, // for clips
+	shapes:   Shapes,
 	clips:    bool, // letters are added to `outline`, for a clip, and not drawn
 	text:     Text,
 	text_kept: Text, // that around such letters
@@ -204,6 +207,8 @@ open :: proc "contextless" (d: ^Drawing, text: string) -> Error {
 	s := xml.Scanner{text = d.text}
 	none := false
 	d.has_filters = xml.end_find(d.text, 0, "filter", &none) > 0
+	d.has_shapes = shapes_named(d.text)
+	d.has_clips = d.has_shapes
 	root: xml.Token
 	for {
 		d.root = s.at
@@ -258,7 +263,7 @@ work_most :: proc "contextless" (width, height: int) -> int {
 
 // The memory that `render` takes for a surface of this size
 render_bytes :: proc "contextless" (d: ^Drawing, width, height: int) -> int {
-	return room_bytes(side_of(d, width), side_of(d, height), POINTS_MOST, EDGES_MOST, clip_bytes(d, width, height)) + tile_bytes(d) + pool_bytes(d, width, height) + 16
+	return room_bytes(side_of(d, width), side_of(d, height), POINTS_MOST, EDGES_MOST, clip_bytes(d, width, height)) + tile_bytes(d) + shapes_bytes(d) + pool_bytes(d, width, height) + 16
 }
 
 // The layers of filters can be larger than the picture.
@@ -359,7 +364,7 @@ render :: proc "contextless" (d: ^Drawing, to: draw.Surface, width, height: int,
 	}
 	a := dsa.Arena{memory = memory}
 	r := room_open(&a, d, side_of(d, to.width), side_of(d, to.height), POINTS_MOST, EDGES_MOST, clip_bytes(d, to.width, to.height))
-	if r == nil || d.has_patterns && !tile_open(r, &a) {
+	if r == nil || d.has_shapes && !shapes_open(r, &a) || d.has_patterns && !tile_open(r, &a) {
 		return .No_Memory
 	}
 	r.pool.memory = dsa.arena_reserve(&a, pool_bytes(d, to.width, to.height), 16)
@@ -484,7 +489,7 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 		s.is_out = true
 		return
 	}
-	s.clip_id, s.overflows, s.filter, s.is_isolated, s.moves = "", false, "", false, {}
+	s.clip_id, s.clip_shape, s.overflows, s.filter, s.is_isolated, s.moves = "", "", false, "", false, {}
 	looks_read(r, s, t)
 	if s.is_out {
 		return
@@ -493,7 +498,7 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 		moves_apply(r, s, t, level, at, uses, used)
 	}
 	if bare != nil {
-		s.m, s.clip, s.opacity, s.clip_id, s.group = bare.m, bare.clip, 1, "", {}
+		s.m, s.clip, s.opacity, s.clip_id, s.clip_shape, s.group = bare.m, bare.clip, 1, "", "", {}
 	} else if s.filter != "" && !s.in_text && !r.text.is_measuring && !r.sizing.is_on && t.name != "pattern" {
 		if filter_draw(r, level, at, uses, used) {
 			s.is_out = true
@@ -504,6 +509,11 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 		s.group = {at, level, uses} if bare == nil else {}
 	}
 	a, p := t.attributes, &r.path
+	if known || t.name == "use" {
+		if s.clip_shape != "" && !r.text.is_measuring {
+			part_cut(r, s, t, level, at, uses, used)
+		}
+	}
 	switch {
 	case r.text.is_measuring:
 		if is_text {
@@ -543,6 +553,11 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 			return
 		}
 		clip_apply(r, s, p)
+		if s.clip_shape != "" {
+			box := path_box(p)
+			reach := s.line.width / 2 if s.stroke.kind != .None else 0
+			shape_cut(r, s, box, {box[0] - reach, box[1] - reach, box[2] + 2 * reach, box[3] + 2 * reach})
+		}
 		shape_paint(r, s)
 	}
 }
@@ -600,7 +615,7 @@ https://www.w3.org/TR/css-masking-1/#ClipPathElement https://www.w3.org/TR/css-m
 https://www.w3.org/TR/css-masking-1/#MaskElement
 */
 @(private)
-clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
+clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path, depth := 0) {
 	one := id_find(r, s.clip_id)
 	if one == nil || s.is_hidden || r.sizing.is_on || r.clips {
 		return
@@ -622,7 +637,7 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 			return
 		}
 		box := path_box(shape)
-		m = draw.mat2d_concat(m, {box[2], 0, 0, box[3], box[0], box[1]})
+		m = draw.mat2d_concat({box[2], 0, 0, box[3], box[0], box[1]}, m) // its own transform is in the units around it
 	}
 	p := &r.outline
 	draw.path_clear(p)
@@ -636,9 +651,10 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 		case .Close: level -= 1
 		case .Open:
 			first := p.point_count
-			own := draw.MAT2D_ONE
-			if text, ok := xml.attribute(t.attributes, "transform"); ok {
-				own = transform_read(text)
+			own, is_seen := child_move(r, s, &t, first_byte)
+			if !is_seen {
+				level += 0 if t.is_empty else 1
+				continue
 			}
 			if word, _ := xml.attribute(t.attributes, "fill-rule" if is_mask else "clip-rule"); word == "evenodd" {
 				rule = .Even_Odd
@@ -649,10 +665,10 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 					own = draw.mat2d_concat(draw.mat2d_translate(length_of(r, t.attributes, "x", .Across), length_of(r, t.attributes, "y", .Down)), own)
 					if target, ok := xml.token_next(&at); ok {
 						charge(r, at.at - other.at)
-						if text, has := xml.attribute(target.attributes, "transform"); has {
-							own = draw.mat2d_concat(transform_read(text), own)
+						if inner, is_there := child_move(r, s, &target, other.at); is_there {
+							own = draw.mat2d_concat(inner, own)
+							shape_add(r, p, &target)
 						}
-						shape_add(r, p, &target)
 					}
 				}
 			} else if t.name == "text" {
@@ -681,6 +697,52 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 		r.is_cut = true
 	}
 	charge(r, r.raster.work + s.clip.rect.w * s.clip.rect.h)
+	if more := url_id(strings.trim_controls(clip_named(&root))); more != "" && depth < CLIPS_MOST { // what is left is cut by that too
+		own := s.clip_id
+		s.clip_id = more
+		clip_apply(r, s, shape, depth + 1)
+		s.clip_id = own
+	}
+}
+
+// What a <clipPath> says of its own clip
+@(private = "file")
+clip_named :: proc "contextless" (root: ^xml.Token) -> string {
+	style, _ := xml.attribute(root.attributes, "style")
+	for style != "" {
+		one := part_take(&style, ';')
+		if strings.trim_controls(part_take(&one, ':')) == "clip-path" {
+			return part_take(&one, '!')
+		}
+	}
+	text, _ := xml.attribute(root.attributes, "clip-path")
+	return text
+}
+
+// How a shape in a <clipPath> is moved by its own `transform`, and whether it is there at all
+@(private = "file")
+child_move :: proc "contextless" (r: ^Render, s: ^State, t: ^xml.Token, at: int) -> (m: draw.Mat2D, ok: bool) {
+	base := LEVELS_MOST - CLIP_LEVELS
+	above, top := &r.states[base - 1], &r.states[base]
+	if uintptr(s) >= uintptr(above) {
+		r.is_cut = true
+		return
+	}
+	above^ = state_first(r.d, draw.MAT2D_ONE, s.clip.rect, nil)
+	above.view = s.view
+	top^ = above^
+	looks_read(r, top, t)
+	if top.is_out || top.is_hidden {
+		return
+	}
+	if top.moves.list != "" || top.moves.single != "" {
+		// Its box is found with r.path, where the shape is that is cut
+		p, shape := &r.outline, r.path
+		r.path = draw.path_open(p.ops[CLIP_POINTS - CLIP_LETTER:], p.points[CLIP_POINTS - CLIP_LETTER:])
+		moves_apply(r, top, t, base, at, 0, nil)
+		r.path = shape
+	}
+	return top.m, true
 }
 
 // Adds the letters of a <text> in a <clipPath> to the clip: all of them, whatever their paint is.
@@ -818,7 +880,9 @@ look_set :: proc "contextless" (r: ^Render, s: ^State, key, value: string, opaci
 	case "filter":            s.filter = value if value != "none" else ""
 	case "isolation":         s.is_isolated |= value == "isolate"
 	case "enable-background": s.is_isolated |= value == "new" // https://www.w3.org/TR/SVG11/filters.html#EnableBackgroundProperty
-	case "clip-path": s.clip_id = url_id(value)
+	case "clip-path":
+		s.clip_id = url_id(value)
+		s.clip_shape = value if s.clip_id == "" && !same(value, "none") && !xml.begins(value, "url(") else ""
 	case "mask": s.clip_id = url_id(value) if s.clip_id == "" else s.clip_id
 	case "font-size":
 		if v, ok := length_read(value, s.letter); ok && v.number >= 0 {

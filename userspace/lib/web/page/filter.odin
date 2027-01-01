@@ -63,22 +63,29 @@ filter_open :: proc "contextless" (p: ^Page, s: ^css.Style, text: css.Span, box:
 	}
 	ask.letter = f64(s.size) / f64(p.c.zoom * s.zoom)
 	if links > 0 {
-		left := p.layers.memory[p.layers.used:]
-		if len(left) < NAMES_BYTES {
-			return nil
-		}
 		ok: bool
-		if file != "" {
-			ask.text, ok = data_read(file, left[:len(left) - NAMES_BYTES])
-		} else {
-			ask.text, ok = filters_text(p, ask.names, left[:len(left) - NAMES_BYTES])
-		}
-		if !ok {
+		if ask.text, ok = drawing_linked(p, file, ask.names, "filter"); !ok {
 			return nil
 		}
-		dsa.arena_reserve(&p.layers, len(ask.text), 1)
 	}
 	return svg.layer_filter_open(&p.layers, &ask)
+}
+
+// The drawing that has the elements with these names, as links say it: that of the page for no `file`, or what is in a data: address.
+// Its text is in p.layers. Not ok if there is none.
+@(private)
+drawing_linked :: proc "contextless" (p: ^Page, file: string, names: []string, kind: string) -> (text: string, ok: bool) {
+	left := p.layers.memory[p.layers.used:]
+	if len(left) < NAMES_BYTES || file != "" && !strings.starts_fold(file, DATA) { // files are not read
+		return
+	}
+	if file != "" {
+		text = data_read(file, left[:len(left) - NAMES_BYTES]) or_return
+	} else {
+		text = parts_text(p, names, kind, left[:len(left) - NAMES_BYTES]) or_return
+	}
+	dsa.arena_reserve(&p.layers, len(text), 1)
+	return text, true
 }
 
 @(private = "file")
@@ -166,11 +173,12 @@ backdrops_paint :: proc "contextless" (p: ^Page, to: draw.Surface, white: ^draw.
 			break
 		}
 		frame := p.outs[end].frame
-		if css.rare_of(&p.c, &p.styles[p.outs[end].style]).filter.count == 0 || effect_below(p, frame, root) != frame {
+		one := &p.styles[p.outs[end].style]
+		if css.rare_of(&p.c, one).filter.count == 0 && one.clips == .None || effect_below(p, frame, root) != frame {
 			backdrop_paint(p, {to, white}, from, corner, end, root, depth)
 			continue
 		}
-		for next < last && effect_below(p, p.outs[next].frame, root) == frame { // `filter` is for the backdrop too
+		for next < last && effect_below(p, p.outs[next].frame, root) == frame { // `filter` and `clip-path` are for the backdrop too
 			next += 1
 		}
 		filter_paint(p, {to, white}, from, corner, end, next, frame, depth + 1, end)
@@ -198,7 +206,7 @@ cover_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: 
 		draw.fill(to, r, 0xFFFFFF)
 		return
 	}
-	radii := radii_of(s, f32(r.w), f32(r.h))
+	radii := radii_of(&p.c, s, f32(r.w), f32(r.h))
 	kept := corners_keep(p, to, r, &radii)
 	draw.fill(to, r, 0xFFFFFF)
 	corners_put(p, to, r, &radii, &kept)
@@ -376,7 +384,9 @@ stretched :: proc "contextless" (layer: []u32, w, h, x, y, shrink: int) -> (pixe
 	return
 }
 
-// Draws what is in a Filtered frame. `backdrop` is its Filter if what is behind it goes through its filters as well, or -1.
+// Draws what is in a Filtered frame: first its filters count, then its clip, and then its opacity.
+// https://www.w3.org/TR/css-masking-1/#placement
+// `backdrop` is its Filter if what is behind it goes through its filters as well, or -1.
 @(private)
 filter_paint :: #force_no_inline proc "contextless" (p: ^Page, onto: Grounds, from, corner: [2]int, first, last: int, effect: u16, depth: int, backdrop := -1) {
 	to := onto.black
@@ -397,12 +407,22 @@ filter_paint :: #force_no_inline proc "contextless" (p: ^Page, onto: Grounds, fr
 	for i := first; i < last && is_alone; i += 1 {
 		is_alone = !is_backdrop(p, i, effect)
 	}
-	if is_alone && backdrop < 0 || p.covers {
+	is_alone &&= backdrop < 0
+	temp := dsa.arena_temp_begin(&p.layers)
+	defer dsa.arena_temp_end(temp)
+	cut: draw.Clip
+	if is_clipped(p, effect) && !p.covers {
+		cut = clip_make(p, effect, {clip.x - corner.x + from.x, clip.y - corner.y + from.y, clip.w, clip.h})
+		if draw.is_empty(cut.rect) {
+			return
+		}
+		clip = {cut.rect.x - from.x + corner.x, cut.rect.y - from.y + corner.y, cut.rect.w, cut.rect.h}
+		is_alone &&= !cut.has_mask && f.node != p.d.html // the background of the page is clipped with that one
+	}
+	if is_alone || p.covers {
 		plain(p, onto, clip, from, corner, first, last, effect, depth)
 		return
 	}
-	temp := dsa.arena_temp_begin(&p.layers)
-	defer dsa.arena_temp_end(temp)
 	border := shifted(f.rect, p.seen[f.outer].shift)
 	box := pixels_of(border, {}, {})
 	filter: ^svg.Layer_Filter
@@ -449,7 +469,7 @@ filter_paint :: #force_no_inline proc "contextless" (p: ^Page, onto: Grounds, fr
 	for top := rect.y; top < rect.y + rect.h; top += rows {
 		band := draw.Rect{rect.x, top, rect.w, min(rows, rect.y + rect.h - top)}
 		part := draw.intersect(rect, {rect.x, top - reach.y, rect.w, band.h + 2 * reach.y}) if rows < rect.h else rect
-		filter_band(p, onto, clip, from, corner, first, last, effect, depth, filter, slots, band, part, opacity, backdrop) or_break
+		filter_band(p, onto, clip, from, corner, first, last, effect, depth, filter, slots, band, part, opacity, backdrop, &cut) or_break
 	}
 }
 
@@ -508,7 +528,7 @@ region_seen :: proc "contextless" (p: ^Page, frame: u16) -> (r: layout.Rect, ok:
 
 // Does that for some rows. `part` is what is drawn for them.
 @(private = "file")
-filter_band :: proc "contextless" (p: ^Page, onto: Grounds, clip: draw.Rect, from, corner: [2]int, first, last: int, effect: u16, depth: int, filter: ^svg.Layer_Filter, slots: int, band, part: draw.Rect, opacity: u32, backdrop: int) -> bool {
+filter_band :: proc "contextless" (p: ^Page, onto: Grounds, clip: draw.Rect, from, corner: [2]int, first, last: int, effect: u16, depth: int, filter: ^svg.Layer_Filter, slots: int, band, part: draw.Rect, opacity: u32, backdrop: int, cut: ^draw.Clip) -> bool {
 	to := onto.black
 	temp := dsa.arena_temp_begin(&p.layers)
 	defer dsa.arena_temp_end(temp)
@@ -547,14 +567,19 @@ filter_band :: proc "contextless" (p: ^Page, onto: Grounds, clip: draw.Rect, fro
 	into := draw.intersect({band.x - from.x + corner.x, band.y - from.y + corner.y, band.w, band.h}, draw.intersect(to.clip, clip))
 	for y in into.y ..< into.y + into.h {
 		row := made[(y - corner.y + from.y - part.y) * part.w + into.x - corner.x + from.x - part.x:][:into.w]
+		cover: []u8
+		if cut.has_mask {
+			cover = draw.clip_row(cut, into.x - corner.x + from.x, y - corner.y + from.y, into.w)
+		}
 		for above, i in row {
 			if above == 0 {
 				continue
 			}
+			seen := opacity if cover == nil else (opacity * u32(cover[i]) + 127) / 255
 			for ground in ([2]^draw.Surface{&to, onto.white}) {
 				if ground != nil {
 					pixel := &ground.pixels[y * ground.pitch + into.x + i]
-					pixel^ = layer_mix(pixel^, above, opacity)
+					pixel^ = layer_mix(pixel^, above, seen)
 				}
 			}
 		}

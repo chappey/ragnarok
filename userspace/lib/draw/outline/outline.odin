@@ -95,7 +95,7 @@ number_next :: proc "contextless" (r: ^Reader) -> (value: f64, ok: bool) {
 	return -value if negative else value, true
 }
 
-@(private = "file")
+// A `flag` of an arc
 flag_next :: proc "contextless" (r: ^Reader) -> (flag, ok: bool) {
 	gap_skip(r)
 	if r.at < len(r.text) && (r.text[r.at] == '0' || r.text[r.at] == '1') {

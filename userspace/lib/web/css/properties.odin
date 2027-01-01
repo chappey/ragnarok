@@ -156,7 +156,7 @@ KNOWN := [?]Known {
 	{"caption-side", Property(P_WORDS + int(Words.Caption_Side)), .None},
 	{"clear", Property(P_WORDS + int(Words.Clear)), .None},
 	{"clip", Property(P_WORDS + int(Words.Clip)), .None},
-	{"clip-path", Property(P_WORDS + int(Words.Clip_Path)), .None},
+	{"clip-path", Property(P_OTHERS + int(Others.Clip_Path)), .None},
 	{"color", Property(P_COLORS + int(Colors.Color)), .None},
 	{"column-count", Property(P_OTHERS + int(Others.Columns_Count)), .None},
 	{"column-fill", Property(P_WORDS + int(Words.Column_Fill)), .None},
@@ -516,7 +516,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		}
 	case .Background_Repeat: return w == .Repeat || w == .Repeat_X || w == .Repeat_Y || w == .No_Repeat || w == .Space || w == .Round
 	case .Background_Attachment: return w == .Scroll || w == .Fixed || w == .Local
-	case .Clip, .Clip_Path: return false // clip_read
+	case .Clip: return false // clip_read
 	case .Visibility: return w == .Visible || w == .Hidden || w == .Collapse
 	case .Font_Style: return w == .Normal || w == .Italic || w == .Oblique
 	case .Text_Align_Last: return w == .Auto || word_fits(.Text_Align, w)

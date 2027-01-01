@@ -2,6 +2,7 @@
 package css
 
 import "lib:encoding/hex"
+import "lib:strings"
 import "lib:web/html"
 
 // Values of properties. https://www.w3.org/TR/css-values-4/
@@ -265,6 +266,7 @@ Piece :: struct {
 	comma: bool, // one was in front of it
 	slash: bool,
 	name:  Span, // of a word, or of a function that is not known here
+	text:  Span, // all of it
 }
 
 @(private)
@@ -357,6 +359,7 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 		if count == PIECES_MOST {
 			return
 		}
+		p.text = span(int(t.at), r.at)
 		pieces[count] = p
 		count += 1
 		comma, slash = false, false
@@ -404,7 +407,7 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if ground_is(property, short) {
 		return ground_read(c, property, short, from, to)
 	}
-	if short == .None && (property == of_word(.Clip) || property == of_word(.Clip_Path)) {
+	if short == .None && property == of_word(.Clip) {
 		return clip_read(c, property, from, to)
 	}
 	if short == .Container {
@@ -444,6 +447,11 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	}
 	if short == .None && property == of_other(.Shape_Outside) {
 		shape := shape_read(c, from, to) or_return
+		put(c, property, {kind = .Text, span = span(from, to) if shape.kind != .None else {}})
+		return true
+	}
+	if short == .None && property == of_other(.Clip_Path) {
+		shape := shape_read(c, from, to, true) or_return
 		put(c, property, {kind = .Text, span = span(from, to) if shape.kind != .None else {}})
 		return true
 	}
@@ -568,47 +576,33 @@ content_fits :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 	}
 }
 
-/*
-How pages keep a text only for those who hear it, until it has the keyboard. Of other shapes only their presence is known.
-https://www.w3.org/TR/css-masking-1/#funcdef-clip-rect and https://www.w3.org/TR/css-shapes-1/#funcdef-basic-shape-inset
-*/
+// How pages keep a text only for those who hear it, until it has the keyboard. https://www.w3.org/TR/css-masking-1/#funcdef-clip-rect
 @(private)
 clip_read :: proc "contextless" (c: ^Sheets, property: Property, from, to: int) -> bool {
-	at, to := from, to
-	for at < to && html.is_space(c.bytes[at]) {
-		at += 1
-	}
-	for to > at && html.is_space(c.bytes[to - 1]) {
-		to -= 1
-	}
-	text := string(c.bytes[at:to])
-	is_path := property == of_word(.Clip_Path)
-	if html.same(text, "none" if is_path else "auto") {
+	text := strings.trim(string(c.bytes[from:to]))
+	if html.same(text, "auto") {
 		put(c, property, {kind = .Word, word = .Visible})
 		return true
 	}
-	if clip_hides(text, is_path) {
+	if clip_hides(text, "rect(") {
 		put(c, property, {kind = .Word, word = .Hidden})
 		return true
 	}
-	if !is_path {
-		return false
+	return false
+}
+
+// What a `clip-path` leaves, as far as its text alone says it
+@(private)
+clips_of :: proc "contextless" (c: ^Sheets, text: Span) -> Clips {
+	if text.count == 0 {
+		return .None
 	}
-	r := Reader{c, at, to} // https://www.w3.org/TR/css-masking-1/#the-clip-path
-	if next_solid(&r).kind != .Url || next_solid(&r).kind != .End {
-		shape := shape_read(c, at, to) or_return
-		if shape.kind != .Basic && shape.kind != .Box {
-			return false
-		}
-	}
-	put(c, property, {kind = .Word, word = .Clip})
-	return true
+	return .All if clip_hides(strings.trim(text_of(c, text)), "inset(") else .Part
 }
 
 // Whether such a shape leaves nothing
 @(private = "file")
-clip_hides :: proc "contextless" (text: string, is_path: bool) -> bool {
-	name := "inset(" if is_path else "rect("
+clip_hides :: proc "contextless" (text, name: string) -> bool {
 	if len(text) < len(name) || !html.same(text[:len(name)], name) {
 		return false
 	}
@@ -629,8 +623,8 @@ clip_hides :: proc "contextless" (text: string, is_path: bool) -> bool {
 		percent &&= i < len(text) && text[i] == '%'
 		count += 1
 	}
-	if is_path {
-		return count > 0 && percent && sides[0] >= 50
+	if name == "inset(" {
+		return count > 0 && percent && sides[0] >= 50 && sides[2 if count > 2 else 0] >= 50
 	}
 	return count == 4 && sides[1] - sides[3] <= 1 && sides[2] - sides[0] <= 1
 }
@@ -691,6 +685,17 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 	if property == of_word(.Flex_Wrap) {
 		word := flex_wrap_read(pieces) or_return
 		put(c, property, {kind = .Word, word = word})
+		return true
+	}
+	if len(pieces) == 2 && in_four(.Radius_Top_Left, property) { // across and down
+		d, down := pieces[0].d, pieces[1].d
+		if pieces[1].comma || pieces[1].slash {
+			return false
+		}
+		length_fits(Lengths(at), &d) or_return
+		length_fits(Lengths(at), &down) or_return
+		d.more = pieces[1].text
+		put(c, property, d)
 		return true
 	}
 	if property == of_word(.Lanes_Direction) {
@@ -1081,7 +1086,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Timing, .Animation_Compose, .Animation_Play,
 	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside:
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside, .Clip_Path:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)
@@ -1631,6 +1636,30 @@ sides_put :: proc "contextless" (c: ^Sheets, first: Property, pieces: []Piece, s
 	return true
 }
 
+// How far all corners reach across, and then how far they reach down. https://www.w3.org/TR/css-backgrounds-3/#border-radius
+@(private = "file")
+radii_put :: proc "contextless" (c: ^Sheets, across, down: []Piece) -> bool {
+	if len(across) < 1 || len(across) > 4 || len(down) > 4 {
+		return false
+	}
+	for i in 0 ..< 4 {
+		pair: [2]Piece
+		for side, k in ([2][]Piece{across, down}) {
+			at := i
+			for at >= len(side) {
+				at = at - 2 if at >= 2 else 0
+			}
+			pair[k] = side[at]
+			if pair[k].comma || pair[k].slash && (k == 0 || at > 0) {
+				return false
+			}
+			pair[k].slash = false
+		}
+		longhand_read(c, of_length(.Radius_Top_Left) + Property(i), pair[:]) or_return
+	}
+	return true
+}
+
 // One value for both ends, or one for each. https://www.w3.org/TR/css-logical-1/#inset-properties
 @(private)
 ends_put :: proc "contextless" (c: ^Sheets, start, end: Property, pieces: []Piece) -> bool {
@@ -1665,14 +1694,12 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 	case .Border_Style:   return sides_put(c, of_word(.Border_Top_Style), pieces)
 	case .Border_Color:   return sides_put(c, of_color(.Border_Top_Color), pieces)
 	case .Border_Radius:
-		round := n
-		for piece, i in pieces { // the second radius of each corner does not count here
+		for piece, i in pieces {
 			if piece.slash {
-				round = i
-				break
+				return radii_put(c, pieces[:i], pieces[i:])
 			}
 		}
-		return round > 0 && sides_put(c, of_length(.Radius_Top_Left), pieces[:round])
+		return sides_put(c, of_length(.Radius_Top_Left), pieces)
 	case .Border_Spacing:
 		return n <= 2 && longhand_read(c, of_length(.Spacing_X), pieces[:1]) && longhand_read(c, of_length(.Spacing_Y), pieces[n - 1:])
 	case .Gap:            return n <= 2 && longhand_read(c, of_length(.Row_Gap), pieces[:1]) && longhand_read(c, of_length(.Column_Gap), pieces[n - 1:])

@@ -77,17 +77,17 @@ svg_text :: proc "contextless" (p: ^Page, node: Id, size: [2]int, into: []u8) ->
 	return string(into[:w.used]), !w.is_full
 }
 
-// Writes the <filter> elements with these ids as a drawing, with all that they use. Not ok if one is not in the page, or if
-// there is not enough room.
+// Writes the elements of that `kind` with these ids, such as "filter", as a drawing, with all that they use. Not ok if one is not in
+// the page, or if there is not enough room.
 @(private)
-filters_text :: proc "contextless" (p: ^Page, names: []string, into: []u8) -> (text: string, ok: bool) {
+parts_text :: proc "contextless" (p: ^Page, names: []string, kind: string, into: []u8) -> (text: string, ok: bool) {
 	w := Svg_Text{p = p, into = into}
 	for name in names {
 		if name == "" {
 			continue
 		}
 		id := html.named(&p.d, name)
-		if id == 0 || p.d.nodes[id].space != .Svg || html.element_name(&p.d, id).local != "filter" || w.link_count == LINKS_MOST {
+		if id == 0 || p.d.nodes[id].space != .Svg || html.element_name(&p.d, id).local != kind || w.link_count == LINKS_MOST {
 			return
 		}
 		w.links[w.link_count] = id
@@ -329,8 +329,8 @@ attributes_write :: proc "contextless" (w: ^Svg_Text, id: Id, size: [2]int, styl
 	}
 	if styled && n.user != 0 {
 		filter := css.text_of(&w.p.c, css.rare_of(&w.p.c, &w.p.styles[n.user]).filter)
-		if id == w.root { // that is done to its box: see filter.odin
-			put(w, ";filter:none")
+		if id == w.root { // these are done to its box: see filter.odin
+			put(w, ";filter:none;clip-path:none")
 		} else if filter != "" && !filters_lead(w.p, &w.p.styles[n.user]) {
 			put(w, ";filter:none")
 		} else if filter != "" {
@@ -340,6 +340,11 @@ attributes_write :: proc "contextless" (w: ^Svg_Text, id: Id, size: [2]int, styl
 		}
 	}
 	if styled && n.user != 0 && id != w.root {
+		if clip := css.text_of(&w.p.c, css.rare_of(&w.p.c, &w.p.styles[n.user]).clip); clip != "" {
+			put(w, ";clip-path:")
+			put_safe(w, clip)
+			links_find(w, clip, false)
+		}
 		moves_write(w, id)
 	}
 	put(w, "\"")

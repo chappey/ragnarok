@@ -33,6 +33,7 @@ Sizing :: struct {
 	is_on:             bool,
 	low, high:         [2]f64, // https://www.w3.org/TR/SVG2/coords.html#BoundingBoxes
 	ink_low, ink_high: [2]f64, // with strokes
+	is_stroked:        bool, // half of each stroke counts for the box too
 }
 
 // For the element that a layer is of: it is drawn without what comes after its filter
@@ -106,10 +107,12 @@ own_box :: proc "contextless" (r: ^Render, s: ^State, t: ^xml.Token, level, at, 
 	own, around, view := s^, r.sizing, r.view
 	z := &r.sizing
 	z^ = {is_on = true, low = 1e300, high = -1e300, ink_low = 1e300, ink_high = -1e300}
+	is_group := t.name == "g" || t.name == "use" || t.name == "a" || t.name == "svg"
+	z.is_stroked = stroked && is_group
 	bare := Bare{m = draw.MAT2D_ONE}
 	tree_draw(r, at, level, uses, used, &bare)
 	low, high := z.low, z.high
-	if stroked && own.stroke.kind != .None && t.name != "g" && t.name != "use" {
+	if stroked && own.stroke.kind != .None && !is_group {
 		low, high = low - own.line.width / 2, high + own.line.width / 2
 	}
 	s^, r.sizing, r.view = own, around, view
@@ -127,6 +130,10 @@ sizing_add :: proc "contextless" (r: ^Render, s: ^State) {
 	box := path_box(p)
 	low, high := box.xy, box.xy + box.zw
 	if !r.text.has_box { // else its letters count as whole cells
+		if z.is_stroked && s.stroke.kind != .None {
+			half := s.line.width * draw.mat2d_size(s.m) / 2
+			low, high = low - half, high + half
+		}
 		z.low, z.high = {min(z.low.x, low.x), min(z.low.y, low.y)}, {max(z.high.x, high.x), max(z.high.y, high.y)}
 	}
 	reach := f64(0)
@@ -217,6 +224,7 @@ filter_draw :: proc "contextless" (r: ^Render, level, at, uses: int, used: ^Used
 	draw.path_rect(&r.path, job.box[0], job.box[1], job.box[2], job.box[3])
 	after := own
 	clip_apply(r, &after, &r.path if job.box[2] > 0 && job.box[3] > 0 else nil)
+	shape_cut(r, &after, job.box, job.box)
 	opacity := u8(clamp(own.opacity, 0, 1) * 255 + 0.5)
 	if draw.is_empty(after.clip.rect) || opacity == 0 {
 		return true

@@ -243,7 +243,6 @@ side_round :: proc "contextless" (low, high: f64) -> (at, size: int) {
 
 // -- Curves as lines --
 
-@(private)
 STRAY :: 0.05 // our choice: how far, in pixels, a line may be from its curve
 @(private)
 PIECES_MOST :: 1024 // our choice: lines for one curve

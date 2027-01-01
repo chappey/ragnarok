@@ -30,8 +30,8 @@ float_shape :: proc "contextless" (l: ^Layout, one: ^Float, around: f32) {
 	count: int
 	ok: bool
 	switch shape.kind {
-	case .None:
-	case .Box, .Basic: count, ok = css.shape_edges(l.c, s, &shape, {b.w, b.h}, b.margin, b.pad, free)
+	case .None, .Link:
+	case .Box, .Basic: count, _, ok = css.shape_edges(l.c, s, &shape, {b.w, b.h}, b.margin, b.pad, free)
 	case .Picture: // https://www.w3.org/TR/css-shapes-1/#shapes-from-image
 		at, room := css.shape_box(s, .Content, {b.w, b.h}, b.margin, b.pad)
 		count, ok = l.picture_edges(l.user_ptr, s, &shape.pick, {at.x, at.y, room.x, room.y}, rare.shape_threshold, free)

@@ -59,7 +59,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Display: return .Inline
 	case .Position: return .Static
 	case .Float, .Clear, .Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style, .Text_Transform, .Hanging_Punctuation: return .None
-	case .Overflow_X, .Overflow_Y, .Visibility, .Clip, .Clip_Path: return .Visible
+	case .Overflow_X, .Overflow_Y, .Visibility, .Clip: return .Visible
 	case .Box_Sizing: return .Content_Box
 	case .Flex_Direction: return .Row
 	case .Flex_Wrap: return .Nowrap
@@ -813,7 +813,12 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 		source := from if kind == .Inherit else &c.styles[0]
 		by := s.zoom / source.zoom // so much larger is all of it here
 		switch {
-		case at < P_WORDS:  s.length[Lengths(at)] = len_grown(source.length[Lengths(at)], by)
+		case at < P_WORDS:
+			s.length[Lengths(at)] = len_grown(source.length[Lengths(at)], by)
+			if in_four(.Radius_Top_Left, Property(at)) {
+				i := at - int(Lengths.Radius_Top_Left)
+				radius_down_put(c, s, i, len_grown(radius_down(c, source, i), by))
+			}
 		case at < P_COLORS: s.word[Words(at - P_WORDS)] = source.word[Words(at - P_WORDS)]
 		case at < P_OTHERS: s.color[Colors(at - P_COLORS)] = source.color[Colors(at - P_COLORS)]
 		case: other_copy(c, s, source, Others(at - P_OTHERS), by)
@@ -843,6 +848,16 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 			case .Stretch:     l.kind = .Stretch_To
 			case .Fit_Content: l.kind = .Fit_To
 			}
+			if in_four(.Radius_Top_Left, Property(at)) {
+				down := l^
+				pieces: [PIECES_MOST]Piece
+				if d.more.count > 0 {
+					if count, ok := pieces_read(c, int(d.more.at), int(d.more.at + d.more.count), sizes, &pieces); ok && count == 1 && length_fits(Lengths(at), &pieces[0].d) {
+						down = length_make(c, &pieces[0].d, sizes)
+					}
+				}
+				radius_down_put(c, s, at - int(Lengths.Radius_Top_Left), down)
+			}
 		}
 	case at < P_COLORS: s.word[Words(at - P_WORDS)] = d.word
 	case at < P_OTHERS:
@@ -865,6 +880,26 @@ length_make :: proc "contextless" (c: ^Sheets, d: ^Decl, sizes: ^Sizes) -> Len {
 		return {px = transmute(f32)d.color, part = i16(clamp(d.number * 100, -32000, 32000))}
 	}
 	return {px = in_pixels(c, d.number, d.unit, sizes)}
+}
+
+// How far a round corner reaches down, from the upper left one on. How far it reaches across is in Style.length.
+radius_down :: proc "contextless" (c: ^Sheets, s: ^Style, i: int) -> Len {
+	if r := rare_of(c, s); i in r.has_down {
+		return r.radii_down[i]
+	}
+	return s.length[Lengths(int(Lengths.Radius_Top_Left) + i)]
+}
+
+@(private = "file")
+radius_down_put :: proc "contextless" (c: ^Sheets, s: ^Style, i: int, down: Len) {
+	is_own := down != s.length[Lengths(int(Lengths.Radius_Top_Left) + i)]
+	if !is_own && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.radii_down[i] = down
+		r.has_down = r.has_down + {i} if is_own else r.has_down - {i}
+	}
 }
 
 // Where a property is that few have
@@ -909,6 +944,7 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Will_Change:       return &r.will_change
 	case .View_Transition_Name: return &r.view_name
 	case .Shape_Outside:     return &r.shape
+	case .Clip_Path:         return &r.clip
 	}
 	return &r.lines[int(p) - int(Others.Column_Start)]
 }
@@ -1157,6 +1193,9 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Mask:
 		s.masked = from.masked
 		rare_put(c, s, p, rare_of(c, from).mask)
+	case .Clip_Path:
+		s.clips = from.clips
+		rare_put(c, s, p, rare_of(c, from).clip)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Perspective_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
@@ -1254,6 +1293,9 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		rare_put(c, s, p, d.span)
 	case .Mask:
 		s.masked = d.span.count > 0
+		rare_put(c, s, p, d.span)
+	case .Clip_Path:
+		s.clips = clips_of(c, d.span)
 		rare_put(c, s, p, d.span)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,

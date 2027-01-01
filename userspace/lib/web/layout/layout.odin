@@ -237,13 +237,14 @@ Frame :: struct {
 	style:   u32,
 	using rect: Rect, // Cut and Scroll: the padding box. Sticky, Moved and Filtered: the border box
 	all_w, all_h: f32, // Cut and Scroll: how large it is inside
-	limit:   Rect, // Sticky: where it can be
+	limit:   Rect, // Sticky: where it can be. Filtered: of an inline element, the first of its boxes
 	m:       css.Matrix, // Moved
 	scene:   u16, // Moved: the frame that began the space that it shares with others, or 0. Then `m` is from it out of all of that
 	is_away: bool, // Moved: nothing of it is seen, see css.is_lost
 	anchor:  u16, // Following: the frame that the anchor is in
 	along:   [2]bool, // and on which axes it follows that
 	is_inline: bool, // Filtered: it is that of an inline element
+	box:     u32, // Filtered: else it is that of this box
 }
 
 Float :: struct {
