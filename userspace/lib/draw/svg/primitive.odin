@@ -59,7 +59,7 @@ Edges :: [4]int
 
 @(private = "file")
 edges_of :: proc "contextless" (job: ^Job, area: [4]f64) -> Edges {
-	r := area_rect(area, job.m)
+	r := area_rect(area, job)
 	return {clamp(r.x, 0, job.width), clamp(r.y, 0, job.height), clamp(r.x + r.w, 0, job.width), clamp(r.y + r.h, 0, job.height)}
 }
 
@@ -74,7 +74,7 @@ sum_open :: #force_inline proc "contextless" (pixel: u32, is_light: bool) -> [4]
 
 @(private)
 tile_do :: proc "contextless" (r: ^Render, job: ^Job, step: ^Step, from: View, out: []u32) {
-	tile, room := area_rect(step.tile, job.m), edges_of(job, step.area)
+	tile, room := area_rect(step.tile, job), edges_of(job, step.area)
 	for &pixel in out {
 		pixel = 0
 	}

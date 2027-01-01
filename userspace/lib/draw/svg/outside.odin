@@ -24,6 +24,7 @@ Layer_Ask :: struct {
 	letter:      f64, // the size of the font, in those of the drawing
 	color:       u32, // currentColor
 	is_mirrored: bool, // for a backdrop: nothing beyond the edges of the layer can be seen in it
+	is_wide:     bool, // what it makes is enlarged and then cut to `region`, so it goes on to the next whole pixel
 }
 
 Layer_State :: enum u8 {
@@ -40,6 +41,7 @@ Layer_Filter :: struct {
 	render:    Render,
 	chain:     Chain,
 	own:       State,
+	region:    [4]f64, // if there is but one filter, and that a <filter>: where it paints, in pixels, or else nothing
 	job:       Job,
 	m:         draw.Mat2D, // from the coordinates of the drawing to the pixels of the page
 	has_shape: bool, // a step draws something
@@ -104,7 +106,10 @@ layer_filter_open :: proc "contextless" (a: ^dsa.Arena, ask: ^Layer_Ask) -> ^Lay
 	}
 	f.state = .Filter
 	f.slots = slots_settle(c, f.drawing != nil && f.drawing.has_clips)
-	f.job = {chain = c, own = &f.own, m = f.m, scale = ask.scale, level = 1}
+	f.job = {chain = c, own = &f.own, m = f.m, scale = ask.scale, level = 1, is_wide = ask.is_wide}
+	if c.functions == 0 && c.filters == 1 {
+		f.region = {f.m.e + c.region[0] * ask.scale, f.m.f + c.region[1] * ask.scale, c.region[2] * ask.scale, c.region[3] * ask.scale}
+	}
 	for &step in c.steps[:c.count] {
 		reach := step_reach(c, &step, ask.scale)
 		f.has_shape ||= step.kind == .Image || step.kind == .Paint

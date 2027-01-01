@@ -42,20 +42,26 @@ Effects :: bit_set[Effect; u8]
 // What follows for an element from how it is drawn as a whole, or will be
 Effect :: enum u8 {
 	Context, // it is a stacking context
+	Layer, // it is one if its z-index counts
 	Root, // a backdrop root: no filter in it sees what is behind it. https://drafts.csswg.org/filter-effects-2/#BackdropRoot
 	Holds, // what is fixed or positioned in it goes by it
+	Moves, // both Context and Holds if it is a box that can be transformed, which an inline one is not
 }
 
-// By all but transforms and opacity. That of `mix-blend-mode` and of most clip-paths is not carried out beyond this.
+// By all but transforms and opacity. That of `mix-blend-mode` is not carried out beyond this. Most clip-paths are not either, so
+// such an element stays where it is among the others: in front of them it would cover what the clip lets show.
 effects_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> (effects: Effects) {
-	if s.masked || s.word[.Clip_Path] != .Visible {
+	if s.masked {
 		effects = {.Context, .Root}
+	}
+	if s.word[.Clip_Path] != .Visible {
+		effects += {.Root}
 	}
 	r := rare_of(c, s)
 	if r.filter.count | r.backdrop_filter.count != 0 {
 		return {.Context, .Root, .Holds}
 	}
-	if r.blend.count > 0 {
+	if r.blend.count | r.view_name.count != 0 { // https://drafts.csswg.org/css-view-transitions-1/#named-and-transitioning
 		effects += {.Context, .Root}
 	}
 	if r.will_change.count > 0 {
@@ -75,22 +81,20 @@ will_of :: proc "contextless" (name: string) -> Effects {
 			return {.Context, .Root, .Holds}
 		}
 	}
-	for one in ([?]string{"opacity", "mask", "mask-image", "mask-border", "clip-path", "mix-blend-mode"}) {
+	for one in ([?]string{"opacity", "mask", "mask-image", "mask-border", "clip-path", "mix-blend-mode", "view-transition-name"}) {
 		if html.same(name, one) {
 			return {.Context, .Root}
 		}
 	}
 	for one in ([?]string{"transform", "translate", "rotate", "scale", "perspective", "transform-style", "contain"}) {
 		if html.same(name, one) {
-			return {.Context, .Holds}
+			return {.Moves}
 		}
 	}
-	for one in ([?]string{"position", "z-index", "isolation", "view-transition-name"}) {
-		if html.same(name, one) {
-			return {.Context}
-		}
+	if html.same(name, "z-index") {
+		return {.Layer}
 	}
-	return {}
+	return {.Context} if html.same(name, "position") || html.same(name, "isolation") else {}
 }
 
 // auto | <custom-ident>#. Gives nothing for `auto`.

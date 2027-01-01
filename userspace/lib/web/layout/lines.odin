@@ -539,7 +539,7 @@ is_drawn :: proc "contextless" (l: ^Layout, s: ^css.Style) -> bool {
 		return true
 	}
 	r := css.rare_of(l.c, s)
-	return s.rare != 0 && (r.outline.style != .None || l.c.has_anchored && r.anchor_name.count > 0 || css.effects_of(l.c, s) != {})
+	return s.rare != 0 && (r.outline.style != .None || l.c.has_anchored && r.anchor_name.count > 0 || css.effects_of(l.c, s) & {.Root, .Holds} != {})
 }
 
 @(private)

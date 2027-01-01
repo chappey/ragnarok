@@ -64,6 +64,7 @@ Page :: struct {
 	group_depth: int,
 	layers:   dsa.Arena, // over what is free behind `outs`, while something is painted: see filter.odin
 	covers:   bool, // only the shape of a Filter in the list is drawn, in white
+	enlarged: u16, // a Filtered frame whose region is cut once it has been enlarged, see region_seen
 	pieces:   [PIECES_MOST]Piece, // see scene.odin
 	piece_count: int,
 	spread:   int, // pixels that were blurred for shadows of text in this painting

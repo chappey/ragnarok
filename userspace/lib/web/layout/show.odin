@@ -382,9 +382,19 @@ moves :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 
 // Those of parts of a table are left out, as their backgrounds are drawn by the cells.
 @(private)
-effects_of :: proc "contextless" (l: ^Layout, box: u32) -> css.Effects {
+effects_of :: proc "contextless" (l: ^Layout, box: u32) -> (effects: css.Effects) {
 	b := &l.boxes[box]
-	return {} if b.kind == .Row || b.kind == .Group || b.kind == .Column || b.kind == .Lines else css.effects_of(l.c, style(l, box))
+	if b.kind == .Row || b.kind == .Group || b.kind == .Column || b.kind == .Lines {
+		return
+	}
+	effects = css.effects_of(l.c, style(l, box))
+	if .Moves in effects {
+		effects += {.Context, .Holds}
+	}
+	if .Layer in effects && is_layered(l, box) {
+		effects += {.Context}
+	}
+	return
 }
 
 /*

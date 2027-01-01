@@ -588,22 +588,24 @@ group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]
 	shown := layout.rect_moved(back, {f32(clip.x - corner.x + from.x), f32(clip.y - corner.y + from.y), f32(clip.w), f32(clip.h)})
 	// If all of it is in one more transform, both are done at once, so that its edges are as sharp as with one of them
 	for len(cuts) == 0 {
-		inner := effect_below(p, p.outs[first].frame, effect)
+		inner := only_below(p, first, last, effect)
 		g := &p.frames[inner]
 		if inner == effect || g.kind != .Moved || g.scene != 0 || g.is_away || cut(p.seen[g.outer].painted, shown) != shown {
-			break
-		}
-		is_all := true
-		for i := first + 1; i < last && is_all; i += 1 {
-			is_all = effect_below(p, p.outs[i].frame, effect) == inner
-		}
-		if !is_all {
 			break
 		}
 		both := css.flat_join(css.flat_of(painted_space(p, inner)), m)
 		again := css.flat_back(both) or_break
 		f, m, back, effect = g, both, again, inner
 		shown = layout.rect_moved(back, {f32(clip.x - corner.x + from.x), f32(clip.y - corner.y + from.y), f32(clip.w), f32(clip.h)})
+	}
+	// The same for the edges of a filter, if all of it is in that
+	enlarged := p.enlarged
+	defer p.enlarged = enlarged
+	if inner := only_below(p, first, last, effect); inner != effect && p.frames[inner].kind == .Filtered && css.flat_is_even(m) && m[1] == 0 && m[3] == 0 && max(abs(m[0]), abs(m[4])) > abs(m[8]) {
+		if region, is_one := region_seen(p, inner); is_one {
+			p.enlarged = inner
+			clip = draw.intersect(clip, pixels_of(layout.rect_moved(m, region), from, corner))
+		}
 	}
 	all, nests, any := run_area(p, first, last, effect, shown)
 	if !any {
@@ -647,6 +649,18 @@ group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]
 			break
 		}
 	}
+}
+
+// The frame that effect_below gives for all of a run, or `effect` if they are in several
+@(private = "file")
+only_below :: proc "contextless" (p: ^Page, first, last: int, effect: u16) -> u16 {
+	inner := effect_below(p, p.outs[first].frame, effect)
+	for i in first + 1 ..< last {
+		if effect_below(p, p.outs[i].frame, effect) != inner {
+			return effect
+		}
+	}
+	return inner
 }
 
 @(private)

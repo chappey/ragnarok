@@ -307,7 +307,7 @@ Rare :: struct {
 	block_ellipsis: Span, // the text for Dots.Text
 	filter, backdrop_filter: Span, // for filters_of
 	blend, will_change: Span, // mix-blend-mode and will-change, for effects_of
-	view_name:  Span, // view-transition-name, which only makes what is in the element flat: see is_deep
+	view_name:  Span, // view-transition-name, for effects_of
 	shape:      Span, // shape-outside, for shape_of
 	moving:     Span, // the variables that `transition-property` names, for custom_moving
 	anchored:   [int(Lengths.Margin_Left) + 1]Span, // by Lengths: the texts of those that go by an anchor

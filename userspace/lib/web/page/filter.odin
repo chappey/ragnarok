@@ -32,7 +32,7 @@ NAMES_BYTES :: 4 << 10 // our choice: what is left free behind the text of the f
 
 // A list of filters that is ready for its box, which is drawn so many times as large. nil: that is to be drawn as if it had none.
 @(private = "file")
-filter_open :: proc "contextless" (p: ^Page, s: ^css.Style, text: css.Span, box: draw.Rect, times: f32, is_mirrored: bool) -> ^svg.Layer_Filter {
+filter_open :: proc "contextless" (p: ^Page, s: ^css.Style, text: css.Span, box: draw.Rect, times: f32, is_mirrored: bool, is_wide := false) -> ^svg.Layer_Filter {
 	list: [css.FILTERS_MOST]css.Filter
 	names: [css.FILTERS_MOST]string
 	count := css.filters_of(&p.c, s, text, &list)
@@ -55,7 +55,7 @@ filter_open :: proc "contextless" (p: ^Page, s: ^css.Style, text: css.Span, box:
 		one.blur *= times
 	}
 	ask := svg.Layer_Ask {
-		list = list[:count], names = names[:count], box = box, is_mirrored = is_mirrored,
+		list = list[:count], names = names[:count], box = box, is_mirrored = is_mirrored, is_wide = is_wide,
 		scale = f64(p.c.zoom * s.zoom * times), color = s.color[.Color],
 	}
 	if !(ask.scale > 1e-3) {
@@ -403,11 +403,12 @@ filter_paint :: #force_no_inline proc "contextless" (p: ^Page, onto: Grounds, fr
 	}
 	temp := dsa.arena_temp_begin(&p.layers)
 	defer dsa.arena_temp_end(temp)
-	box := pixels_of(shifted(f.rect, p.seen[f.outer].shift), {}, {})
+	border := shifted(f.rect, p.seen[f.outer].shift)
+	box := pixels_of(border, {}, {})
 	filter: ^svg.Layer_Filter
 	slots, reach := 2, [2]int{}
 	if text.count > 0 {
-		filter = filter_open(p, s, text, box, 1, false)
+		filter = filter_open(p, s, text, pixels_of(moved_bounds(p, effect, border), {}, {}), 1, false, p.enlarged == effect)
 		if filter != nil && filter.state == .Nothing {
 			return
 		}
@@ -450,6 +451,59 @@ filter_paint :: #force_no_inline proc "contextless" (p: ^Page, onto: Grounds, fr
 		part := draw.intersect(rect, {rect.x, top - reach.y, rect.w, band.h + 2 * reach.y}) if rows < rect.h else rect
 		filter_band(p, onto, clip, from, corner, first, last, effect, depth, filter, slots, band, part, opacity, backdrop) or_break
 	}
+}
+
+/*
+The box that the lengths of its filters are parts of: the border box, and our choice, as browsers do, all boxes in it that are
+transformed, unless something between cuts them off. What is only positioned outside does not count.
+https://github.com/w3c/csswg-drafts/issues/13964
+*/
+@(private = "file")
+moved_bounds :: proc "contextless" (p: ^Page, effect: u16, border: layout.Rect) -> layout.Rect {
+	x0, y0, x1, y1 := border.x, border.y, border.x + border.w, border.y + border.h
+	is_empty := border.w <= 0 || border.h <= 0
+	next: for i in int(effect) + 1 ..< p.l.frame_count { // a frame comes behind those around it
+		f := &p.frames[i]
+		if f.kind != .Moved || f.is_away {
+			continue
+		}
+		r := f.rect
+		for at := u16(i); at != effect; at = p.frames[at].outer {
+			if at < effect || p.frames[at].kind != .Moved {
+				continue next
+			}
+			r = layout.rect_moved(css.flat_of(p.frames[at].m), r)
+		}
+		if r.w <= 0 || r.h <= 0 {
+			continue
+		}
+		r = shifted(r, p.seen[effect].shift)
+		if is_empty {
+			x0, y0, x1, y1, is_empty = r.x, r.y, r.x + r.w, r.y + r.h, false
+		} else {
+			x0, y0, x1, y1 = min(x0, r.x), min(y0, r.y), max(x1, r.x + r.w), max(y1, r.y + r.h)
+		}
+	}
+	return {x0, y0, x1 - x0, y1 - y0}
+}
+
+/*
+Where the one <filter> of a frame paints, in the space that it is in. That can end between two pixels of that, which are on
+the page if the space is enlarged. Not ok if there is no such filter.
+https://www.w3.org/TR/filter-effects-1/#FilterEffectsRegion
+*/
+@(private)
+region_seen :: proc "contextless" (p: ^Page, frame: u16) -> (r: layout.Rect, ok: bool) {
+	f := &p.frames[frame]
+	s := &p.styles[f.style]
+	temp := dsa.arena_temp_begin(&p.layers)
+	defer dsa.arena_temp_end(temp)
+	box := pixels_of(moved_bounds(p, frame, shifted(f.rect, p.seen[f.outer].shift)), {}, {})
+	filter := filter_open(p, s, css.rare_of(&p.c, s).filter, box, 1, false)
+	if filter == nil || filter.state != .Filter || filter.region == {} {
+		return
+	}
+	return {f32(filter.region[0]), f32(filter.region[1]), f32(filter.region[2]), f32(filter.region[3])}, true
 }
 
 // Does that for some rows. `part` is what is drawn for them.

@@ -70,6 +70,7 @@ Job :: struct {
 	width, height, size: int,
 	m:                   draw.Mat2D, // from the element to the layer
 	scale:               [2]f64,
+	is_wide:             bool, // areas cover all pixels that they touch: see Layer_Ask
 }
 
 // A layer as a step sees it
@@ -167,8 +168,11 @@ rect_between :: proc "contextless" (low, high: [2]f64) -> draw.Rect {
 
 // To the nearest whole pixels, but at least one
 @(private)
-area_rect :: proc "contextless" (area: [4]f64, m: draw.Mat2D) -> draw.Rect {
-	low, high := corners_of(area, m)
+area_rect :: proc "contextless" (area: [4]f64, job: ^Job) -> draw.Rect {
+	low, high := corners_of(area, job.m)
+	if job.is_wide {
+		return rect_between(low + 1e-3, high - 1e-3)
+	}
 	if high.x - low.x >= 1 {
 		low.x, high.x = math.floor(low.x + 0.5), math.floor(high.x + 0.5)
 	}
@@ -316,7 +320,7 @@ layer_rect :: proc "contextless" (job: ^Job, clip: draw.Rect, back: draw.Mat2D) 
 	low, high := corners_of({f64(clip.x), f64(clip.y), f64(clip.w), f64(clip.h)}, back)
 	seen := rect_between(low - reach, high + reach)
 	if job.functions == 0 && job.filters == 1 {
-		return draw.intersect(seen, area_rect(job.region, job.m))
+		return draw.intersect(seen, area_rect(job.region, job))
 	}
 	// Nothing is painted but from the element on, and in the regions
 	low, high = 1e300, -1e300
@@ -594,7 +598,7 @@ step_do :: proc "contextless" (r: ^Render, job: ^Job, step: ^Step) {
 	if step.is_everywhere {
 		return
 	}
-	area := area_rect(step.area, job.m)
+	area := area_rect(step.area, job)
 	for y in 0 ..< job.height {
 		row := out[y * job.width:][:job.width]
 		left, right := clamp(area.x, 0, job.width), clamp(area.x + area.w, 0, job.width)

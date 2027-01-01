@@ -87,7 +87,7 @@ Chain :: struct {
 	is_everywhere:    bool,
 	is_boxed:         bool, // its lengths are parts of the box
 	space:            string, // color-interpolation-filters, as what is around the filter has it
-	is_mirrored:      bool, // beyond an edge of the layer comes what is before it, and not nothing
+	is_mirrored:      bool, // it is for a backdrop: beyond an edge of the layer comes what is before it, and not nothing
 }
 
 @(private)
@@ -527,6 +527,9 @@ primitive_read :: proc "contextless" (r: ^Render, own: ^State, c: ^Chain, t: ^xm
 	}
 	if space == "" || space == "inherit" {
 		space = c.space
+		if c.is_mirrored && (space == "" || space == "inherit") {
+			space = "sRGB" // our choice, as browsers do: the first value of the property is linearRGB for backdrops too
+		}
 	}
 	for &one in c.steps[min(first, c.count - 1):c.count] {
 		one.is_light = !same(space, "sRGB")

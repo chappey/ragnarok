@@ -161,7 +161,7 @@ moves :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
 
 // Whether what is fixed in an element stays in it. https://www.w3.org/TR/css-position-3/#fixed-cb
 holds_fixed :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
-	return moves(c, s) || .Holds in effects_of(c, s)
+	return moves(c, s) || effects_of(c, s) & {.Holds, .Moves} != {}
 }
 
 // For a box of that size, from its upper left corner: see box_of
@@ -207,7 +207,7 @@ view_name_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (kept: Span,
 // https://www.w3.org/TR/css-transforms-2/#grouping-property-values
 is_deep :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
 	return s.word[.Transform_Style] == .Preserve_3d && s.word[.Overflow_X] == .Visible && s.word[.Overflow_Y] == .Visible && s.opacity >= 1 &&
-		.Root not_in effects_of(c, s) && rare_of(c, s).view_name.count == 0 && s.word[.Clip] == .Visible && .Paint not_in keeps_of(c, s)
+		.Root not_in effects_of(c, s) && s.word[.Clip] == .Visible && .Paint not_in keeps_of(c, s)
 }
 
 // `transform` alone, as if all of it was around the corner of the box
