@@ -57,10 +57,13 @@ grid_close :: proc "contextless" (l: ^Layout) {
 	l.column_count -= COLUMNS_MOST * len(Column)
 }
 
-// The rows of a table: heads first, feet last, and all others between
+// The rows of a table: the head first, the foot last, and all others between. Only the first group of its kind is that, and more of
+// them are like any other. https://www.w3.org/TR/CSS22/tables.html#table-display
 @(private)
 Rows :: struct {
 	table: u32,
+	ends:  [2]u32, // the head and the foot, once `known`
+	known: bool,
 	pass:  int,
 	group: u32,
 	row:   u32,
@@ -74,17 +77,22 @@ row_next :: proc "contextless" (l: ^Layout, r: ^Rows) -> u32 {
 			return r.row
 		}
 	}
+	if !r.known {
+		r.known = true
+		for at := l.boxes[r.table].first; at != 0; at = l.boxes[at].next {
+			#partial switch style(l, at).word[.Display] {
+			case .Table_Header_Group: r.ends[0] = r.ends[0] if r.ends[0] != 0 else at
+			case .Table_Footer_Group: r.ends[1] = r.ends[1] if r.ends[1] != 0 else at
+			}
+		}
+	}
 	for {
 		at := r.group if r.group != 0 else r.row
 		at = l.boxes[at].next if at != 0 else l.boxes[r.table].first
 		r.group, r.row = 0, 0
 		for ; at != 0; at = l.boxes[at].next {
 			b := &l.boxes[at]
-			pass := 1
-			#partial switch l.c.styles[b.style].word[.Display] {
-			case .Table_Header_Group: pass = 0
-			case .Table_Footer_Group: pass = 2
-			}
+			pass := 0 if at == r.ends[0] else 2 if at == r.ends[1] else 1
 			if pass != r.pass {
 				continue
 			}
@@ -869,6 +877,10 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 	if group != 0 {
 		l.boxes[group].h = y - g.space_y - l.boxes[group].y
 	}
+	if more := groups_raise(l, box, &g); more > 0 {
+		y += more
+		groups_fix(l, box, left, b.above + b.pad[.Top] + g.space_y, g.space_y)
+	}
 	bottom := y + b.pad[.Bottom]
 	natural := bottom
 	free := max(asked, bottom - b.above) + b.above
@@ -879,15 +891,22 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 		bottom += spare
 	} else if spare > 0 { // the rows share the rest: those without a height, or else all. https://www.w3.org/TR/css-tables-3/#height-distribution-algorithm
 		open := 0
+		highs: [2]f32 // of those, and of all
 		rows = {table = box}
 		for row := row_next(l, &rows); row != 0; row = row_next(l, &rows) {
-			open += int(!is_row_sized(l, row))
+			is_open := !is_row_sized(l, row)
+			open += int(is_open)
+			highs += {l.boxes[row].h if is_open else 0, l.boxes[row].h}
 		}
+		high, among := highs[0] if open > 0 else highs[1], open if open > 0 else row_count
 		moved := f32(0)
 		rows = {table = box}
 		group = 0
 		for row := row_next(l, &rows); row != 0; row = row_next(l, &rows) {
-			more := spare / f32(row_count) if open == 0 else spare / f32(open) if !is_row_sized(l, row) else 0
+			more := f32(0)
+			if open == 0 || !is_row_sized(l, row) { // the higher ones get more
+				more = spare * l.boxes[row].h / high if high > 0 else spare / f32(among)
+			}
 			if rows.group != group {
 				group = rows.group
 				if group != 0 {
@@ -944,6 +963,39 @@ is_row_sized :: proc "contextless" (l: ^Layout, row: u32) -> bool {
 		}
 	}
 	return false
+}
+
+// Makes the rows of groups higher that have a height of their own, and says how much higher the table is then.
+// https://www.w3.org/TR/css-tables-3/#row-layout
+@(private)
+groups_raise :: proc "contextless" (l: ^Layout, table: u32, g: ^Grid) -> (all: f32) {
+	for group := l.boxes[table].first; group != 0; group = l.boxes[group].next {
+		if l.boxes[group].kind != .Group {
+			continue
+		}
+		asked, ok := height_of(style(l, group).length[.Height], -1)
+		if !ok || asked <= 0 {
+			continue
+		}
+		count, high := 0, f32(0)
+		for row := l.boxes[group].first; row != 0; row = l.boxes[row].next {
+			if l.boxes[row].kind == .Row {
+				count += 1
+				high += l.boxes[row].h
+			}
+		}
+		spare := asked - high - g.space_y * f32(max(count - 1, 0))
+		if count == 0 || spare <= 0 {
+			continue
+		}
+		for row := l.boxes[group].first; row != 0; row = l.boxes[row].next {
+			if r := &l.boxes[row]; r.kind == .Row {
+				r.h += spare * r.h / high if high > 0 else spare / f32(count)
+			}
+		}
+		all += spare
+	}
+	return
 }
 
 // Puts rows and groups one under the other again.

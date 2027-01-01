@@ -617,6 +617,7 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 	}
 	if b.kind == .Table && l.view != 0 && !l.whole {
 		head_show(l, sh, &place)
+		foot_show(l, sh, &place)
 	}
 	if b.gaps != 0 {
 		gaps_show(l, box, &place)

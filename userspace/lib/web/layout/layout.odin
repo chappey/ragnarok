@@ -107,7 +107,7 @@ Box :: struct {
 	whole:   bool, // in a column: it is not cut
 	goes_out: bool, // something in it is not cut, and goes out of the column
 	spans:   bool, // it is as wide as all columns, in a slice of its own
-	repeats: f32, // the head of a table that stands in each column again: how far down the first row behind it is, or 0
+	repeats: f32, // the head of a table that stands in each column again: how far down the first row behind it is, or 0. Its foot: how high it is, from the last row on
 	raised:  f32, // it is shown so much further down than `y`, as a margin before it goes back over the begin of a column
 	span_least, span_most: f32, // the widths of what spans the columns in it, which are not multiplied by their count
 	hidden:  bool, // it is behind the last line that a box around it shows, see clamp.odin

@@ -13,7 +13,7 @@ What cannot be cut moves down to the next slice, and so does all behind it. That
 and changes no more than Box.y, Box.h and Frag.y. How far they moved is kept beside them, so it can be done again: for columns of
 another height until they are even, and once the box itself turns out to be in a column.
 
-Left out: repeated feet of tables, a spanner that is cut itself, text that gets another width beside a float that moved, and a
+Left out: a spanner that is cut itself, text that gets another width beside a float that moved, and a
 child whose lines run the other way, for which there are no columns at all.
 */
 
@@ -1445,15 +1445,40 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 	is_forced := false
 	head := head_of(l, box, sorted) // it stands in each column again
 	lift, is_lifted := l.boxes[head].repeats, false
+	foot := foot_of(l, box, sorted)
+	rise, is_raised := l.boxes[foot].repeats, false // the same for the foot
 	row_after := Between.Auto
 	is_first := true
 	for child := next_down(l, box, 0, sorted); child != 0; {
 		c := &l.boxes[child]
 		old, h := old_y(c), old_h(c)
+		if is_raised && (child == foot || c.kind == .Caption) {
+			is_raised = false
+			k.below -= rise
+		}
+		if is_lifted && c.kind == .Caption {
+			is_lifted, head = false, 0
+			k.above -= lift
+		}
+		if c.kind == .Caption && style(l, child).word[.Caption_Side] == .Bottom { // all of the table itself is above it
+			if grid_end := old_h(b) - b.below; grid_end - b.pad[.Bottom] > was + NEAR {
+				new = loose_end(k, top + new, grid_end - was, false) - top
+				was = grid_end
+				was_all, new_all = max(was_all, was), max(new_all, new)
+			}
+		}
+		if foot != 0 && !is_raised && child != foot && c.kind != .Caption && l.boxes[foot].repeats > 0 {
+			if rise * 4 <= l.slices[slice_at(l, k.strip, top + new - (0 if is_first else 2 * NEAR))].high + NEAR {
+				is_raised = true
+				k.below += rise
+			} else {
+				l.boxes[foot].repeats = 0
+			}
+		}
 		if is_first || child == row_end { // a new row
 			if !is_first {
 				row_stretch(l, box, row, row_end, was_all, new_all, sorted)
-				if head != 0 && !is_lifted {
+				if head != 0 && row == head && !is_lifted {
 					is_lifted = true
 					if lift * 4 <= l.slices[slice_at(l, k.strip, top + new - 2 * NEAR)].high + NEAR {
 						k.above += lift
@@ -1463,6 +1488,7 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 				}
 			}
 			next, edge, bottom, need, piece, row_before, after := row_of(k, box, child, sorted)
+			lead := need
 			said := max(row_after, row_before) if !is_first else Between.Auto
 			y := old + new_all - was_all
 			here := slice_at(l, k.strip, top + max(new - 2 * NEAR, row_from))
@@ -1476,9 +1502,13 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 						row_stays = max(old_y(&l.boxes[next]) - bottom, 0) + next_piece
 						need = max(need, bottom - old + row_stays)
 						if is_over(k, here, need) && !fits_later(k, here, need) {
-							row_stays = 0
-							break_note(k, here, need - limit + l.slices[here].from)
-							need = 0
+							if c.kind == .Group || c.kind == .Table { // only its end has to be with the next one
+								need = lead
+							} else {
+								row_stays = 0
+								break_note(k, here, need - limit + l.slices[here].from)
+								need = 0
+							}
 						}
 					}
 				}
@@ -1580,6 +1610,9 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 	if is_lifted {
 		k.above -= lift
 	}
+	if is_raised {
+		k.below -= rise
+	}
 	if new_all > new { // the last margin ends with the column
 		slice := slice_at(l, k.strip, top + max(new - 2 * NEAR, 0))
 		was, new = was_all, max(min(new_all, end_of(k, slice) - top), new)
@@ -1601,12 +1634,34 @@ head_of :: proc "contextless" (l: ^Layout, box: u32, sorted: bool) -> u32 {
 		return 0
 	}
 	first := next_down(l, box, 0, sorted)
+	for first != 0 && l.boxes[first].kind == .Caption {
+		first = next_down(l, box, first, sorted)
+	}
 	next := next_down(l, box, first, sorted) if first != 0 else 0
-	if next == 0 || l.boxes[first].kind != .Group || style(l, first).word[.Display] != .Table_Header_Group || !avoids(l, first) {
+	if next == 0 || l.boxes[next].kind == .Caption || l.boxes[first].kind != .Group || style(l, first).word[.Display] != .Table_Header_Group || !avoids(l, first) {
 		return 0
 	}
 	l.boxes[first].repeats = max(old_y(&l.boxes[next]) - old_y(&l.boxes[first]), 0)
 	return first
+}
+
+// The same for its foot, which stands at the end of each column that the table goes on behind.
+@(private)
+foot_of :: proc "contextless" (l: ^Layout, box: u32, sorted: bool) -> u32 {
+	if l.boxes[box].kind != .Table {
+		return 0
+	}
+	before, last := u32(0), u32(0)
+	for at := next_down(l, box, 0, sorted); at != 0; at = next_down(l, box, at, sorted) {
+		if l.boxes[at].kind != .Caption {
+			before, last = last, at
+		}
+	}
+	if before == 0 || l.boxes[last].kind != .Group || style(l, last).word[.Display] != .Table_Footer_Group || !avoids(l, last) {
+		return 0
+	}
+	l.boxes[last].repeats = max(old_y(&l.boxes[last]) + old_h(&l.boxes[last]) - old_y(&l.boxes[before]) - old_h(&l.boxes[before]), 0)
+	return last
 }
 
 // Those that were as high as their row are that again.
@@ -2086,19 +2141,32 @@ rule_height :: proc "contextless" (l: ^Layout, box: u32, s: ^Slice) -> f32 {
 	return max(h, end - s.y)
 }
 
+// Where the rows of a table begin and end
+@(private)
+rows_reach :: proc "contextless" (l: ^Layout, table: u32) -> (from, to: f32) {
+	from, to = ENDLESS, 0
+	for child := l.boxes[table].first; child != 0; child = l.boxes[child].next {
+		if b := &l.boxes[child]; b.kind == .Group || b.kind == .Row {
+			from, to = min(from, b.y), max(to, b.y + b.h)
+		}
+	}
+	return
+}
+
 // Shows the head of a table again at the top of a column where the table goes on. The rest of it is below that then.
 @(private)
 head_show :: proc "contextless" (l: ^Layout, sh: ^Shower, place: ^Late) {
 	b := &l.boxes[place.box]
 	head := b.first
-	for head != 0 && l.boxes[head].repeats <= 0 {
+	for head != 0 && (l.boxes[head].repeats <= 0 || style(l, head).word[.Display] != .Table_Header_Group) {
 		head = l.boxes[head].next
 	}
 	if head == 0 {
 		return
 	}
 	h, v := &l.boxes[head], l.views[l.view]
-	if v.is_first || v.top < place.y + h.y + h.h - NEAR || v.top >= place.y + b.h - b.below - NEAR {
+	_, rows_end := rows_reach(l, place.box)
+	if v.is_first || v.top < place.y + h.y + h.h - NEAR || v.top >= place.y + rows_end - NEAR {
 		return
 	}
 	above, _ := clones_around(l, head)
@@ -2107,6 +2175,33 @@ head_show :: proc "contextless" (l: ^Layout, sh: ^Shower, place: ^Late) {
 	box_show(l, sh, head, place.x, v.top + above - h.y, place.frame, false)
 	l.whole, l.again = false, around
 	v.top += above + h.repeats
+	if made := view_add(l, v); made != 0 {
+		l.view = made
+	}
+}
+
+// Shows the foot of a table also at the bottom of a column where the table goes on behind it.
+@(private)
+foot_show :: proc "contextless" (l: ^Layout, sh: ^Shower, place: ^Late) {
+	foot := l.boxes[place.box].first
+	for foot != 0 && (l.boxes[foot].repeats <= 0 || style(l, foot).word[.Display] != .Table_Footer_Group) {
+		foot = l.boxes[foot].next
+	}
+	if foot == 0 {
+		return
+	}
+	begins, _ := rows_reach(l, place.box)
+	f, v := &l.boxes[foot], l.views[l.view]
+	if place.y + f.y < v.bottom - NEAR || place.y + begins >= v.bottom - NEAR {
+		return
+	}
+	_, below := clones_around(l, foot)
+	around := l.again
+	l.whole, l.again = true, foot
+	box_show(l, sh, foot, place.x, v.bottom - below - f.h - f.y, place.frame, false)
+	l.whole, l.again = false, around
+	v.bottom -= below + f.repeats
+	v.under = v.bottom
 	if made := view_add(l, v); made != 0 {
 		l.view = made
 	}
