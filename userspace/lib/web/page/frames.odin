@@ -53,6 +53,7 @@ look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 		f, s := &p.frames[i], &p.seen[i]
 		s^ = p.seen[f.outer]
 		switch f.kind {
+		case .Inked:
 		case .Cut:
 			s.clip = cut(s.clip, shifted(f.rect, s.shift))
 			s.painted = cut(s.painted, shifted(f.rect, s.shift))

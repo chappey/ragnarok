@@ -175,7 +175,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	if display == .None {
 		return false
 	}
-	css.counters_enter(l.c, &l.counters, s, id, html.flat_parent(d, id), i32(item_number(d, id)) if display == .List_Item && l.c.item_name.count > 0 else 0)
+	css.counters_enter(l.c, &l.counters, s, id, html.flat_parent(d, id), i32(item_number(d, id)) if display == .List_Item && l.c.item_name.count > 0 else 0, i32(item_step(d, id)))
 	if display == .Contents {
 		if s.before != 0 {
 			generated_add(l, b, s.before, id)

@@ -73,7 +73,7 @@ is_own_flow :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	s := style(l, box)
 	// That of the body is for the window. https://www.w3.org/TR/css-overflow-3/#overflow-propagation
 	is_cut := scrolls(s.word[.Overflow_X]) || scrolls(s.word[.Overflow_Y])
-	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body) || is_fieldset(l, box) ||
+	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body || keeps_page(l)) || is_fieldset(l, box) ||
 		s.word[.Display] == .Flow_Root || is_upright(s) && is_aside(l, box) || s.clamps || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
 		s.rare != 0 && b.kind == .Block && (css.has_columns(l.c, s) || css.keeps_of(l.c, s) & {.Layout, .Paint} != {})
 }
@@ -93,6 +93,9 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	around_clamp := l.clamp
 	l.clamp = {}
 	defer l.clamp = around_clamp
+	defer if .Layout in keeps_of(l, box) { // https://www.w3.org/TR/css-contain-2/#containment-layout
+		b.baseline, b.last_line = -1, -1
+	}
 	edges_make(l, box, around)
 	w := w
 	if w < 0 {
@@ -194,6 +197,9 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	}
 	if contains(l, b) == .Both {
 		bottom, _ = inner_size(l, b, 1)
+		if b.has_legend { // it has made the padding larger for what is in the box, but not the box
+			b.pad[.Top] -= max(l.boxes[b.first].h - s_top(l, box), 0)
+		}
 	}
 	b.h = known if is_known else height_own(l, box, bottom + upright(b.pad), height_around)
 	if gives {

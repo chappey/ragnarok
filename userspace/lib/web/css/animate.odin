@@ -712,7 +712,7 @@ keyframe_take :: proc "contextless" (c: ^Sheets, set: ^Keyframes, at: u32, impor
 			c.animate_left -= PROPERTIES / 8 if is_short else 0
 			for p in (Property(0) if is_short else d.property) ..< (Property(PROPERTIES) if is_short else d.property + 1) {
 				to := turned(p) if d.flows && c.turns else p
-				if (!is_short || covers(d.short, p)) && !animation_is(p) && !transition_is(p) && (c.winners[to] == nil || !c.winners[to].important) {
+				if (!is_short || covers(d.short, p)) && !animation_is(p) && !transition_is(p) && p != of_other(.Contain) && (c.winners[to] == nil || !c.winners[to].important) {
 					c.winners[to] = &d
 				}
 			}

@@ -22,6 +22,7 @@ Counter :: struct {
 	value:  i32,
 	owner:  Id, // the element that made it
 	around: Id, // and the one that this is in
+	is_wall: bool, // no counter, but where an element begins that keeps its counters to itself. `value` is Counters.quoted there
 }
 
 GENERATED :: Id(max(u32)) // the owner of what ::before and ::after make
@@ -68,17 +69,30 @@ names_check :: proc "contextless" (c: ^Sheets, from, to: int, numbers: bool) -> 
 @(private)
 counter_find :: proc "contextless" (c: ^Sheets, all: ^Counters, name: string) -> int {
 	for i := all.count - 1; i >= 0; i -= 1 {
-		if text_of(c, all.list[i].name) == name {
+		if !all.list[i].is_wall && text_of(c, all.list[i].name) == name {
 			return i
 		}
 	}
 	return -1
 }
 
+// The same, but only if an element may change it: not from inside of one with `contain: style` around it.
+// https://www.w3.org/TR/css-contain-2/#containment-style
+@(private)
+counter_within :: proc "contextless" (c: ^Sheets, all: ^Counters, name: string) -> int {
+	at := counter_find(c, all, name)
+	for i := all.count - 1; i > at; i -= 1 {
+		if all.list[i].is_wall {
+			return -1
+		}
+	}
+	return at
+}
+
 // https://www.w3.org/TR/css-lists-3/#instantiate-counter: one that the element before it made is replaced.
 @(private)
 counter_make :: proc "contextless" (c: ^Sheets, all: ^Counters, name: Span, value: i32, owner, around: Id) -> int {
-	at := counter_find(c, all, text_of(c, name))
+	at := counter_within(c, all, text_of(c, name))
 	if at < 0 || all.list[at].around != around {
 		if all.count == COUNTERS_MOST {
 			return -1
@@ -86,15 +100,15 @@ counter_make :: proc "contextless" (c: ^Sheets, all: ^Counters, name: Span, valu
 		at = all.count
 		all.count += 1
 	}
-	all.list[at] = {name, value, owner, around}
+	all.list[at] = {name = name, value = value, owner = owner, around = around}
 	return at
 }
 
 /*
 Does what the style of an element, or of its ::before, says about counters: `around` is the parent. `item` is its number
-in a list, or 0 if it is no item. https://www.w3.org/TR/css-lists-3/#auto-numbering
+in a list, or 0 if it is no item, and `step` how much more that is than the one before. https://www.w3.org/TR/css-lists-3/#auto-numbering
 */
-counters_enter :: proc "contextless" (c: ^Sheets, all: ^Counters, s: ^Style, owner, around: Id, item := i32(0)) {
+counters_enter :: proc "contextless" (c: ^Sheets, all: ^Counters, s: ^Style, owner, around: Id, item := i32(0), step := i32(1)) {
 	r := rare_of(c, s)
 	each :: proc "contextless" (c: ^Sheets, all: ^Counters, text: Span, how: Others, owner, around: Id) -> (own_step: bool) {
 		if text.count == 0 {
@@ -115,7 +129,7 @@ counters_enter :: proc "contextless" (c: ^Sheets, all: ^Counters, s: ^Style, own
 				counter_make(c, all, name, value, owner, around)
 				continue
 			}
-			at := counter_find(c, all, text_of(c, name))
+			at := counter_within(c, all, text_of(c, name))
 			if at < 0 {
 				at = counter_make(c, all, name, 0, owner, around)
 			}
@@ -129,13 +143,17 @@ counters_enter :: proc "contextless" (c: ^Sheets, all: ^Counters, s: ^Style, own
 	each(c, all, r.counter_reset, .Counter_Reset, owner, around)
 	own_step := each(c, all, r.counter_increment, .Counter_Increment, owner, around)
 	if item != 0 && !own_step && c.item_name.count > 0 { // https://www.w3.org/TR/css-lists-3/#list-item-counter
-		if at := counter_find(c, all, LIST_ITEM); at >= 0 && all.list[at].owner == around {
-			all.list[at].value += 1 if all.list[at].value < max(i32) else 0 // the list says itself where it begins
+		if at := counter_within(c, all, LIST_ITEM); at >= 0 && all.list[at].owner == around {
+			all.list[at].value = i32(clamp(i64(all.list[at].value) + i64(step), -1 << 31, 1 << 31 - 1)) // the list says itself where it begins
 		} else {
 			counter_make(c, all, c.item_name, item, owner, around)
 		}
 	}
 	each(c, all, r.counter_set, .Counter_Set, owner, around)
+	if .Style in keeps_of(c, s) && s.word[.Display] != .Contents && all.count < COUNTERS_MOST {
+		all.list[all.count] = {value = i32(all.quoted), owner = owner, around = owner, is_wall = true}
+		all.count += 1
+	}
 }
 
 // At the end of an element. What was made in it is gone, and what it made itself stays for those behind it, also if there
@@ -147,6 +165,8 @@ counters_leave :: proc "contextless" (c: ^Sheets, all: ^Counters, owner: Id) {
 		if one.around != owner {
 			all.list[kept] = one
 			kept += 1
+		} else if one.is_wall {
+			all.quoted = int(one.value)
 		}
 	}
 	all.count = kept

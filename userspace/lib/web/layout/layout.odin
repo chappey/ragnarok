@@ -228,6 +228,7 @@ Frame_Kind :: enum u8 {
 	Sticky, // it stays in sight as long as the box around it is
 	Moved, // by a transform
 	Following, // it is scrolled as its anchor is, which is somewhere else
+	Inked, // what is in it gives nothing to scroll to
 	Filtered, // by `filter` or `backdrop-filter`, as one picture
 }
 
@@ -385,7 +386,7 @@ containers_tell :: proc "contextless" (l: ^Layout) -> (changed: bool) {
 @(private)
 contains :: proc "contextless" (l: ^Layout, b: ^Box) -> css.Contain {
 	#partial switch b.kind {
-	case .Block, .Flex, .Grid, .Picture:
+	case .Block, .Flex, .Grid, .Picture, .Control, .Caption:
 		if b.node == 0 || l.c.styles[b.style].rare == 0 {
 			return .None
 		}
@@ -394,6 +395,29 @@ contains :: proc "contextless" (l: ^Layout, b: ^Box) -> css.Contain {
 		return .Both if .Height in keeps else max(r.contains, .Width if .Width in keeps else .None)
 	}
 	return .None
+}
+
+// What a box keeps to itself. Parts of a table other than cells and captions keep nothing. https://www.w3.org/TR/css-contain-2/#contain-property
+@(private)
+keeps_of :: proc "contextless" (l: ^Layout, box: u32) -> css.Keeps {
+	b := &l.boxes[box]
+	s := &l.c.styles[b.style]
+	if s.rare == 0 || b.node == 0 && !b.generated || b.kind == .Lines || b.kind == .Row || b.kind == .Group || b.kind == .Column {
+		return {}
+	}
+	return css.keeps_of(l.c, s)
+}
+
+// Whether what <body> says about its background and overflow is for itself, and not for the window.
+// https://www.w3.org/TR/css-contain-2/#contain-property
+@(private)
+keeps_page :: proc "contextless" (l: ^Layout) -> bool {
+	for id in ([2]Id{l.d.html, l.d.body}) {
+		if id != 0 && l.d.nodes[id].user != 0 && css.keeps_of(l.c, css.style_of(l.c, id)) != {} {
+			return true
+		}
+	}
+	return false
 }
 
 // How large what is in a box counts as if the size of the box has nothing to do with it: 0 for the width, 1 for the height.
@@ -505,7 +529,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.ground, l.ground_style = 0xFF_FFFFFF, 0
 	owner := u32(0)
 	for id in ([2]Id{l.d.html, l.d.body}) {
-		if id == 0 || l.d.nodes[id].user == 0 {
+		if id == 0 || l.d.nodes[id].user == 0 || id == l.d.body && keeps_page(l) {
 			continue
 		}
 		if s := css.style_of(l.c, id); s.color[.Background_Color] >> 24 != 0 || s.picture.count > 0 {
@@ -845,7 +869,7 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 	least, most: f32
 	leans := false
 	defer b.leans = leans
-	contained := contains(l, b) != .None && b.kind != .Picture
+	contained := contains(l, b) != .None && b.kind != .Picture && b.kind != .Control
 	switch b.kind if !contained else .Column {
 	case .Lines:
 		least, most = lines_widths(l, box)
@@ -950,6 +974,9 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 			b.first = first
 		}
 		most = max(least, most)
+		if is_multicol(l, box) {
+			least, most = columns_widths(l, s, least, most)
+		}
 	}
 	if b.kind != .Table {
 		least += across(b.pad)
@@ -1072,6 +1099,21 @@ picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_arou
 	loose := false
 	if b.kind == .Control {
 		own_w, own_h = control_measure(l, box)
+		if keeps := contains(l, b); keeps != .None { // those without a label or options have their size from something else
+			#partial switch html.control_of(l.d, b.node) {
+			case .Submit, .Reset, .Button, .File:
+				own_w, _ = inner_size(l, b, 0)
+				if keeps == .Both {
+					own_h, _ = inner_size(l, b, 1)
+				}
+			case .Select:
+				own_w, _ = inner_size(l, b, 0)
+				own_w += SELECT_ARROW
+				if high, known := inner_size(l, b, 1); known && keeps == .Both {
+					own_h = high
+				}
+			}
+		}
 	} else {
 		own_w, own_h, by, loose = picture_own(l, box)
 	}
@@ -1204,6 +1246,9 @@ integer_of :: proc "contextless" (text: string, other: int) -> int {
 	return html_number(text, other)
 }
 
+@(private)
+SELECT_ARROW :: 18 // our choice: beside the text of a <select>
+
 // Without borders. The sizes are our choice, near those of others.
 @(private)
 control_measure :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32) {
@@ -1233,7 +1278,7 @@ control_measure :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32) {
 				w = max(w, l.measure(l.user_ptr, s, string(text[:html.text_collect(l.d, id, text[:])])))
 			}
 		}
-		return min(w, 400) + 18, line * rows
+		return min(w, 400) + SELECT_ARROW, line * rows
 	case .None, .Text, .Password, .Hidden, .Custom:
 	}
 	return attr(l, b.node, "size", 20) * letter + 4, line

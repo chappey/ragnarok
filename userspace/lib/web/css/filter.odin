@@ -60,6 +60,9 @@ effects_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> (effects: Effects) {
 	if r.blend.count | r.view_name.count != 0 { // https://drafts.csswg.org/css-view-transitions-1/#named-and-transitioning
 		effects += {.Context, .Root}
 	}
+	if keeps_of(c, s) & {.Layout, .Paint} != {} { // https://www.w3.org/TR/css-contain-2/#containment-layout
+		effects += {.Moves}
+	}
 	if r.will_change.count > 0 {
 		reader := Reader{c, int(r.will_change.at), int(r.will_change.at + r.will_change.count)}
 		for t := next_solid(&reader); t.kind != .End; t = next_solid(&reader) {

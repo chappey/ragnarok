@@ -1109,7 +1109,7 @@ atom_put :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, number: u32, 
 	// Its bottom is on the baseline, or that of its last line is.
 	below := f32(0)
 	ascent, descent := l.metrics(l.user_ptr, outer)
-	if k.kind == .Control {
+	if k.kind == .Control && .Layout not_in keeps_of(l, item.box) {
 		own_up, own_down := l.metrics(l.user_ptr, s)
 		if kind := html.control_of(l.d, k.node); kind == .Checkbox || kind == .Radio {
 			below = k.margin[.Bottom] + 2

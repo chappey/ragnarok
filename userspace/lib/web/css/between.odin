@@ -176,7 +176,7 @@ between_show :: #force_no_inline proc "contextless" (c: ^Sheets, b: ^Between, ma
 		if count == len(properties) {
 			break
 		}
-		if d := c.winners[p]; animation_is(p) || transition_is(p) || p == of_word(.Direction) || p == of_word(.Unicode_Bidi) || p == of_word(.Writing_Mode) || d != nil && (d.important || is_moving(c, d)) {
+		if d := c.winners[p]; animation_is(p) || transition_is(p) || p == of_word(.Direction) || p == of_word(.Unicode_Bidi) || p == of_word(.Writing_Mode) || p == of_other(.Contain) || d != nil && (d.important || is_moving(c, d)) {
 			continue
 		}
 		if e := ends_find(c, b, p); e.decls != {} {

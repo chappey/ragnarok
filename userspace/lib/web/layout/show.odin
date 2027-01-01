@@ -333,7 +333,7 @@ extent_note :: proc "contextless" (l: ^Layout, frame: u16, r: Rect) {
 			f.all_w = max(f.all_w, r.x + r.w - f.x)
 			f.all_h = max(f.all_h, r.y + r.h - f.y)
 			return
-		case .Fixed: return
+		case .Fixed, .Inked: return
 		case .Sticky, .Following, .Filtered:
 		case .Moved: r = rect_moved(css.flat_of(f.m), r)
 		}
@@ -907,7 +907,8 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			outline_show(l, b.style, own, {x, y, b.w, b.h})
 			return own, false
 		}
-		if s.word[.Display] == .List_Item && b.node != 0 && s.word[.List_Style_Type] != .None && !marker_is_text(s) && !b.marked {
+		if s.word[.Display] == .List_Item && b.node != 0 && s.word[.List_Style_Type] != .None && !marker_is_text(s) && !b.marked &&
+			!(.Paint in keeps_of(l, place.box) && s.word[.List_Style_Position] != .Inside) { // that would be cut off
 			if first := y + max(b.baseline, 0); l.view == 0 || l.whole || in_view(&l.views[l.view], first) || b.baseline < 0 {
 				marker_show(l, place.box, x, y, own)
 			}
@@ -923,8 +924,14 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	// https://www.w3.org/TR/css-overflow-3/#overflow-control. That of the page itself is the one of the window.
 	across_, down := s.word[.Overflow_X], s.word[.Overflow_Y]
 	is_visible := across_ == .Visible && down == .Visible
-	cuts_all := .Paint in css.keeps_of(l.c, s) && b.node != 0 && (b.kind == .Block || b.kind == .Flex || b.kind == .Grid) // https://www.w3.org/TR/css-contain-2/#containment-paint
-	if is_visible && !cuts_all || b.node == l.d.html || b.node == l.d.body || b.kind == .Row || b.kind == .Group {
+	keeps := keeps_of(l, place.box)
+	cuts_all := .Paint in keeps // https://www.w3.org/TR/css-contain-2/#containment-paint
+	is_page := b.node != 0 && (b.node == l.d.html || b.node == l.d.body && !keeps_page(l))
+	if is_visible && !cuts_all || is_page || b.kind == .Row || b.kind == .Group {
+		if .Layout in keeps && !is_page && b.first != 0 { // https://www.w3.org/TR/css-contain-2/#containment-layout
+			frame.kind, frame.node = .Inked, 0
+			place.frame = frame_add(l, frame)
+		}
 		return own, true
 	}
 	wide := s.length[.Border_Left_Width].px
@@ -1114,6 +1121,9 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 	own := &l.c.styles[number]
 	ascent, descent := l.metrics(l.user_ptr, own)
 	baseline := b.baseline if b.baseline >= 0 else ascent
+	if first := b.first; b.baseline < 0 && first != 0 && l.boxes[first].baseline >= 0 { // it keeps that to itself
+		baseline = l.boxes[first].y + l.boxes[first].baseline
+	}
 	type := s.word[.List_Style_Type]
 	turned := from_right(s) // then it stands at the right
 	out := Out{kind = .Marker, frame = frame, style = number, node = b.node, y = y + baseline - ascent, h = ascent + descent, baseline = ascent}
@@ -1151,19 +1161,35 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 // https://html.spec.whatwg.org/multipage/grouping-content.html#ordinal-value
 @(private)
 item_number :: proc "contextless" (d: ^html.Document, id: Id) -> int {
-	number := 1
+	number, step := 1, item_step(d, id)
 	back := 0
 	for at := id; at != 0; at = d.nodes[at].before {
 		if d.nodes[at].tag != .Li || d.nodes[at].kind != .Element {
 			continue
 		}
 		if value, ok := html.attr(d, at, "value"); ok {
-			return integer_of(value, 1) + back
+			return integer_of(value, 1) + back * step
 		}
 		back += 1
 	}
 	if value, ok := html.attr(d, d.nodes[id].parent, "start"); ok {
 		number = integer_of(value, 1)
+	} else if step < 0 {
+		number = 0
+		for at := d.nodes[d.nodes[id].parent].first; at != 0; at = d.nodes[at].next { // as above, only those right in the list
+			number += int(d.nodes[at].tag == .Li && d.nodes[at].kind == .Element)
+		}
 	}
-	return number + back - 1
+	return number + (back - 1) * step
+}
+
+// https://html.spec.whatwg.org/multipage/grouping-content.html#attr-ol-reversed
+@(private)
+item_step :: proc "contextless" (d: ^html.Document, id: Id) -> int {
+	list := d.nodes[id].parent
+	if d.nodes[list].tag != .Ol {
+		return 1
+	}
+	_, reversed := html.attr(d, list, "reversed")
+	return -1 if reversed else 1
 }
