@@ -659,6 +659,9 @@ sheet_changed :: proc "contextless" (scripts: rawptr, root, id: Id, adds: bool) 
 		h := sheet_link_sheet(d, id)
 		return true, h == nil || tree_give(d, h, root, adds)
 	}
+	if style_is_module(d, id) {
+		return true, true
+	}
 	h, _ := sheet_known(d, id)
 	if h == nil || !sheet_is_own(h) {
 		return

@@ -220,7 +220,7 @@ style_tell_later :: proc "contextless" (d: ^Dom, id: Id) {
 	if n.kind != .Element || n.tag != .Style || n.space != .None || !is_in_page(d, id) {
 		return
 	}
-	if type, _ := attr_of(d, id, "type"); type != "" && !html.same(type, "text/css") {
+	if !style_counts(d, id) {
 		return
 	}
 	was, mark := d.is_changing, d.vm.temps_count
@@ -299,6 +299,9 @@ sheet_of :: proc "contextless" (d: ^Dom, id: Id) -> (v: Value, ok: bool) {
 		return js.NULL, true
 	}
 	href := js.NULL
+	if doc(d).nodes[id].tag == .Style && !style_counts(d, id) {
+		return js.NULL, true
+	}
 	if sheet_is_module(d, id) {
 		h := sheet_link_sheet(d, id)
 		return js.object_value(h) if h != nil else js.NULL, true
@@ -469,12 +472,15 @@ rules_changed :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 // -- For the program --
 
 /*
-Gives the sheet of an element to `d.view.c`, if a script has changed it, with the number that the program has for it. False if
-the program has to do that with what the page says. Before that it gives the modules of the links in front of the element, so the
-program has to ask for the elements in their order.
+Gives the sheet of an element to `d.view.c`, if a script has changed it, with the number that the program has for it, or nothing if the
+element has none. False if the program has to do that with what the page says. Before that it gives the modules of the links in front of
+the element, so the program has to ask for the elements in their order.
 */
 sheet_give :: proc "contextless" (d: ^Dom, id: Id, number := 0) -> bool {
 	sheet_links_give(d, id)
+	if doc(d).nodes[id].tag == .Style && !style_counts(d, id) {
+		return true // and it has none
+	}
 	h, _ := sheet_known(d, id)
 	if h == nil || !sheet_is_own(h) {
 		return false

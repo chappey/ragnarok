@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 /*
-Which scripts a page may have by what its server says: `script-src` and what stands in for it in a Content-Security-Policy.
+Which scripts a page may have by what its server says: `script-src` and what stands in for it in a Content-Security-Policy. The same for
+a style that is a module, by `style-src`.
 Content Security Policy Level 3 (draft): https://www.w3.org/TR/CSP3/
 
 What cannot be read allows nothing. Left out: every other kind of part, `report-uri` and what is only to be reported, and
@@ -25,6 +26,7 @@ Kind :: enum u8 {
 	Worker, // the address of the script of a worker
 	Media, // the address of the file of an <audio>, <video> or <track>
 	Frame, // the address of the page in an <iframe>
+	Style, // the text of a <style type=module>. No other style is asked for
 }
 
 Ask :: struct {
@@ -77,7 +79,7 @@ needed :: proc "contextless" (into: []u8, text: string) -> (count: int, ok: bool
 			rule := cut(&policy, ';')
 			after := rule
 			name := word_next(&after)
-			if strings.starts_fold(name, "script-src") || strings.equal_fold(name, "default-src") || strings.equal_fold(name, "connect-src") || strings.equal_fold(name, "media-src") || strings.equal_fold(name, "frame-src") || strings.equal_fold(name, "worker-src") || strings.equal_fold(name, "child-src") || strings.equal_fold(name, "sandbox") {
+			if strings.starts_fold(name, "script-src") || strings.starts_fold(name, "style-src") || strings.equal_fold(name, "default-src") || strings.equal_fold(name, "connect-src") || strings.equal_fold(name, "media-src") || strings.equal_fold(name, "frame-src") || strings.equal_fold(name, "worker-src") || strings.equal_fold(name, "child-src") || strings.equal_fold(name, "sandbox") {
 				put(into, &count, rule, ';') or_return
 			}
 		}
@@ -144,6 +146,9 @@ allows_one :: proc "contextless" (policy: string, ask: Ask, in_page: bool) -> bo
 	if ask.kind == .Frame { // https://www.w3.org/TR/CSP3/#directive-frame-src
 		names = {"frame-src", "child-src", "default-src", "default-src"}
 	}
+	if ask.kind == .Style { // https://www.w3.org/TR/CSP3/#directive-style-src-elem
+		names = {"style-src-elem", "style-src", "default-src", "default-src"}
+	}
 	list, has := "", false
 	best := len(names)
 	rest := policy
@@ -182,16 +187,16 @@ allows_text :: proc "contextless" (list: string, ask: Ask) -> bool {
 	rest := list
 	for word := word_next(&rest); word != ""; word = word_next(&rest) {
 		_, _, is_hash := hash_read(word)
-		is_strict ||= is_hash || is_nonce(word) || strings.equal_fold(word, "'strict-dynamic'")
+		is_strict ||= is_hash || is_nonce(word) || ask.kind != .Style && strings.equal_fold(word, "'strict-dynamic'")
 		all ||= strings.equal_fold(word, "'unsafe-inline'")
 	}
 	if all && !is_strict {
 		return true
 	}
-	if ask.kind == .Inline && has_nonce(list, ask.nonce) {
+	if (ask.kind == .Inline || ask.kind == .Style) && has_nonce(list, ask.nonce) {
 		return true
 	}
-	if ask.kind != .Inline && !has_word(list, "'unsafe-hashes'") {
+	if ask.kind != .Inline && ask.kind != .Style && !has_word(list, "'unsafe-hashes'") {
 		return false
 	}
 	digests: [hash.Kind][hash.DIGEST_BYTES_MOST]u8

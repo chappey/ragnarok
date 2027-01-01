@@ -962,6 +962,7 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 		as_native(d, proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 			for at in (^int)(data)^ ..< doc(d).node_count {
 				details_came(d, Id(at))
+				style_module_came(d, Id(at)) or_return
 				style_tell_later(d, Id(at))
 				picture_lack_note(d, Id(at))
 				sheet_link_note(d, Id(at))

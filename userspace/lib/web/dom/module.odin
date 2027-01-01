@@ -302,6 +302,29 @@ import_map_take :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	return !threw || complain(d, caught)
 }
 
+// Has a name mean an address, as if an import map said so. `is_new` is false if it means something already, which then stays.
+@(private)
+import_name_add :: proc "contextless" (d: ^Dom, name, address: Value) -> (is_new, ok: bool) {
+	vm := &d.vm
+	rows := list_at(vm, &d.import_map)
+	(rows != nil) or_return
+	base, room: [url.BYTES_MOST]u8
+	key := name
+	if text, has_room := js.string_utf8(vm, js.as_string(name)); has_room && name_fits(text) {
+		if whole, is_address := address_like(d, text, base_of(d, base[:]), room[:]); is_address {
+			key = js.keep(vm, text_value(vm, whole) or_return)
+		}
+	}
+	scope := vm.names[.Empty]
+	for at := 0; at < int(rows.count); at += 3 {
+		spend(d, 1)
+		if js.strict_equal(vm, rows.items[at], scope) && js.strict_equal(vm, rows.items[at + 1], key) {
+			return false, true
+		}
+	}
+	return true, js.array_push_all(vm, rows, scope, key, address)
+}
+
 // https://html.spec.whatwg.org/multipage/webappapis.html#resolving-a-url-like-module-specifier
 @(private)
 address_like :: proc "contextless" (d: ^Dom, name, base: string, buffer: []u8) -> (address: string, ok: bool) {

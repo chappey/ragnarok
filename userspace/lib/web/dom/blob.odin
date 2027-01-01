@@ -310,6 +310,13 @@ blob_address_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 		d.blobs = js.array_new(vm)
 		(d.blobs != nil) or_return
 	}
+	result = js.keep(vm, blob_address_new(d) or_return)
+	return result, js.array_push_all(vm, d.blobs, result, args[0])
+}
+
+// An address that nothing has yet
+@(private)
+blob_address_new :: proc "contextless" (d: ^Dom) -> (address: Value, ok: bool) {
 	d.blob_serial += 1
 	// Nobody but this page can use it, so a number is as good as a random UUID.
 	buffer: [512 + 48]u8
@@ -317,9 +324,7 @@ blob_address_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 	count += len(origin_write(d.address, buffer[count:512]))
 	count += copy(buffer[count:], "/00000000-0000-4000-8000-")
 	count += len(hex.format(buffer[count:][:12], u64(d.blob_serial)))
-	result = text_value(vm, string(buffer[:count])) or_return
-	js.keep(vm, result)
-	return result, js.array_push_all(vm, d.blobs, result, args[0])
+	return text_value(&d.vm, string(buffer[:count]))
 }
 
 // Where it is among those that have an address, or -1

@@ -24,6 +24,12 @@ key_mix :: proc "contextless" (key: u64, text: string) -> u64 {
 // Keys with this bit are for the sheets of scripts.
 KEY_OF_SCRIPT :: u64(1) << 63
 
+// Whether the `type` of a <style> lets it be one. https://html.spec.whatwg.org/multipage/semantics.html#update-a-style-block
+style_is_css :: proc "contextless" (d: ^html.Document, id: Id) -> bool {
+	type, _ := html.attr(d, id, "type")
+	return type == "" || html.same(type, "text/css")
+}
+
 /*
 Gives each shadow tree in the page its sheets, after those of the page itself. Without `adds` it is for trees that are new or
 changed while nothing else did, and costs no reading: false if some sheet was never read. Then all sheets of the page have to
@@ -67,6 +73,9 @@ sheet_give :: proc "contextless" (p: ^Page, root, id: Id, adds: bool) -> bool {
 		if is_mine, ok := p.trees.changed(p.trees.scripts, root, id, adds); is_mine {
 			return ok
 		}
+	}
+	if d.nodes[id].tag == .Style && !style_is_css(d, id) {
+		return true
 	}
 	key := checksum.FNV64
 	if d.nodes[id].tag == .Link {
