@@ -933,6 +933,7 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 			for at in (^int)(data)^ ..< doc(d).node_count {
 				details_came(d, Id(at))
 				style_tell_later(d, Id(at))
+				picture_lack_note(d, Id(at))
 				player_came(d, Id(at))
 			}
 			return true

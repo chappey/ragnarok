@@ -16,6 +16,8 @@ https://html.spec.whatwg.org/multipage/embedded-content.html#the-img-element
 A <link> with a style sheet hears of it in the same way, as programs in pages wait for that before they show what needs it.
 https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet
 
+An <img> whose attributes lead nowhere needs no caller: it hears `error` once the script is over.
+
 (Limit: which elements were told is noted for 1536 of a page. No more hear of theirs.)
 */
 
@@ -78,12 +80,87 @@ picture_note :: proc "contextless" (d: ^Dom, id: Id, name: string) {
 			if at, is_there := told_place(d, told_name(d, id)); is_there {
 				at^ = TOLD_ANEW
 			}
+			picture_lack_note(d, id)
 		}
 	case .Source: d.pictures_due = true
 	case .Link:
 		if name == "href" || name == "rel" {
 			d.pictures_due = true
 		}
+	}
+}
+
+// Whether nothing can be fetched for an <img>: its `src` is empty, or what it chose is no address, or one that nobody knows how to
+// fetch. Without a `src` it has no picture either, but that is no error.
+// https://html.spec.whatwg.org/multipage/images.html#update-the-image-data
+@(private = "file")
+picture_lacks :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	spend(d, 64)
+	reference, _, has := page.source_find(d.view, id)
+	if !has || reference == "" {
+		src, has_src := attr_of(d, id, "src")
+		return has_src && src == ""
+	}
+	if url.is_data(reference) {
+		return false
+	}
+	buffer: [url.BYTES_MOST]u8
+	whole, fine := address_in(d, buffer[:], id, reference)
+	if !fine {
+		return len(reference) <= len(buffer) // or it is only too long for us
+	}
+	switch url.split(whole).scheme {
+	case "http", "https", "data", "blob": return false
+	}
+	return true
+}
+
+// Whether an <img> looks for no picture now: its document has no window, or it is a lazy one that is not in the page yet.
+// https://html.spec.whatwg.org/multipage/urls-and-fetching.html#lazy-loading-attributes
+@(private = "file")
+is_put_off :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	loading, _ := attr_of(d, id, "loading")
+	return html.same(loading, "lazy") && !is_in_page(d, id) || window_of(d, id) == nil
+}
+
+// Has an <img> with nothing to fetch hear `error` once the script is over, and only once.
+@(private)
+picture_lack_note :: proc "contextless" (d: ^Dom, id: Id) {
+	n := &doc(d).nodes[id]
+	if n.kind != .Element || n.tag != .Img || n.space != .None || d.told_count >= TOLD_MOST || !picture_lacks(d, id) {
+		return
+	}
+	if _, is_told := told_place(d, told_name(d, id)); is_told {
+		return
+	}
+	if is_put_off(d, id) {
+		return
+	}
+	was, mark := d.is_changing, d.vm.temps_count
+	d.is_changing = true
+	defer d.is_changing, d.vm.temps_count = was, mark
+	later_once(d, id, proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		id, has := node_in(d, args[0])
+		if !has || d.told_count >= TOLD_MOST || !picture_lacks(d, id) || is_put_off(d, id) {
+			return js.UNDEFINED, true
+		}
+		name := told_name(d, id)
+		if at, is_told := told_place(d, name); !is_told {
+			at^ = name
+			d.told_count += 1
+			event_send(d, id, "error", {})
+		}
+		return js.UNDEFINED, vm.error == .None
+	})
+}
+
+// The same for each <img> in `top`, which is in the page now.
+@(private)
+pictures_placed :: proc "contextless" (d: ^Dom, top: Id) {
+	for at := top; at != 0; at = html.following(doc(d), at, top) {
+		spend(d, 1)
+		picture_lack_note(d, at)
 	}
 }
 
@@ -237,6 +314,11 @@ image_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 	// https://html.spec.whatwg.org/multipage/embedded-content.html#dom-img-complete
 	src, has_src := attr_of(d, id, "src")
 	_, has_set := attr_of(d, id, "srcset")
+	if p.state == .None && picture_lacks(d, id) {
+		if _, is_told := told_place(d, told_name(d, id)); is_told {
+			return js.TRUE, true
+		}
+	}
 	return js.bool_value(!has_set && (!has_src || src == "") || p.state == .There || p.state == .Broken), true
 }
 

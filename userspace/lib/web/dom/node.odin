@@ -308,7 +308,10 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id, notes := true) {
 				sheet_moved(d, parent)
 				styles_placed(d, id)
 			}
-			d.pictures_due |= load.has_picture
+			if load.has_picture {
+				d.pictures_due = true
+				pictures_placed(d, id)
+			}
 			d.frames_due |= load.has_frame
 			work := d.view.c.work
 			page.node_added(d.view, id)
