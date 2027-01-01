@@ -51,7 +51,9 @@ can_turn :: proc "contextless" (text: string) -> bool {
 		c := char_next(text, &at)
 		switch {
 		case c >= 0x590 && c <= 0x8FF, c >= 0xFB1D && c <= 0xFDFF, c >= 0xFE70 && c <= 0xFEFE, c >= 0x10800 && c <= 0x10FFF, c >= 0x1E800 && c <= 0x1EFFF:
-			return true
+			#partial switch class_of(c) { // others in there, such as U+1091F, go along with what is around them
+			case .R, .AL, .AN: return true
+			}
 		case is_unseen(c) && c != 0x200B: return true
 		}
 	}

@@ -45,6 +45,7 @@ Glyph :: struct {
 Type :: struct {
 	fonts, bold: [css.Family]font.Font,
 	has_bold:    bit_set[css.Family],
+	is_own:      bit_set[css.Family], // where a font of the page is in place of ours
 	faces:       [FACES_MOST]Face,
 	face_count:  int,
 	clock:       u64,

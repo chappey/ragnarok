@@ -268,6 +268,7 @@ letters :: proc "contextless" (user_ptr: rawptr, family: css.Family, own: css.Ow
 	if zero := font.glyph_find(f, '0'); zero != 0 {
 		m.wide = f32(font.advance(f, zero, face_size(size))) / 64
 	}
+	m.is_come = family in (^Page)(user_ptr).type.is_own
 	m.full = size
 	if water := font.glyph_find(f, '水'); water != 0 {
 		m.full = f32(font.advance(f, water, face_size(size))) / 64

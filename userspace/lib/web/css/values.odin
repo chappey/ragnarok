@@ -7,13 +7,13 @@ import "lib:web/html"
 // Values of properties. https://www.w3.org/TR/css-values-4/
 
 Unit :: enum u8 {
-	Px, Em, Rem, Ex, Cap, Ch, Ic, Lh, Rex, Rcap, Rch, Ric, Rlh, Vw, Vh, Vmin, Vmax, Cqw, Cqh, Cqi, Cqb, Cqmin, Cqmax, Pt, Pc, In, Cm, Mm, Q,
+	Px, Em, Rem, Ex, Cap, Ch, Lh, Rex, Rcap, Rch, Rlh, Vw, Vh, Vmin, Vmax, Cqw, Cqh, Cqi, Cqb, Cqmin, Cqmax, Pt, Pc, In, Cm, Mm, Q,
 }
 
 @(private, rodata)
 unit_names := [Unit]string {
-	.Px = "px", .Em = "em", .Rem = "rem", .Ex = "ex", .Cap = "cap", .Ch = "ch", .Ic = "ic", .Lh = "lh",
-	.Rex = "rex", .Rcap = "rcap", .Rch = "rch", .Ric = "ric", .Rlh = "rlh", .Vw = "vw", .Vh = "vh", .Vmin = "vmin",
+	.Px = "px", .Em = "em", .Rem = "rem", .Ex = "ex", .Cap = "cap", .Ch = "ch", .Lh = "lh",
+	.Rex = "rex", .Rcap = "rcap", .Rch = "rch", .Rlh = "rlh", .Vw = "vw", .Vh = "vh", .Vmin = "vmin",
 	.Vmax = "vmax", .Cqw = "cqw", .Cqh = "cqh", .Cqi = "cqi", .Cqb = "cqb", .Cqmin = "cqmin", .Cqmax = "cqmax", .Pt = "pt", .Pc = "pc", .In = "in", .Cm = "cm", .Mm = "mm", .Q = "q",
 }
 
@@ -68,8 +68,8 @@ in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes)
 	case .Px:  return number
 	case .Em:  return number * s.font
 	case .Rem: return number * s.root
-	case .Ex, .Cap, .Ch, .Ic: return number * letter_size(c, unit, s.family, s.own, s.font)
-	case .Rex, .Rcap, .Rch, .Ric: return number * letter_size(c, unit, s.of_root.family, s.of_root.own, s.root)
+	case .Ex, .Cap, .Ch:    return number * letter_size(c, unit, s.family, s.own, s.font)
+	case .Rex, .Rcap, .Rch: return number * letter_size(c, unit, s.of_root.family, s.of_root.own, s.root)
 	case .Lh: return number * (s.line if s.line >= 0 else letter_size(c, unit, s.family, s.own, -s.line))
 	case .Rlh:
 		line, family, own := s.of_root.line, s.of_root.family, s.of_root.own
@@ -99,18 +99,20 @@ in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes)
 	return number
 }
 
+// What is assumed where a font does not say it. https://www.w3.org/TR/css-values-4/#font-relative-lengths
+@(private)
+letter_sizes_assumed :: proc "contextless" (size: f32) -> Letter_Sizes {
+	return {high = size / 2, capital = size * 0.7, wide = size / 2, full = size, line = size * 1.15}
+}
+
 // One of the units that a font says, for letters of that size
 @(private)
 letter_size :: proc "contextless" (c: ^Sheets, unit: Unit, family: Family, own: Own_Font, size: f32) -> f32 {
-	m := Letter_Sizes{high = size / 2, capital = size * 0.7, wide = size / 2, full = size, line = size * 1.15}
-	if c.letters != nil {
-		m = c.letters(c.user_ptr, family, own, size)
-	}
+	m := c.letters(c.user_ptr, family, own, size) if c.letters != nil else letter_sizes_assumed(size)
 	#partial switch unit {
 	case .Ex, .Rex:   return m.high
 	case .Cap, .Rcap: return m.capital
 	case .Ch, .Rch:   return m.wide
-	case .Ic, .Ric:   return m.full
 	}
 	return m.line
 }

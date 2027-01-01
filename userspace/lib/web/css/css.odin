@@ -88,6 +88,7 @@ Words :: enum u8 {
 	Flex_Direction, Flex_Wrap, Justify_Content, Align_Items, Align_Self, Align_Content,
 	Table_Layout, Vertical_Align, Background_Repeat, Background_Attachment,
 	Visibility, Font_Style, Text_Align, Text_Align_Last, Text_Transform, White_Space, Overflow_Wrap, Word_Break, Line_Break, Wrap_Inside,
+	Text_Justify, // none if a line is never made wider. All others are as inter-word here
 	Hanging_Punctuation, // last if a bracket or quote at the end of a block hangs. The other values are not known here
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 	Lanes_Direction, // which way grid lanes run, and what in them is backwards
@@ -111,7 +112,7 @@ Words :: enum u8 {
 }
 WORDS_INHERITED :: bit_set[Words; u128] {
 	.Interpolate_Size, .Font_Caps, .Ruby_Position, .Ruby_Align, .Ruby_Overhang, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
-	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .Hanging_Punctuation, .List_Style_Type,
+	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Justify, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .Hanging_Punctuation, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
 }
 
@@ -510,16 +511,17 @@ Sheets :: struct {
 Is_State :: #type proc "contextless" (user_ptr: rawptr, id: Id, state: State) -> bool
 Letters :: #type proc "contextless" (user_ptr: rawptr, family: Family, own: Own_Font, size: f32) -> Letter_Sizes
 
-// What the units ex, cap, ch, ic and lh are for a font, in pixels. https://www.w3.org/TR/css-values-4/#font-relative-lengths
+// What the units ex, cap, ch and lh are for a font, in pixels. https://www.w3.org/TR/css-values-4/#font-relative-lengths
 Letter_Sizes :: struct {
 	high:    f32, // of an x
 	capital: f32, // how high a capital letter is
 	wide:    f32, // of a 0
-	full:    f32, // how wide a sign of East Asia is
+	full:    f32, // how wide a sign of East Asia is, for font-size-adjust
 	line:    f32, // how high a line is that is as the font wants it
+	is_come: bool, // it is a font of the page that is there
 }
 
-// The font of the root element, for the units rem, rex, rcap, rch, ric and rlh
+// The font of the root element, for the units rem, rex, rcap, rch and rlh
 @(private)
 Root_Font :: struct {
 	size:   f32,

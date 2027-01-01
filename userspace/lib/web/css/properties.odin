@@ -390,6 +390,7 @@ KNOWN := [?]Known {
 	{"text-decoration-style", Property(P_OTHERS + int(Others.Decoration_Style)), .None},
 	{"text-decoration-thickness", Property(P_OTHERS + int(Others.Decoration_Thickness)), .None},
 	{"text-indent", Property(Lengths.Text_Indent), .None},
+	{"text-justify", Property(P_WORDS + int(Words.Text_Justify)), .None},
 	{"text-overflow", Property(P_WORDS + int(Words.Text_Overflow)), .None},
 	{"text-shadow", Property(P_OTHERS + int(Others.Text_Shadow)), .None},
 	{"text-transform", Property(P_WORDS + int(Words.Text_Transform)), .None},
@@ -521,6 +522,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Overflow_Wrap: return w == .Normal || w == .Break_Word || w == .Anywhere
 	case .Word_Break: return w == .Normal || w == .Break_All || w == .Keep_All || w == .Break_Word
 	case .Wrap_Inside: return w == .Auto || w == .Avoid
+	case .Text_Justify: return w == .Auto || w == .None || w == .Inter_Word || w == .Inter_Character
 	case .Hanging_Punctuation: return w == .None || w == .Last
 	case .Line_Break: return w == .Auto || w == .Loose || w == .Normal || w == .Strict || w == .Anywhere
 	case .List_Style_Type:

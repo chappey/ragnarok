@@ -45,6 +45,7 @@ Own_Font :: struct {
 	rule: u8, // the first Font_Face with its name that is usable, from 1 on, or 0 if it is none of the page
 	look: Own_Look,
 	is_far: bool, // from the network
+	is_same: bool, // ours is what there is under its name
 	has:  bit_set[Own_Measure; u8], // which of these it says
 	size, ascent, descent, gap: f32, // size-adjust or what font-size-adjust makes of it, and the others for a font that is 1 large
 }
@@ -119,10 +120,21 @@ font_face_read :: proc "contextless" (c: ^Sheets, from, to: int) {
 		}
 	} else if source.is_far {
 		one.family, one.has_family = family_named(name)
-		one.is_usable, one.own.is_far = true, true
+		one.is_usable, one.own.is_far, one.own.is_same = true, true, is_common(name)
 	}
 	c.font_faces[c.font_face_count] = one
 	c.font_face_count += 1
+}
+
+// Whether a name is just that of a font that all systems have, and that ours are there for
+@(private = "file")
+is_common :: proc "contextless" (name: string) -> bool {
+	for one in ([?]string{"arial", "helvetica", "times", "times new roman", "courier", "courier new"}) {
+		if html.same(name, one) {
+			return true
+		}
+	}
+	return false
 }
 
 @(private = "file")
@@ -420,14 +432,20 @@ adjust_of :: proc "contextless" (d: ^Decl) -> (a: Size_Adjust) {
 adjust_put :: proc "contextless" (c: ^Sheets, s: ^Style) {
 	SIZE :: 200 // our choice: large enough that the whole pixels of a letter say how wide it is
 	s.own.has -= {.Size}
-	unit: Unit
-	switch s.adjust.by {
-	case .Ex_Height:  unit = .Ex
-	case .Cap_Height: unit = .Cap
-	case .Ch_Width:   unit = .Ch
-	case .Ic_Width, .Ic_Height: unit = .Ic // no font here has a height of its own for those
+	m := letter_sizes_assumed(SIZE)
+	if c.letters != nil {
+		// Nobody knows a font that is still to come, and the letters of ours say nothing about it
+		if known := c.letters(c.user_ptr, s.family, s.own, SIZE); !s.own.is_far || s.own.is_same || known.is_come {
+			m = known
+		}
 	}
-	part := letter_size(c, unit, s.family, s.own, SIZE) / SIZE
+	part: f32
+	switch s.adjust.by {
+	case .Ex_Height:  part = m.high / SIZE
+	case .Cap_Height: part = m.capital / SIZE
+	case .Ch_Width:   part = m.wide / SIZE
+	case .Ic_Width, .Ic_Height: part = m.full / SIZE // no font here has a height of its own for those
+	}
 	if s.adjust.from_font {
 		s.adjust.from_font, s.adjust.number = false, part
 	}

@@ -152,7 +152,7 @@ Frag :: struct {
 	ends:  bit_set[End; u8],
 	apart: u8, // 0, or which one of Line.apart its baseline is from, or ALONE
 	level, gap: u8, // as those of its item
-	parts: u32, // Back: while a line is put in order, how many parts of the box are still to come
+	parts: u32, // Back: while a line is put in order, how many parts of the box are still to come, or while it is justified, how many spaces are in it
 	node:  Id,
 	style: u32,
 	box:   u32,

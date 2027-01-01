@@ -217,8 +217,10 @@ fonts_put :: proc "contextless" (at: int, without: ^Slot = nil) {
 	bold.is_on = regular.is_on && is_there(bold, without)
 	t.fonts[near], t.bold[near] = g_first.fonts[near], g_first.bold[near]
 	t.has_bold = t.has_bold - {near} + (g_first.has_bold & {near})
+	t.is_own -= {near}
 	if regular.is_on {
 		t.fonts[near] = regular.font
+		t.is_own += {near}
 		t.has_bold -= {near} // a letter is drawn twice then
 	}
 	if bold.is_on {
