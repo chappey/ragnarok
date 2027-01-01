@@ -607,11 +607,19 @@ after_of :: proc "contextless" (l: ^Layout, box: u32) -> (said: Between) {
 }
 
 // How much of a box has to be with what is before it, if there is to be no cut between them. Some of it has to be there, and all
-// of it if nothing is in it.
+// of it if nothing is in it and a slice has the room.
 @(private)
-lead_next :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
+lead_next :: proc "contextless" (k: ^Breaker, box: u32) -> f32 {
+	l := k.l
 	b := &l.boxes[box]
-	return max(lead_of(l, box), old_h(b) if b.kind != .Lines && b.first == 0 else min(old_h(b), 1))
+	h := old_h(b)
+	if b.kind != .Lines && b.first == 0 {
+		t := &l.strips[k.strip]
+		if at := t.near if t.near != 0 else t.first; at == 0 || !is_over(k, at, h) {
+			return max(lead_of(l, box), h)
+		}
+	}
+	return max(lead_of(l, box), min(h, 1))
 }
 @(private)
 old_y :: #force_inline proc "contextless" (b: ^Box) -> f32 {
@@ -731,6 +739,8 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 		} else {
 			need += behind
 		}
+	} else if behind > 0 && b.kind != .Lines && !is_auto(style(l, box).length[.Height]) && !is_over(k, slice, h + behind) { // no cut in it can change where it ends
+		need = max(need, h + behind)
 	}
 	if at + need > limit + NEAR && !is_led {
 		short_note(k, slice, at + need - limit)
@@ -956,7 +966,7 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 		k.is_glued = is_glued && last == 0 && old <= b.pad[.Top] + NEAR && said != .Force
 		end := box_break(k, child, top, y, stays, floats, moves || last != 0)
 		if said == .Avoid && slice_at(l, k.strip, top + c.y) != here {
-			break_note(k, here, top + old + shift + lead_next(l, child) - limit)
+			break_note(k, here, top + old + shift + lead_next(k, child) - limit)
 		}
 		end += c.raised
 		k.ended = max(k.ended, top + end)
@@ -986,7 +996,7 @@ chain_of :: proc "contextless" (k: ^Breaker, box, next: u32) -> (stays: f32) {
 
 		following := flow_next(l, b.next)
 		if following == 0 || max(after_of(l, at), before_of(l, following)) != .Avoid {
-			stays += lead_next(l, at)
+			stays += lead_next(k, at)
 			break
 		}
 		stays += old_h(b)
@@ -1223,23 +1233,53 @@ Ended :: struct {
 	shift:  f32,
 }
 
-// Whether a box has lanes that go down, each with its own items below each other
+// Whether a box has lanes that go down, each with its own items below each other. The lines of a flex container are that as well if
+// its items stand in columns: what one of them is cut for does not move the others. https://www.w3.org/TR/css-flexbox-1/#pagination
 @(private)
 lanes_stand :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	if l.boxes[box].kind == .Flex {
+		return l.boxes[box].stands
+	}
 	lanes, lane := lanes_is(l, box)
 	return lanes && lane == 0
+}
+
+// The item below another one in its line of a flex container, or 0
+@(private)
+line_next :: proc "contextless" (l: ^Layout, box, item: u32) -> u32 {
+	k := &l.boxes[item]
+	next := item_next(l, k.next)
+	if next != 0 && l.boxes[next].column == k.column && old_y(&l.boxes[next]) >= old_y(k) {
+		return next
+	}
+	if style(l, box).word[.Flex_Direction] != .Column_Reverse {
+		return 0
+	}
+	before := u32(0) // they go up
+	for at := item_next(l, l.boxes[box].first); at != 0 && at != item; at = item_next(l, l.boxes[at].next) {
+		before = at
+	}
+	return before if before != 0 && l.boxes[before].column == k.column else 0
 }
 
 // How much of what is below an item in such lanes has to be with its end, as there is to be no cut between them. `is_last`: nothing
 // is below it in one of its lanes. https://drafts.csswg.org/css-grid-3/#pagination
 @(private)
-lanes_stay :: proc "contextless" (l: ^Layout, box, item: u32, sorted: bool) -> (stays: f32, is_last: bool) {
+lanes_stay :: proc "contextless" (br: ^Breaker, box, item: u32, sorted: bool) -> (stays: f32, is_last: bool) {
 	lanes_of :: proc "contextless" (k: ^Box) -> u128 {
 		from, count := item_tracks(k, 0)
 		return (1 << uint(count) - 1) << uint(from)
 	}
+	l := br.l
 	k := &l.boxes[item]
 	end, after := old_y(k) + old_h(k), after_of(l, item)
+	if l.boxes[box].kind == .Flex {
+		next := line_next(l, box, item)
+		if next != 0 && max(after, before_of(l, next)) == .Avoid {
+			stays = max(old_y(&l.boxes[next]) - end, 0) + lead_next(br, next)
+		}
+		return stays, next == 0
+	}
 	left := lanes_of(k)
 	for next := next_down(l, box, item, sorted); next != 0 && left != 0; next = next_down(l, box, next, sorted) {
 		n := &l.boxes[next]
@@ -1248,7 +1288,7 @@ lanes_stay :: proc "contextless" (l: ^Layout, box, item: u32, sorted: bool) -> (
 		}
 		left &~= lanes_of(n)
 		if max(after, before_of(l, next)) == .Avoid {
-			stays = max(stays, max(old_y(n) - end, 0) + lead_next(l, next))
+			stays = max(stays, max(old_y(n) - end, 0) + lead_next(br, next))
 		}
 	}
 	return stays, left != 0
@@ -1256,7 +1296,8 @@ lanes_stay :: proc "contextless" (l: ^Layout, box, item: u32, sorted: bool) -> (
 
 // The boxes beside each other from `first` on: the one behind them, where they end, and how much of them is in one slice
 @(private)
-row_of :: proc "contextless" (l: ^Layout, box, first: u32, sorted: bool) -> (next: u32, edge, bottom, lead, piece: f32, before, after: Between) {
+row_of :: proc "contextless" (k: ^Breaker, box, first: u32, sorted: bool) -> (next: u32, edge, bottom, lead, piece: f32, before, after: Between) {
+	l := k.l
 	from := old_y(&l.boxes[first])
 	edge = from
 	bottom = from + old_h(&l.boxes[first])
@@ -1272,7 +1313,7 @@ row_of :: proc "contextless" (l: ^Layout, box, first: u32, sorted: bool) -> (nex
 		line_end = max(line_end, y + old_h(b) + min(b.margin[.Bottom], 0))
 		if !lanes || y <= from + NEAR {
 			lead = max(lead, y - from + lead_of(l, next))
-			piece = max(piece, y - from + lead_next(l, next)) // the same if there is to be no cut before it
+			piece = max(piece, y - from + lead_next(k, next)) // the same if there is to be no cut before it
 		}
 		if one := before_of(l, next); one > before && is_edge(l, box, next, first, true) {
 			before = one
@@ -1290,6 +1331,21 @@ row_of :: proc "contextless" (l: ^Layout, box, first: u32, sorted: bool) -> (nex
 				after = one
 			}
 		}
+	}
+	return
+}
+
+// The margins above and below the gap between two items, which are not cut off with it in a flex container. Without a gap, all between
+// them is margins. https://www.w3.org/TR/css-flexbox-1/#pagination
+@(private)
+gap_edges :: proc "contextless" (l: ^Layout, box, upper, lower: u32) -> (before, after: f32) {
+	if l.boxes[box].kind != .Flex {
+		return
+	}
+	u, d := &l.boxes[upper], &l.boxes[lower]
+	before, after = max(u.margin[.Bottom], 0), max(d.margin[.Top], 0)
+	if old_y(d) - old_y(u) - old_h(u) - before - after <= NEAR {
+		before = ENDLESS
 	}
 	return
 }
@@ -1313,6 +1369,7 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 	sorted ||= !may_repeat(l)
 	ended: [16]Ended // our choice: the last ones of a row
 	lanes := lanes_stand(l, box)
+	has_lines := lanes && b.kind == .Flex // then each of them has its own place in there
 	count := 0
 	row, row_end := u32(0), u32(0) // the first one in it, and the one behind it
 	row_shift, row_stays, row_bottom, row_from := f32(0), f32(0), f32(0), f32(0)
@@ -1336,7 +1393,7 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 					}
 				}
 			}
-			next, edge, bottom, need, piece, row_before, after := row_of(l, box, child, sorted)
+			next, edge, bottom, need, piece, row_before, after := row_of(k, box, child, sorted)
 			said := max(row_after, row_before) if !is_first else Between.Auto
 			y := old + new - was
 			here := slice_at(l, k.strip, top + max(new - 2 * NEAR, row_from))
@@ -1346,7 +1403,7 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 			if next != 0 {
 				row_stays = 0
 				if said != .Avoid {
-					if _, _, _, _, next_piece, next_before, _ := row_of(l, box, next, sorted); max(after, next_before) == .Avoid || child == head {
+					if _, _, _, _, next_piece, next_before, _ := row_of(k, box, next, sorted); max(after, next_before) == .Avoid || child == head {
 						row_stays = max(old_y(&l.boxes[next]) - bottom, 0) + next_piece
 						need = max(need, bottom - old + row_stays)
 						if is_over(k, here, need) {
@@ -1361,8 +1418,11 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 				y = forced_start(k, here, top + new) - top + max(old - edge, 0)
 			} else {
 				if !is_first && top + y > limit - NEAR && y > new + NEAR && top + new <= limit + NEAR { // so is the gap
-					short_note(k, here, top + y - limit)
-					y = next_start(k, here) - top
+					upper_edge, lower_edge := gap_edges(l, box, row, child)
+					if top + y - lower_edge > limit - NEAR && top + new + upper_edge <= limit + NEAR {
+						short_note(k, here, top + y - limit)
+						y = next_start(k, here) - top + lower_edge
+					}
 				}
 				at := top + y
 				slice := slice_for(k, &at)
@@ -1386,6 +1446,12 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 		}
 		upper, lowest := -1, -ENDLESS // the one above it, and where the last one ended without the cuts
 		for one, i in ended[:min(count, len(ended))] {
+			if has_lines {
+				if one.box != 0 && l.boxes[one.box].column == c.column {
+					upper, lowest = i, one.old
+				}
+				continue
+			}
 			if one.old <= old + NEAR && one.x0 < c.x + c.w - NEAR && one.x1 > c.x + NEAR {
 				if upper < 0 || (one.old > ended[upper].old if !lanes else one.old + one.shift > ended[upper].old + ended[upper].shift) {
 					upper = i
@@ -1400,24 +1466,30 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 			here := slice_at(l, k.strip, top + max(end - 2 * NEAR, l.boxes[one.box].y, 0))
 			limit := end_of(k, here)
 			if max(after_of(l, one.box), before_of(l, child)) == .Force {
-				y = next_start(k, here) - top + max(c.margin[.Top], 0)
+				y = forced_start(k, here, top + end) - top + max(c.margin[.Top], 0)
+				c.raised = min(c.margin[.Top], 0)
 			} else if lanes && h <= NEAR && abs(top + y - limit) <= NEAR {
 				y -= 2 * NEAR // nothing can be too high for the end of a column
 			} else if top + y > limit - NEAR && y > end + NEAR && top + end <= limit + NEAR {
-				y = next_start(k, here) - top
+				upper_edge, lower_edge := gap_edges(l, box, one.box, child)
+				if top + y - lower_edge > limit - NEAR && top + end + upper_edge <= limit + NEAR {
+					y = next_start(k, here) - top + lower_edge
+				}
 			}
 		}
 		stays := f32(0)
 		is_last := true
 		if lanes && (upper < 0 || max(after_of(l, ended[upper].box), before_of(l, child)) != .Avoid) {
-			stays, is_last = lanes_stay(l, box, child, sorted)
+			stays, is_last = lanes_stay(k, box, child, sorted)
 		}
 		if row_stays > 0 && is_last {
 			stays = max(stays, row_stays + max(row_bottom - old - h, 0))
 		}
 		end := box_break(k, child, top, y, stays, nil, true) + c.raised
 		at := count % len(ended)
-		if lanes && upper >= 0 && ended[upper].x0 >= c.x - NEAR && ended[upper].x1 <= c.x + c.w + NEAR { // nothing else is right below that one
+		if has_lines {
+			at, count = int(c.column) % len(ended), len(ended)
+		} else if lanes && upper >= 0 && ended[upper].x0 >= c.x - NEAR && ended[upper].x1 <= c.x + c.w + NEAR { // nothing else is right below that one
 			at = upper
 		} else {
 			count += 1
@@ -1460,6 +1532,9 @@ head_of :: proc "contextless" (l: ^Layout, box: u32, sorted: bool) -> u32 {
 // Those that were as high as their row are that again.
 @(private)
 row_stretch :: proc "contextless" (l: ^Layout, box, first, end: u32, was, new: f32, sorted: bool) {
+	if l.boxes[box].kind == .Flex && lanes_stand(l, box) { // they are as high as they want to be
+		return
+	}
 	for at := first; at != 0 && at != end; at = next_down(l, box, at, sorted) {
 		c := &l.boxes[at]
 		if c.kind == .Lines || c.whole || c.kind != .Cell && c.kind != .Row && c.kind != .Group && !is_auto(style(l, at).length[.Height]) {

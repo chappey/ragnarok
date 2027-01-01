@@ -190,7 +190,13 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 			at, between = justify(word, spare, len(lines), f.upside)
 		}
 	}
-	for &line in lines {
+	b.stands = !f.is_row && len(lines) > 1
+	for &line, i in lines {
+		item := line.first
+		for _ in 0 ..< line.count {
+			l.boxes[item].column = u16(min(i, 65535))
+			item = item_next(l, l.boxes[item].next)
+		}
 		flex_place(l, &f, &line, f.cross - at - line.size if f.upside else at)
 		at += line.size + gap_cross + between
 	}

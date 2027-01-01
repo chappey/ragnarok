@@ -75,7 +75,8 @@ Box :: struct {
 	has_columns: bool, // Table: some of its children are columns
 	depth:   u8,
 	columns, rows: u16, // that a cell or a column spans
-	column, row: u16, // where a cell or an item of a grid begins
+	column, row: u16, // where a cell or an item of a grid begins. An item in a column of a flex container: which of its lines it is in
+	stands:  bool, // Flex: it has several such lines beside each other
 	loose:   bool, // in grid lanes: it goes where there is room
 	parent, first, last, next: u32,
 	x, y, w, h: f32, // the border box, from that of the parent
