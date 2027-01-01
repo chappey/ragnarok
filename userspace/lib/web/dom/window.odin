@@ -1025,7 +1025,7 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string, is_html := false, said := charset.Encoding.Unknown) {
 	id := html.find(doc(d), script)
 	if id != 0 && is_frame(&doc(d).nodes[id]) {
-		frame_came(d, {script, text, name, said, is_html || is_markup(text) || is_page_name(name), text == ""})
+		frame_came(d, {script, text, name, said, is_html || is_markup(text) || text != "" && is_page_name(name), text == ""})
 		return
 	}
 	if id != 0 && track_answered(d, id, text, true) {

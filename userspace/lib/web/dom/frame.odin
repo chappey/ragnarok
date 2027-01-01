@@ -32,7 +32,6 @@ Frame :: struct {
 	runs:     bool, // scripts may run in it
 	is_first: bool, // there is only the empty document in it that it began with
 	is_sent:  bool, // somewhere, and `frame_arrive` will see to that
-	begins:   bool, // that is where its attributes sent it when it came into the document
 	delays:   bool, // the page waits with its `load` for where this went last
 	by_form:  bool, // that is the answer to a form
 	is_held:  bool, // an empty file came for it, and it is seen to after the `load` of the page: frames_settle
@@ -410,9 +409,7 @@ frame_open :: proc "contextless" (d: ^Dom, element: Id) -> bool {
 		return vm.error == .None
 	}
 	referrer := referrer_make(d, owner_of(d, element), policy_of_element(d, element), wanted) or_return
-	frame_go(d, &d.frames[at], wanted, referrer, !is_lazy(d, element)) or_return
-	d.frames[at].begins = true
-	return true
+	return frame_go(d, &d.frames[at], wanted, referrer, !is_lazy(d, element), begins = true)
 }
 
 @(private)
@@ -470,12 +467,17 @@ root_for_new :: proc "contextless" (vm: ^VM) -> Id {
 }
 
 // Has a frame go somewhere once the script is over. The address is a string, or NULL as in `frame_wants`. `referrer` is from
-// `referrer_make`. `delays`: by its own attributes, and not because a script or a form has sent it there
+// `referrer_make`. `delays`: by its own attributes, and not because a script or a form has sent it there. `begins`: that is where its
+// attributes send it as it comes into the document
 @(private)
-frame_go :: proc "contextless" (d: ^Dom, f: ^Frame, address: Value, referrer: ^js.String, delays: bool) -> bool {
+frame_go :: proc "contextless" (d: ^Dom, f: ^Frame, address: Value, referrer: ^js.String, delays: bool, begins := false) -> bool {
+	if !begins && is_script(address) { // it only is a way to somewhere if a text comes out of it, so what was on its way stays
+		_, ok := later(d, frame_script_turn, slot(f.window, W_ELEMENT)^, js.int_value(i32(f.serial)), address)
+		return ok
+	}
 	d.frame_serial += 1
 	f.referrer = referrer
-	f.serial, f.asked, f.waits, f.delays, f.by_form, f.is_held, f.begins = d.frame_serial, {}, {}, delays, false, false, false
+	f.serial, f.asked, f.waits, f.delays, f.by_form, f.is_held = d.frame_serial, {}, {}, delays, false, false
 	_ = later(d, frame_arrive, slot(f.window, W_ELEMENT)^, js.int_value(i32(f.serial)), address) or_return
 	f.is_sent = true
 	return true
@@ -544,16 +546,8 @@ frame_arrive :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 		return js.UNDEFINED, true
 	}
 	f.is_sent = false
-	if args[2] != js.NULL && strings.starts_fold(js.string_text(js.as_string(args[2]), nil), SCRIPT_SCHEME) {
-		return js.UNDEFINED, frame_script(d, f, element, args[2])
-	}
-	if !f.begins && f.root.id != 0 {
-		// Nobody is asked whether to stay. https://html.spec.whatwg.org/multipage/browsing-the-web.html#checking-if-unloading-is-canceled
-		own, serial := f.element, f.serial
-		sent(d, {window = f.window, which = .Event, type = "beforeunload", flags = {.Cancelable}})
-		if f = frame_find(d, html.find(doc(d), own)); f == nil || f.serial != serial || vm.error != .None {
-			return js.UNDEFINED, vm.error == .None
-		}
+	if is_script(args[2]) {
+		return js.UNDEFINED, frame_script(d, f, element, args[2], f.serial, begins = true) // or else it was `frame_script_turn`
 	}
 	if !frame_is_fetched(d, element, args[2]) {
 		return js.UNDEFINED, frame_show(d, f, element, args[2], nil)
@@ -577,15 +571,33 @@ frame_arrive :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	return js.UNDEFINED, true
 }
 
+// Whether an address, or NULL as in `frame_wants`, is a script
+@(private = "file")
+is_script :: proc "contextless" (address: Value) -> bool {
+	return address != js.NULL && strings.starts_fold(js.string_text(js.as_string(address), nil), SCRIPT_SCHEME) // which is ASCII
+}
+
+// The script that a frame was sent to has its turn, with the serial of where the frame had gone last before that.
+@(private = "file")
+frame_script_turn :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d := of(vm)
+	element, _ := node_in(d, args[0])
+	if f := frame_find(d, element); f != nil {
+		return js.UNDEFINED, frame_script(d, f, element, args[2], u32(js.as_int(args[1])), begins = false)
+	}
+	return js.UNDEFINED, true
+}
+
 /*
 Runs what stands behind `javascript:` in the address that a frame was sent to, as a script of the page in it. A text that comes
-out of that becomes its page, at the same address. With anything else the frame stays as it is, and hears `load` only if it begins so.
+out of that becomes its page, at the same address, unless the frame was sent elsewhere since `serial`. With anything else the frame
+goes on as it was, and hears `load` only if it begins so.
 https://html.spec.whatwg.org/multipage/browsing-the-web.html#the-javascript:-url-special-case
 */
 @(private = "file")
-frame_script :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value) -> bool {
+frame_script :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value, serial: u32, begins: bool) -> bool {
 	vm, f := &d.vm, f
-	own, serial, begins := f.element, f.serial, f.begins
+	own := f.element
 	result := js.array_of(vm, js.UNDEFINED)
 	(result != nil) or_return
 	js.keep(vm, js.object_value(result))
@@ -600,6 +612,8 @@ frame_script :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Val
 	if page := result.items[0]; js.is_string(page) && f.root.id != 0 {
 		address := text_value(vm, document_address(d, f.root.id)) or_return
 		js.keep(vm, address)
+		d.frame_serial += 1 // what else was on its way does not count any more
+		f.serial, f.is_sent, f.asked, f.waits, f.by_form, f.is_held = d.frame_serial, false, {}, {}, false, false
 		return frame_show(d, f, element, address, js.as_string(page))
 	}
 	if begins {
@@ -726,7 +740,7 @@ frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 	jobs_run(d)
 }
 
-// Whether a file is called what servers send as HTML, such as one that is empty, or that begins with a letter or with <?xml
+// Whether a file is called what servers send as HTML, such as one that begins with a letter or with <?xml
 @(private)
 is_page_name :: proc "contextless" (name: string) -> bool {
 	path := name
