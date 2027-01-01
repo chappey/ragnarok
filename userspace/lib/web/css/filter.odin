@@ -97,7 +97,7 @@ will_of :: proc "contextless" (name: string) -> Effects {
 	return {.Context} if html.same(name, "position") || html.same(name, "isolation") else {}
 }
 
-// auto | <custom-ident>#. Gives nothing for `auto`.
+// auto | <custom-ident>#, without the words that all properties have. Gives nothing for `auto`.
 @(private)
 will_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (kept: Span, ok: bool) {
 	r := Reader{c, from, to}
@@ -111,7 +111,7 @@ will_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (kept: Span, ok: 
 		if html.same(name, "auto") {
 			return {}, count == 0 && end.kind == .End
 		}
-		for one in ([?]string{"none", "all", "will-change", "inherit", "initial", "unset", "revert", "default"}) {
+		for one in ([?]string{"none", "all", "will-change", "inherit", "initial", "unset", "revert", "revert-layer", "revert-rule", "default"}) {
 			if html.same(name, one) {
 				return
 			}
