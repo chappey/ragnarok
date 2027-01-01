@@ -97,7 +97,7 @@ marker_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 		return
 	}
 	text: [64]u8
-	count := css.number_write(type, item_number(l.d, id), text[:])
+	count := css.number_write(type, item_number(l, id), text[:])
 	if type != .Disc && type != .Circle && type != .Square {
 		count += copy(text[count:], ".")
 	}
@@ -175,7 +175,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	if display == .None {
 		return false
 	}
-	css.counters_enter(l.c, &l.counters, s, id, html.flat_parent(d, id), i32(item_number(d, id)) if display == .List_Item && l.c.item_name.count > 0 else 0, i32(item_step(d, id)))
+	css.counters_enter(l.c, &l.counters, s, id, html.flat_parent(d, id), i32(item_number(l, id)) if display == .List_Item && l.c.item_name.count > 0 else 0, i32(item_step(l, id)))
 	if display == .Contents {
 		if s.before != 0 {
 			generated_add(l, b, s.before, id)

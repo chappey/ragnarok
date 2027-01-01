@@ -65,6 +65,22 @@ names_check :: proc "contextless" (c: ^Sheets, from, to: int, numbers: bool) -> 
 		}
 	}
 }
+
+// Whether a style says itself where the numbers of list items begin
+items_reset :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
+	text := rare_of(c, s).counter_reset
+	if text.count == 0 {
+		return false
+	}
+	r := Reader{c, int(text.at), int(text.at + text.count)}
+	for t := next_solid(&r); t.kind != .End; t = next_solid(&r) {
+		if t.kind == .Ident && text_of(c, t.text) == LIST_ITEM {
+			return true
+		}
+	}
+	return false
+}
+
 // The place of the innermost counter of a name, or -1
 @(private)
 counter_find :: proc "contextless" (c: ^Sheets, all: ^Counters, name: string) -> int {

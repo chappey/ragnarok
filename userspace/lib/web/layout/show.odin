@@ -224,9 +224,29 @@ context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, on
 		if next.order < FLOAT { // behind all others but the box itself, and before those that went there already
 			outs_move(l, begin, back)
 			back += l.out_count - begin
+		} else if style(l, next.box).word[.Position] == .Static && keeps_of(l, next.box) & {.Layout, .Paint} != {} {
+			bars_last(l, frames, next.frame)
 		}
 	}
 	sh.count = first
+}
+
+// Moves the bars of what scrolls `frame` behind all that is drawn so far, as they lie on what is in there. `frames` is how many
+// there were before this context. (Limit: only asked for what waits just because of `contain`. Others in there cover the bars.)
+@(private = "file")
+bars_last :: proc "contextless" (l: ^Layout, frames: int, frame: u16) {
+	for at := frame; at != 0 && int(at) >= frames; at = l.frames[at].outer {
+		if l.frames[at].kind != .Scroll {
+			continue
+		}
+		for i := l.out_count - 1; i >= 0; i -= 1 {
+			if bars := l.outs[i]; bars.kind == .Bars && bars.inner == at {
+				copy(l.outs[i:], l.outs[i + 1:l.out_count])
+				l.outs[l.out_count - 1] = bars
+				break
+			}
+		}
+	}
 }
 
 // Moves what is in inline elements with filters behind all else since `start`, as they are stacking contexts. `frames` is how
@@ -1128,7 +1148,7 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 	turned := from_right(s) // then it stands at the right
 	out := Out{kind = .Marker, frame = frame, style = number, node = b.node, y = y + baseline - ascent, h = ascent + descent, baseline = ascent}
 	if type != .Disc && type != .Circle && type != .Square {
-		value := item_number(l.d, b.node)
+		value := item_number(l, b.node)
 		start := l.text_used
 		count := 0
 		if turned { // as it is seen
@@ -1160,8 +1180,9 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 
 // https://html.spec.whatwg.org/multipage/grouping-content.html#ordinal-value
 @(private)
-item_number :: proc "contextless" (d: ^html.Document, id: Id) -> int {
-	number, step := 1, item_step(d, id)
+item_number :: proc "contextless" (l: ^Layout, id: Id) -> int {
+	d := l.d
+	number, step := 1, item_step(l, id)
 	back := 0
 	for at := id; at != 0; at = d.nodes[at].before {
 		if d.nodes[at].tag != .Li || d.nodes[at].kind != .Element {
@@ -1183,13 +1204,14 @@ item_number :: proc "contextless" (d: ^html.Document, id: Id) -> int {
 	return number + (back - 1) * step
 }
 
-// https://html.spec.whatwg.org/multipage/grouping-content.html#attr-ol-reversed
+// https://html.spec.whatwg.org/multipage/grouping-content.html#attr-ol-reversed. A list whose style begins the counter
+// anew counts up all the same, as no reversed() is known there.
 @(private)
-item_step :: proc "contextless" (d: ^html.Document, id: Id) -> int {
-	list := d.nodes[id].parent
-	if d.nodes[list].tag != .Ol {
+item_step :: proc "contextless" (l: ^Layout, id: Id) -> int {
+	list := l.d.nodes[id].parent
+	if l.d.nodes[list].tag != .Ol || css.items_reset(l.c, css.style_of(l.c, list)) {
 		return 1
 	}
-	_, reversed := html.attr(d, list, "reversed")
+	_, reversed := html.attr(l.d, list, "reversed")
 	return -1 if reversed else 1
 }
