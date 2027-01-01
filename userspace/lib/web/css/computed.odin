@@ -121,6 +121,18 @@ color_put :: proc "contextless" (t: ^Text, color: u32) {
 	put(t, ")")
 }
 
+// A color of a style, in the space that the page named
+@(private = "file")
+style_color_put :: proc "contextless" (c: ^Sheets, t: ^Text, s: ^Style, p: Colors) {
+	if s.tint[p] == 0 {
+		color_put(t, s.color[p])
+		return
+	}
+	w := Writer{into = t.into[t.count:]}
+	write_tint(&w, c.tints[s.tint[p]])
+	t.count += w.count
+}
+
 // https://drafts.csswg.org/cssom/#serialize-a-string
 @(private = "file")
 string_put :: proc "contextless" (t: ^Text, text: string) {
@@ -323,7 +335,7 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 		put(&t, " ")
 		put(&t, word_names[s.word[Words(int(Words.Border_Top_Style) + side)]])
 		put(&t, " ")
-		color_put(&t, s.color[Colors(int(Colors.Border_Top_Color) + side)])
+		style_color_put(c, &t, s, Colors(int(Colors.Border_Top_Color) + side))
 	case .Line_Clamp, .Webkit_Line_Clamp:
 		if s.continues == .Normal && s.max_lines == 0 && s.dots == .None {
 			put(&t, "none")
@@ -472,7 +484,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		return
 	}
 	if at < P_OTHERS {
-		color_put(t, s.color[Colors(at - P_COLORS)])
+		style_color_put(c, t, s, Colors(at - P_COLORS))
 		return
 	}
 	rare := rare_of(c, s)
@@ -811,7 +823,11 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 	case p == of_word(.Clip):      return "auto" if s.word[.Clip] == .Visible else "rect(0px, 0px, 0px, 0px)" // see clip_read
 	case at < P_COLORS:
 	case at < P_OTHERS:
-		write_color(&w, s.color[Colors(at - P_COLORS)])
+		if tint := s.tint[Colors(at - P_COLORS)]; tint != 0 {
+			write_tint(&w, c.tints[tint])
+		} else {
+			write_color(&w, s.color[Colors(at - P_COLORS)])
+		}
 		return written(&w)
 	case:
 		r := rare_of(c, s)

@@ -755,7 +755,7 @@ style_compare :: proc "contextless" (c: ^Sheets, old, new: u32) -> Changed {
 			return .Places
 		}
 	}
-	a.color, a.decoration, a.look, a.under, a.lined = b.color, b.decoration, b.look, b.under, b.lined // only painting reads these, and the pointer the next one
+	a.color, a.tint, a.decoration, a.look, a.under, a.lined = b.color, b.tint, b.decoration, b.look, b.under, b.lined // only painting reads these, and the pointer the next one
 	a.text_shadow, a.transitions = b.text_shadow, b.transitions
 	a.emphasis.color, a.emphasis.has_color = b.emphasis.color, b.emphasis.has_color
 	a.word[.Pointer_Events], a.word[.Scrollbar_Width] = b.word[.Pointer_Events], b.word[.Scrollbar_Width]

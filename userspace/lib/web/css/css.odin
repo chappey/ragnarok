@@ -245,6 +245,7 @@ LEAN_USUAL :: 14
 Style :: struct {
 	length:      [Lengths]Len,
 	color:       [Colors]u32, // 0xAARRGGBB
+	tint:        [Colors]u16, // what those were before that, as their places in Sheets.tints, or 0 if it says all
 	word:        [Words]Word,
 	size:        f32, // of the font, in pixels
 	line:        f32, // the height of a line in pixels, if line_factor is 0
@@ -417,6 +418,8 @@ Sheets :: struct {
 	made_count:   int, // those of elements. Behind them are the ones that lib:web/layout adds, which begin again each time
 	rares:        []Rare, // 0 is empty
 	rare_count:   int,
+	tints:        []Tint, // from 1 on, each where its hash says. See tint_keep
+	tint_count:   int,
 	scopes:       []Scope,
 	scope_count:  int,
 	customs:      []Custom,

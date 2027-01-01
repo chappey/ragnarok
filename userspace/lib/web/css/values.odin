@@ -42,6 +42,7 @@ Sizes :: struct {
 	zoom:   f32, // Style.zoom, or 0 for none. Those above have it in them
 	near: [2]u16, // Style.near
 	color:  u32, // what currentcolor is
+	tint:   u16, // and its Style.tint
 	origin: ^Source_Color, // what the names of its parts stand for in a calculation, if there is one
 	family: Family, // of the font
 	own:    Own_Font,
@@ -346,6 +347,7 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 				p.d.kind, p.d.color = .Color, color_of(tint)
 				if tint.modern {
 					p.d.unit = .Q // says so to a gradient
+					p.d.more = span(int(t.at), r.at) // for tint_keep
 				}
 			} else {
 				p.d.kind = .Nothing // a picture, a counter, or passed over: attr()

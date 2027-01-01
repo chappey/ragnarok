@@ -8,10 +8,9 @@ import "lib:web/html"
 Colors that are written as functions, in all spaces that a page can name, and what is made of other colors.
 
 https://www.w3.org/TR/css-color-4/ https://www.w3.org/TR/css-color-5/
-What comes out is a color of the screen, and what that cannot show is cut off at its limits. Left out: @color-profile.
+What is painted is a color of the screen, and what that cannot show is cut off at its limits. A script reads it as it was before. Left out: @color-profile.
 */
 
-@(private)
 Space :: enum u8 {
 	Srgb, // 0 to 1, as in all spaces of color()
 	Hsl, // degrees, and up to 100
@@ -48,11 +47,9 @@ space_parts := [Space]string {
 @(private)
 ALPHA :: 3 // where it is in Tint.parts
 
-@(private)
 Parts :: bit_set[0 ..< 4; u8]
 
 // A color before it is one of the screen
-@(private)
 Tint :: struct {
 	space:   Space,
 	parts:   [4]f32,
@@ -474,6 +471,64 @@ colors_mix :: proc "contextless" (a, b: u32, part: f32) -> (mixed: u32) {
 	return
 }
 
+// -- Kept for scripts --
+
+// The place in Sheets.tints of a color that says more than one of the screen can, or 0. That is also so if there is no room.
+@(private)
+tint_keep :: proc "contextless" (c: ^Sheets, d: ^Decl, sizes: ^Sizes) -> u16 {
+	TRIES :: 16 // our choice
+	if d.more.count == 0 || len(c.tints) < 2 {
+		return 0
+	}
+	used := c.used // a name with an escape in it is a copy
+	defer c.used = used
+	r := Reader{c, int(d.more.at), int(d.more.at + d.more.count)}
+	t := next_solid(&r)
+	tint, ok := tint_read(&r, &t, sizes)
+	if !ok || !tint.modern {
+		return 0
+	}
+	hash := u32(tint.space) << 4 | u32(transmute(u8)tint.missing)
+	for part in tint.parts {
+		hash = (hash ~ transmute(u32)part) * 0x9E3779B1
+		hash ~= hash >> 15
+	}
+	for i in 0 ..< u32(TRIES) {
+		at := 1 + (hash + i) % u32(len(c.tints) - 1)
+		if !c.tints[at].modern { // it is free
+			c.tints[at] = tint
+			c.tint_count += 1
+		}
+		if c.tints[at] == tint {
+			return u16(at)
+		}
+	}
+	return 0
+}
+
+// https://www.w3.org/TR/css-color-4/#serializing-color-values https://www.w3.org/TR/css-color-5/#serial-relative-color
+@(private)
+write_tint :: proc "contextless" (w: ^Writer, tint: Tint) {
+	t := tint_in(tint, .Srgb) if (tint.space == .Hsl || tint.space == .Hwb) && tint.missing == {} else tint
+	is_function := t.space >= .Hsl && t.space <= .Oklch
+	write(w, "" if is_function else "color(")
+	write(w, space_names[t.space])
+	write(w, "(" if is_function else " ")
+	for part, i in t.parts {
+		if i == ALPHA && i not_in t.missing && part >= 1 {
+			break
+		}
+		write(w, " / " if i == ALPHA else " " if i > 0 else "")
+		if i in t.missing {
+			write(w, "none")
+		} else {
+			write_number(w, f64(hue_turned(part) if is_polar(t.space) && i == hue_at(t.space) else part))
+			write(w, "%" if (t.space == .Hsl || t.space == .Hwb) && i < ALPHA && i > 0 else "")
+		}
+	}
+	write(w, ")")
+}
+
 // -- As text --
 
 @(private = "file")
@@ -545,6 +600,9 @@ tint_read :: proc "contextless" (r: ^Reader, t: ^Token, s: ^Sizes, depth := 0) -
 	case .Ident:
 		name := text_of(r.c, t.text)
 		if html.same(name, "currentcolor") {
+			if s != nil && s.tint != 0 {
+				return r.c.tints[s.tint], true
+			}
 			return tint_of(s.color if s != nil else 0xFF_000000), true
 		}
 		return tint_of(color_named(name) or_return), true
@@ -669,6 +727,7 @@ tint_parts :: proc "contextless" (r: ^Reader, form: Form, space: Space, s: ^Size
 	if count < 3 || after_comma || has_slash != (count == 4 && commas == 0) || form == .Alpha && !has_slash {
 		return
 	}
+	tint.modern ||= tint.missing != {} // the older forms have no `none`
 	p := &tint.parts
 	p[ALPHA] = clamp(p[ALPHA], 0, 1)
 	// What is made of another color can lie outside of what the screen can show.

@@ -656,7 +656,11 @@ property_note :: proc "contextless" (c: ^Sheets, id: Id, pseudo: int, before, af
 		switch {
 		case at < P_WORDS:  if before.length[Lengths(at)] == after.length[Lengths(at)] && p != of_length(.Vertical_Shift) && p != of_length(.Spacing_X) {return}
 		case at < P_COLORS: if before.word[Words(at - P_WORDS)] == after.word[Words(at - P_WORDS)] {return}
-		case at < P_OTHERS: if before.color[Colors(at - P_COLORS)] == after.color[Colors(at - P_COLORS)] {return}
+		case at < P_OTHERS:
+			color := Colors(at - P_COLORS)
+			if before.color[color] == after.color[color] && before.tint[color] == after.tint[color] {
+				return
+			}
 		}
 	}
 	name := move_name(p)

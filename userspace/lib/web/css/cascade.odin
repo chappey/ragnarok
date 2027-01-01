@@ -125,6 +125,12 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	c.styles[0].size *= c.zoom
 	c.style_count = 1
 	c.rares[0], c.rare_count = {}, 1
+	if !c.before.is_there && 2 * c.tint_count > len(c.tints) { // the styles from before have their places in it too
+		for &tint in c.tints {
+			tint = {}
+		}
+		c.tint_count = 0
+	}
 	c.root_font = root_font_first(c)
 	c.transitions_count = 1
 	c.has_letters, c.has_anchored, c.has_places, c.has_insets = false, false, false, false
@@ -319,7 +325,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	for p in WORDS_INHERITED {
 		s.word[p] = from.word[p]
 	}
-	s.color[.Color] = from.color[.Color]
+	s.color[.Color], s.tint[.Color] = from.color[.Color], from.tint[.Color]
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
 	s.own, s.lean = from.own, from.lean
 	s.quotes, s.under, s.skips, s.root_size, s.text_shadow = from.quotes, from.under, from.skips, from.root_size, from.text_shadow
@@ -672,9 +678,9 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		sizes.of_root = root_font_of(s)
 	}
 	apply(c, s, from, color_at, &sizes)
-	sizes.color = s.color[.Color]
+	sizes.color, sizes.tint = s.color[.Color], s.tint[.Color]
 	for p in Colors.Border_Top_Color ..= Colors.Border_Left_Color {
-		s.color[p] = s.color[.Color]
+		s.color[p], s.tint[p] = s.color[.Color], s.tint[.Color]
 	}
 	for i in 0 ..< PROPERTIES {
 		if c.winners[i] != nil && i != size_at && i != family_at && i != weight_at && i != adjust_at && i != axes_at && i != line_at && i != color_at && i != zoom_at && !animation_is(Property(i)) && !transition_is(Property(i)) {
@@ -826,7 +832,9 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 			if Words(at - P_WORDS) == .Font_Style {
 				s.lean = source.lean
 			}
-		case at < P_OTHERS: s.color[Colors(at - P_COLORS)] = source.color[Colors(at - P_COLORS)]
+		case at < P_OTHERS:
+			color := Colors(at - P_COLORS)
+			s.color[color], s.tint[color] = source.color[color], source.tint[color]
 		case: other_copy(c, s, source, Others(at - P_OTHERS), by)
 		}
 		return
@@ -872,7 +880,12 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 		}
 	case at < P_OTHERS:
 		color := Colors(at - P_COLORS)
-		s.color[color] = d.color if d.kind == .Color else (from if color == .Color else s).color[.Color]
+		if d.kind == .Color {
+			s.color[color], s.tint[color] = d.color, tint_keep(c, d, sizes)
+		} else {
+			current := from if color == .Color else s
+			s.color[color], s.tint[color] = current.color[.Color], current.tint[.Color]
+		}
 	case:
 		other_apply(c, s, from, Others(at - P_OTHERS), d, sizes)
 	}
@@ -1598,9 +1611,11 @@ style_letter :: proc "contextless" (c: ^Sheets, owner, within: u32) -> u32 {
 	}
 	if from.color[.Color] == above.color[.Color] {
 		for p in Colors.Border_Top_Color ..= Colors.Border_Left_Color {
-			to.color[p] = near.color[.Color] if from.color[p] == from.color[.Color] else from.color[p]
+			if from.color[p] == from.color[.Color] {
+				to.color[p], to.tint[p] = near.color[.Color], near.tint[.Color]
+			}
 		}
-		to.color[.Color] = near.color[.Color]
+		to.color[.Color], to.tint[.Color] = near.color[.Color], near.tint[.Color]
 	}
 	if from.size == above.size {
 		to.size = near.size

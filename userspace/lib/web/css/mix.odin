@@ -9,7 +9,7 @@ import "lib:web/html"
 /*
 What a property has on its way from one value to another. https://drafts.csswg.org/css-values-4/#combining-values
 
-Both are texts, in the one form that value_text gives: all lengths in pixels, all angles in degrees and all colors as rgb(). They are
+Both are texts, in the one form that value_text gives: all lengths in pixels, all angles in degrees and all colors as rgb(), or in a space that the page named. They are
 gone through side by side. Where both have a number of the same kind, there is one between them, and all else has to be the same,
 or there is no way from one to the other.
 */
@@ -440,13 +440,28 @@ texts_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, by: Weights
 		write(w, " " if !first && t.kind != .Comma && t.kind != .Close else "")
 		first = false
 		is_color := proc "contextless" (c: ^Sheets, t: ^Token) -> bool {
-			return t.kind == .Function && (html.same(text_of(c, t.text), "rgb") || html.same(text_of(c, t.text), "rgba"))
+			if t.kind != .Function {
+				return false
+			}
+			name := text_of(c, t.text)
+			for known in ([?]string{"rgb", "rgba", "color", "lab", "lch", "oklab", "oklch", "hsl", "hwb"}) {
+				if html.same(name, known) {
+					return true
+				}
+			}
+			return false
 		}
 		if is_color(c, &t) && is_color(c, &u) {
-			one := tint_function(&r, "rgb", nil) or_return
-			other := tint_function(&q, "rgb", nil) or_return
+			one := tint_function(&r, text_of(c, t.text), nil) or_return
+			other := tint_function(&q, text_of(c, u.text), nil) or_return
 			if !is_way { // left out
 				return false
+			}
+			if one.modern || other.modern { // https://www.w3.org/TR/css-color-4/#interpolation-space
+				mixed := tints_mix(one, other, f32(clamp(by[1], -10, 10)), {space = .Oklab})
+				mixed.parts[ALPHA] = max(mixed.parts[ALPHA], 0)
+				write_tint(w, mixed)
+				continue
 			}
 			write_color(w, colors_between(one, other, by[1]))
 			continue
