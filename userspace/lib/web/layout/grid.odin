@@ -1067,6 +1067,18 @@ item_tracks :: #force_inline proc "contextless" (k: ^Box, which: int) -> (from, 
 	return int(k.column if which == 0 else k.row), int(k.columns if which == 0 else k.rows)
 }
 
+// Whether none of the rows that an item is in gets higher for what is in it. `is_known`: the height of the grid is.
+@(private)
+rows_held :: proc "contextless" (rows: ^Axis, k: ^Box, is_known: bool) -> bool {
+	from, count := item_tracks(k, 1)
+	for &t in rows.tracks[min(from, rows.count):min(from + count, rows.count)] {
+		if t.least.kind != .Length || t.least.len.kind != .Length || !is_known && t.most.kind != .Length {
+			return false
+		}
+	}
+	return true
+}
+
 // -- How large the tracks are: https://www.w3.org/TR/css-grid-1/#algo-track-sizing --
 
 @(private)
@@ -1609,6 +1621,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		spare := (area_h if !under else k.floor - start) - k.h - upright(k.margin)
 		top, down := is_box && ks.length[.Margin_Top].kind == .Auto, is_box && ks.length[.Margin_Bottom].kind == .Auto
 		y := f32(0)
+		k.held = false
 		stays := sub_y || !rows.placed // a subgrid fills its area: https://www.w3.org/TR/css-grid-2/#subgrid-box-alignment
 		if (top || down) && !stays {
 			y = slot_place(max(spare, 0) / (2 if top && down else 1) if top else 0, spare, under && p.back[1])
@@ -1636,6 +1649,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 					}
 					flex_stretch(l, item, area_w, tall, vague)
 				}
+				k.held = !under && rows_held(rows, k, is_known)
 				if align == .Stretch && k.kind == .Picture && ks.length[.Height].kind == .Auto {
 					k.h = height_limit(l, item, k.h + spare, area_h)
 					if ratio := picture_ratio(l, item); ratio > 0 && ks.length[.Width].kind == .Auto && justify_of(l, box, item) != .Stretch {

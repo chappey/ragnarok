@@ -926,7 +926,7 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	}
 	parent := &l.boxes[b.parent]
 	static := Rect{px + b.x, py + b.y, 0, 0}
-	static.x, static.y = place_out(l, b.parent, holder, item, static.x, static.y)
+	static.x, static.y = place_out(l, b.parent, holder, item, static.x, static.y, is_below(l, box))
 	word := [2]css.Word{.Start, .Start} // how it stands in there
 	back := false // and that begins at the right
 	if parent.kind == .Grid || parent.kind == .Flex {
@@ -943,7 +943,7 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 		area = {area.x + b.flexed, area.y + b.base, b.w, b.h}
 		static = area if holder == b.parent else static
 	}
-	p := Placing{box, holder, item, px, py, area, static, word, back}
+	p := Placing{box, holder, item, px, py, area, static, word, back, l.strip_count > 1 && !b.fixed && (parent.kind == .Grid || parent.kind == .Flex)}
 	fits := placing_try(l, &p, {})
 	if !fits { // https://drafts.csswg.org/css-anchor-position-1/#fallback-apply
 		flips: [FALLBACKS_MOST][2]bool
@@ -973,6 +973,22 @@ Placing :: struct {
 	area, static: Rect,
 	word:         [2]css.Word,
 	back:         bool,
+	in_strip:     bool, // `static` is a container that can be cut into columns, which the area is not in
+}
+
+// Whether a positioned box would have stood right below what is before it. If a column ends there, that is still in this column.
+@(private = "file")
+is_below :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	b := &l.boxes[box]
+	if l.strip_count <= 1 || l.boxes[b.parent].kind != .Block {
+		return false
+	}
+	for child := l.boxes[b.parent].first; child != 0 && child != box; child = l.boxes[child].next {
+		if k := &l.boxes[child]; is_flowing(k) && k.h > 0 && abs(k.y + k.h - b.y) < 0.01 {
+			return true
+		}
+	}
+	return false
 }
 
 // How much room there is from where a box without insets stands to the edge of its area, which can be on both sides
@@ -1048,6 +1064,12 @@ placing_try :: proc "contextless" (l: ^Layout, p: ^Placing, flipped: [2]bool) ->
 	turned := (around != 0 && from_right(style(l, around))) != b.flipped.x // https://www.w3.org/TR/CSS22/visudet.html#abs-non-replaced-width
 	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], p.word[0], s.length[.Margin_Left], s.length[.Margin_Right], &b.margin[.Left], &b.margin[.Right], turned = turned, back = p.back)
 	y := abs_place(insets[1], {y0, y1}, {static.y, static.y + static.h}, b.h, own[1], p.word[1], s.length[.Margin_Top], s.length[.Margin_Bottom], &b.margin[.Top], &b.margin[.Bottom], true, turned = b.flipped.y)
+	if stands := ([2]bool{is_auto(insets[0][0]) && is_auto(insets[0][1]), is_auto(insets[1][0]) && is_auto(insets[1][1])}); p.in_strip && stands != {} { // first comes its place in there, and then where that is
+		own_y := y if stands.y else abs_place({{kind = .Auto}, {kind = .Auto}}, {}, {static.y, static.y + static.h}, b.h, own[1], p.word[1], {}, {}, &b.margin[.Top], &b.margin[.Bottom], true)
+		to_x, to_y := place_out(l, b.parent, holder, p.item, x if stands.x else static.x, own_y)
+		x = to_x if stands.x else x
+		y = to_y if stands.y else y
+	}
 	if is_auto(insets[0][0]) && is_auto(insets[0][1]) {
 		x0, x1 = min(x0, static.x), max(x1, static.x + static.w)
 	}

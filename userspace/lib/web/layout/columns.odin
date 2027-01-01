@@ -349,6 +349,25 @@ is_over :: #force_inline proc "contextless" (k: ^Breaker, slice: u32, h: f32) ->
 	return h > end_of(k, slice) - k.l.slices[slice].from - k.above + NEAR
 }
 
+// Whether something has room in a later slice, but in none of these: the column around it that is used up has less of it here than
+// the next one will have
+@(private)
+fits_later :: proc "contextless" (k: ^Breaker, slice: u32, h: f32) -> bool {
+	t, s := &k.l.strips[k.strip], &k.l.slices[slice]
+	if t.outer == 0 || s.outer == 0 || s.spanner != 0 || t.tall > 0 {
+		return false
+	}
+	outer := &k.l.slices[s.outer]
+	if s.y + t.top + s.high < outer.from + outer.high - NEAR { // it is as high as it is for another reason
+		return false
+	}
+	room := outer.high
+	if t.inside >= 0 {
+		room = min(room, t.inside - s.y - s.high)
+	}
+	return room > s.high + NEAR && h <= room - k.above - k.below + NEAR
+}
+
 // Makes a slice longer for something that ends at `end` and cannot be cut: it goes out of its column, and all around it does
 // so as well. Returns where the slice ends.
 @(private)
@@ -500,6 +519,29 @@ is_whole :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	return b.kind == .Picture || b.kind == .Control || scrolls(s.word[.Overflow_Y]) || contains(l, b) == .Both
 }
 
+// Whether how high a box is follows from what is in it, so that it gets higher if that is cut. An item in a column of a flex container
+// can be as high as its content although it has a height, and the other way round. https://www.w3.org/TR/css-flexbox-1/#min-size-auto
+@(private)
+follows :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	s, parent := style(l, box), l.boxes[box].parent
+	high := is_auto(s.length[.Height])
+	if l.boxes[box].kind == .Lines || l.boxes[box].out {
+		return high
+	}
+	#partial switch l.boxes[parent].kind {
+	case .Grid: return high && !l.boxes[box].held
+	case .Flex:
+		if direction := style(l, parent).word[.Flex_Direction]; direction == .Row || direction == .Row_Reverse {
+			return high
+		}
+		if is_auto(style(l, parent).length[.Height]) {
+			return high || is_of_content(s.length[.Flex_Basis].kind)
+		}
+		return high && s.length[.Min_Height].kind == .Auto && !scrolls(s.word[.Overflow_Y]) // else it could be less high than that
+	}
+	return high
+}
+
 @(private)
 avoids :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	word := style(l, box).word[.Break_Inside]
@@ -643,6 +685,18 @@ line_of :: proc "contextless" (l: ^Layout, b: ^Box, at: u32) -> (end: u32, top, 
 	return
 }
 
+// Whether there is room above all items of a container that is not one of their margins: then there can be a cut.
+// https://www.w3.org/TR/css-break-3/#possible-breaks
+@(private)
+is_moved_down :: proc "contextless" (l: ^Layout, box: u32, upper, from: f32) -> bool {
+	for child := l.boxes[box].first; child != 0; child = l.boxes[child].next {
+		if k := &l.boxes[child]; !k.out && k.kind != .Column && old_y(k) - max(k.margin[.Top], 0) <= from + NEAR {
+			return false
+		}
+	}
+	return true
+}
+
 // How much of a box, from its upper edge, has to be in one slice
 @(private)
 lead_of :: proc "contextless" (l: ^Layout, box: u32) -> (lead: f32) {
@@ -679,6 +733,10 @@ lead_of :: proc "contextless" (l: ^Layout, box: u32) -> (lead: f32) {
 				upper = min(upper, old_y(k))
 			}
 		}
+		if (b.kind == .Flex || b.kind == .Grid) && upper < ENDLESS && upper - lead > NEAR && is_moved_down(l, box, upper, lead) {
+			lead = min(lead + 1, h)
+			break
+		}
 		for child := b.first; child != 0; child = l.boxes[child].next {
 			if k := &l.boxes[child]; !k.out && k.kind != .Column && old_y(k) < upper + 1 {
 				lead = max(lead, old_y(k) + lead_of(l, child))
@@ -686,7 +744,7 @@ lead_of :: proc "contextless" (l: ^Layout, box: u32) -> (lead: f32) {
 		}
 	case .Picture, .Control, .Column: return h
 	}
-	if !is_auto(style(l, box).length[.Height]) {
+	if !follows(l, box) {
 		lead = min(lead, h)
 	}
 	return
@@ -734,12 +792,12 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 		tall_note(k, slice, h)
 	}
 	if kept && behind > 0 {
-		if is_over(k, slice, h + behind) {
+		if is_over(k, slice, h + behind) && !fits_later(k, slice, h + behind) {
 			break_note(k, slice, h + behind - limit + l.slices[slice].from + k.above)
 		} else {
 			need += behind
 		}
-	} else if behind > 0 && b.kind != .Lines && !is_auto(style(l, box).length[.Height]) && !is_over(k, slice, h + behind) { // no cut in it can change where it ends
+	} else if behind > 0 && b.kind != .Lines && !follows(l, box) && !is_over(k, slice, h + behind) { // no cut in it can change where it ends
 		need = max(need, h + behind)
 	}
 	if at + need > limit + NEAR && !is_led {
@@ -748,6 +806,11 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 			if is_glued { // https://www.w3.org/TR/css-break-3/#possible-breaks
 				break_note(k, slice, at + need - limit)
 			}
+			at = next_start(k, slice)
+			slice = slice_for(k, &at)
+			limit = end_of(k, slice)
+		}
+		for tries := 0; moves && at + need > limit + NEAR && fits_later(k, slice, need) && tries < css.COLUMNS_MOST; tries += 1 {
 			at = next_start(k, slice)
 			slice = slice_for(k, &at)
 			limit = end_of(k, slice)
@@ -778,7 +841,8 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 			inner_break(k, box, at)
 			break
 		}
-		apart := is_apart(l, box)
+		kind_around := l.boxes[b.parent].kind
+		apart := kind_around == .Flex || kind_around == .Grid || is_apart(l, box)
 		own := FLOATS_NONE
 		around := &own if apart || floats == nil else floats
 		is_clone := style(l, box).word[.Box_Decoration_Break] == .Clone
@@ -787,13 +851,13 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 			k.below += b.pad[.Bottom]
 		}
 		tail := f32(0) // the lower edge is not alone in a column
-		if is_auto(style(l, box).length[.Height]) {
+		if follows(l, box) {
 			tail = behind + (b.pad[.Bottom] if !is_clone && b.below == 0 else 0)
 		}
 		was, new: f32
 		if b.kind == .Block || b.kind == .Cell || b.kind == .Caption {
 			k.is_glued = is_glued
-			was, new = flow_break(k, box, at, tail, around, moves && is_auto(style(l, box).length[.Height]))
+			was, new = flow_break(k, box, at, tail, around, moves && follows(l, box))
 			if apart && own.old > at + was - b.pushed { // https://www.w3.org/TR/CSS22/visudet.html#root-height
 				was, new = own.old - (at - b.pushed), max(own.new - at, new)
 			}
@@ -832,14 +896,17 @@ is_blank_line :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 @(private)
 height_break :: proc "contextless" (k: ^Breaker, box: u32, at, was, new, h: f32) -> (high: f32) {
 	l := k.l
-	b, s := &l.boxes[box], style(l, box)
+	b := &l.boxes[box]
 	above, below := b.pad[.Top] + b.above, b.pad[.Bottom] + b.below
 	is_part := b.kind == .Row || b.kind == .Group || b.kind == .Table || b.kind == .Cell
 	is_empty := was <= above + NEAR && new <= above + NEAR
-	if !is_part && !is_auto(s.length[.Height]) || is_empty && h > above + below {
+	if !is_part && !follows(l, box) || is_empty && h > above + below {
 		high = loose_end(k, at + above, max(h - above - below, 0), k.goes_out) - at + below
 	} else {
 		high = h + new - was
+		if around := l.boxes[b.parent].kind; new > was && (b.kind == .Cell || around == .Grid || around == .Flex) { // what it was stretched by is used first
+			high = min(high, max(h, new + below))
+		}
 		if rest := h - below - was; !is_part && rest > NEAR { // the margin of the last one in it is cut off
 			slice := slice_at(l, k.strip, max(at + new - 2 * NEAR, at))
 			if limit := end_of(k, slice); at + new <= limit + NEAR && at + new + rest > limit + NEAR && is_margin_last(l, box, h - below) {
@@ -1360,6 +1427,8 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 	if b.kind == .Row || b.kind == .Group {
 		was, new = 0, 0
 	}
+	was_all, new_all := was, new // with the margins below the items of a container
+	has_margins := b.kind == .Flex || b.kind == .Grid
 	sorted := true
 	before := -ENDLESS
 	for child := next_down(l, box, 0, true); child != 0 && sorted; child = next_down(l, box, child, true) {
@@ -1383,7 +1452,7 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 		old, h := old_y(c), old_h(c)
 		if is_first || child == row_end { // a new row
 			if !is_first {
-				row_stretch(l, box, row, row_end, was, new, sorted)
+				row_stretch(l, box, row, row_end, was_all, new_all, sorted)
 				if head != 0 && !is_lifted {
 					is_lifted = true
 					if lift * 4 <= l.slices[slice_at(l, k.strip, top + new - 2 * NEAR)].high + NEAR {
@@ -1395,7 +1464,7 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 			}
 			next, edge, bottom, need, piece, row_before, after := row_of(k, box, child, sorted)
 			said := max(row_after, row_before) if !is_first else Between.Auto
-			y := old + new - was
+			y := old + new_all - was_all
 			here := slice_at(l, k.strip, top + max(new - 2 * NEAR, row_from))
 			limit := end_of(k, here)
 			is_forced = said == .Force
@@ -1406,7 +1475,7 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 					if _, _, _, _, next_piece, next_before, _ := row_of(k, box, next, sorted); max(after, next_before) == .Avoid || child == head {
 						row_stays = max(old_y(&l.boxes[next]) - bottom, 0) + next_piece
 						need = max(need, bottom - old + row_stays)
-						if is_over(k, here, need) {
+						if is_over(k, here, need) && !fits_later(k, here, need) {
 							row_stays = 0
 							break_note(k, here, need - limit + l.slices[here].from)
 							need = 0
@@ -1429,10 +1498,15 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 				if limit = end_of(k, slice); at + need > limit + NEAR && at > l.slices[slice].from + k.above + NEAR {
 					short_note(k, slice, at + need - limit)
 					at = next_start(k, slice)
+					slice = slice_for(k, &at)
+				}
+				for tries := 0; is_over(k, slice, need) && fits_later(k, slice, need) && tries < css.COLUMNS_MOST; tries += 1 {
+					at = next_start(k, slice)
+					slice = slice_for(k, &at)
 				}
 				y = at - top
 				if said == .Avoid && slice_at(l, k.strip, at) != here {
-					break_note(k, here, top + old + new - was + max(need, piece) - end_of(k, here))
+					break_note(k, here, top + old + new_all - was_all + max(need, piece) - end_of(k, here))
 				}
 			}
 			row, row_end, row_shift, row_bottom, row_after = child, next, y - old, bottom, after
@@ -1496,13 +1570,19 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 		}
 		ended[at] = {child, c.x, c.x + c.w, old + h, end - old - h}
 		was, new = max(was, old + h), max(new, end)
+		margin := max(c.margin[.Bottom], 0) if has_margins else 0
+		was_all, new_all = max(was_all, old + h + margin), max(new_all, end + margin)
 		child = next_down(l, box, child, sorted)
 	}
 	if row != 0 {
-		row_stretch(l, box, row, 0, was, new, sorted)
+		row_stretch(l, box, row, 0, was_all, new_all, sorted)
 	}
 	if is_lifted {
 		k.above -= lift
+	}
+	if new_all > new { // the last margin ends with the column
+		slice := slice_at(l, k.strip, top + max(new - 2 * NEAR, 0))
+		was, new = was_all, max(min(new_all, end_of(k, slice) - top), new)
 	}
 	for child := b.first; child != 0; child = l.boxes[child].next {
 		if c := &l.boxes[child]; c.baseline >= 0 && b.baseline >= 0 && !c.out {
@@ -1540,9 +1620,10 @@ row_stretch :: proc "contextless" (l: ^Layout, box, first, end: u32, was, new: f
 		if c.kind == .Lines || c.whole || c.kind != .Cell && c.kind != .Row && c.kind != .Group && !is_auto(style(l, at).length[.Height]) {
 			continue
 		}
-		if old := old_y(c) + old_h(c); old >= was - NEAR && c.y + c.h < new {
+		margin := max(c.margin[.Bottom], 0) if l.boxes[box].kind == .Flex || l.boxes[box].kind == .Grid else 0
+		if old := old_y(c) + old_h(c) + margin; old >= was - NEAR && c.y + c.h + margin < new {
 			h := old_h(c)
-			c.h = new - c.y
+			c.h = new - margin - c.y
 			c.grown = c.h - h
 		}
 	}
@@ -1687,7 +1768,7 @@ inner_break :: proc "contextless" (k: ^Breaker, box: u32, at: f32) {
 	top := at + b.pad[.Top]
 	outer := slice_at(l, k.strip, top)
 	high := strip_break(l, b.strip, outer, top) + upright(b.pad)
-	if is_auto(style(l, box).length[.Height]) {
+	if follows(l, box) {
 		b.h = height_limit(l, box, high, -1)
 	} else {
 		b.h = h
@@ -1759,16 +1840,16 @@ box_within :: proc "contextless" (l: ^Layout, box, outer: u32) -> bool {
 	return false
 }
 
-// Where a point in a strip is, both from the corner of the box with the columns
+// Where a point in a strip is, both from the corner of the box with the columns. `is_below`: where a column ends, it is still there.
 @(private)
-strip_out :: proc "contextless" (l: ^Layout, number: u32, x, y: f32) -> (to_x, to_y: f32) {
+strip_out :: proc "contextless" (l: ^Layout, number: u32, x, y: f32, is_below := false) -> (to_x, to_y: f32) {
 	t := &l.strips[number]
 	if t.first == 0 {
 		return x, y
 	}
 	above := l.boxes[t.box].pad[.Top]
 	at := slice_at(l, number, max(y - above, 0))
-	if s := &l.slices[at]; at != t.first && s.used <= 0 && y - above <= s.from + NEAR { // the end of all is still in the last column
+	if s := &l.slices[at]; at != t.first && (s.used <= 0 || is_below) && y - above <= s.from + NEAR { // the end of all is still in the last column
 		at = slice_at(l, number, max(y - above - 2 * NEAR, 0))
 	}
 	s := &l.slices[at]
@@ -1777,12 +1858,12 @@ strip_out :: proc "contextless" (l: ^Layout, number: u32, x, y: f32) -> (to_x, t
 
 // The place on the page of something in a box that is held by `holder`, instead of that in the strips between them
 @(private)
-place_out :: proc "contextless" (l: ^Layout, box, holder, item: u32, x, y: f32) -> (to_x, to_y: f32) {
+place_out :: proc "contextless" (l: ^Layout, box, holder, item: u32, x, y: f32, is_below := false) -> (to_x, to_y: f32) {
 	to_x, to_y = x, y
 	for at := box; at != 0; at = l.boxes[at].parent {
 		if l.boxes[at].strip != 0 && box_within(l, at, holder) && (at != holder || item == 0) {
 			px, py := page_place(l, at)
-			to_x, to_y = strip_out(l, l.boxes[at].strip, to_x - px, to_y - py)
+			to_x, to_y = strip_out(l, l.boxes[at].strip, to_x - px, to_y - py, is_below)
 			to_x += px
 			to_y += py
 		}
