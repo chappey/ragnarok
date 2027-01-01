@@ -150,6 +150,7 @@ Others :: enum u8 {
 	Zoom, // worked out before all others
 	Font_Ligatures, // font-variant-ligatures
 	Font_Size_Adjust, // see face.odin
+	Font_Variation, // font-variation-settings, see face.odin
 	Transition_Property, Transition_Duration, Transition_Delay, Transition_Timing, Transition_Behavior, // see transition.odin
 }
 
@@ -236,6 +237,9 @@ Ligature :: enum u8 {
 Ligatures :: bit_set[Ligature; u8]
 LIGATURES_NONE :: ~Ligatures{}
 
+// How far letters lean that are italic, or oblique without an angle, in degrees. https://www.w3.org/TR/css-fonts-4/#font-style-prop
+LEAN_USUAL :: 14
+
 // How one element looks
 Style :: struct {
 	length:      [Lengths]Len,
@@ -245,9 +249,11 @@ Style :: struct {
 	line:        f32, // the height of a line in pixels, if line_factor is 0
 	line_factor: f32, // that many times the size, or LINE_NORMAL
 	weight:      u16,
+	lean:        f32, // how far letters lean to the right, in degrees, if Font_Style is .Oblique
 	family:      Family,
 	own:         Own_Font, // what the page says of it. See letters_size for how large its letters are
 	adjust:      Size_Adjust,
+	axes:        Axes,
 	decoration:  bit_set[Decoration; u8], // the lines at its texts, whichever element they are from
 	look:        Line_Look, // of those that it brings itself
 	lined:       u32, // the style of the next element around it that brings some to its texts, or 0. That one has more of them
@@ -523,12 +529,12 @@ Sheets :: struct {
 Is_State :: #type proc "contextless" (user_ptr: rawptr, id: Id, state: State) -> bool
 Letters :: #type proc "contextless" (user_ptr: rawptr, family: Family, own: Own_Font, size: f32) -> Letter_Sizes
 
-// What the units ex, cap, ch and lh are for a font, in pixels. https://www.w3.org/TR/css-values-4/#font-relative-lengths
+// What the units ex, cap, ch, ic and lh are for a font, in pixels. https://www.w3.org/TR/css-values-4/#font-relative-lengths
 Letter_Sizes :: struct {
 	high:    f32, // of an x
 	capital: f32, // how high a capital letter is
 	wide:    f32, // of a 0
-	full:    f32, // how wide a sign of East Asia is, for font-size-adjust
+	full:    f32, // how wide a sign of East Asia is
 	line:    f32, // how high a line is that is as the font wants it
 	is_come: bool, // it is a font of the page that is there
 }

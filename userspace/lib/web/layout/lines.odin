@@ -1004,12 +1004,28 @@ reach_grow :: proc "contextless" (line: ^Line, apart: u8, ascent, descent: f32) 
 @(private)
 text_put :: proc "contextless" (l: ^Layout, line: ^Line, own: ^css.Style, frag: ^u32, item: ^Item, from, to: int, wide, ascent, descent, up: f32, apart: u8, s: ^css.Style) {
 	line_grow(line, s, ascent, descent, up, apart)
+	if s.line_factor == css.LINE_NORMAL && css.has_rest(s) && has_others(l, s, item.text[from:to]) { // that fits all fonts in it
+		rest := css.rest_style(s)
+		rest_ascent, rest_descent := l.metrics(l.user_ptr, &rest)
+		line_grow(line, &rest, rest_ascent, rest_descent, up, apart)
+	}
 	marks_grow(l, line, s, item.text[from:to], up + ascent, up - descent, apart)
 	run_put(l, line, own, frag, item, from, to, ascent, descent, up, apart, s, wide)
 	if wide != 0 || !is_all_unseen(item.text[from:to]) {
 		line.blanks = {}
 	}
 	line.filled = true
+}
+
+// Whether there are letters in a text that the font of the page is not for
+@(private = "file")
+has_others :: proc "contextless" (l: ^Layout, s: ^css.Style, text: string) -> bool {
+	for at := 0; at < len(text); {
+		if c := char_next(text, &at); c > ' ' && !css.font_has(l.c, s.own.part, c) {
+			return true
+		}
+	}
+	return false
 }
 
 // Adds a part of a text to the frag that has what is before it, or to a new one.

@@ -899,7 +899,13 @@ out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
 	case .Inherit: out(b, "inherit")
 	case .Initial: out(b, "initial")
 	case .Unset:   out(b, word_names[d.word])
-	case .Word:    out(b, word_names[d.word])
+	case .Word:
+		out(b, word_names[d.word])
+		if d.property == of_word(.Font_Style) && d.word == .Oblique && d.number != LEAN_USUAL {
+			out(b, " ")
+			out_number(b, d.number)
+			out(b, "deg")
+		}
 	case .Current: out(b, "currentcolor")
 	case .Color:
 		if d.span.count > 0 {

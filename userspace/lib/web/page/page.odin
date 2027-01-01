@@ -160,6 +160,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 	c := &p.c
 	c.bytes, c.selectors, c.parts, c.decls = p.sheets[:], p.selectors[:], p.parts[:], p.decls[:]
 	c.is_state, c.has_state, c.letters, c.user_ptr = is_state, has_state, letters, p
+	p.type.sheets = c
 	if sifts {
 		css.sift_open(c, p.names[:])
 	}
@@ -366,11 +367,12 @@ byte_at :: proc "contextless" (p: ^Page, out: int, x: f32) -> int {
 	w := writing_of(&p.type, s)
 	for at := 0; at < len(o.text); {
 		from := at
-		c := layout.char_next(o.text, &at)
-		if layout.is_unseen(c) {
+		c, l := letter_next(&p.type, &w, o.text, &at)
+		wide := int(o.w * 64) if c == '\t' else l.wide
+		if l.count == 0 || from > 0 && layout.hangs(c) { // the place is not between a letter and a sign on it
+			pen += wide
 			continue
 		}
-		wide := int(o.w * 64) if c == '\t' else letter_of(&p.type, &w, c).wide
 		if pen + wide / 2 > want {
 			return from
 		}

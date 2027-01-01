@@ -3,6 +3,7 @@ package css
 
 import "lib:checksum"
 import "lib:encoding/hex"
+import "lib:math"
 import "lib:strings"
 import "lib:web/html"
 
@@ -13,8 +14,8 @@ A local() that comes near one of our fonts is that one. A font from the network 
 near the names behind it, stands for it, with the measures that the page gives it, so that a text keeps its place once the font is
 there. If there is only a local() that we do not have, the name is passed over.
 
-Limits: a rule only knows the names that came before it, and there is one font for all letters of a text. So one that has no small
-letters of Latin does not count.
+Limits: a rule only knows the names that came before it. One that has neither a space nor small letters of Latin does not count, and
+all letters that the one for a text is not for are from what the names behind it come near.
 */
 
 @(private)
@@ -32,8 +33,16 @@ Font_Face :: struct {
 	has_family:  bool, // else its name comes near none of ours, and another one in font-family says which
 	least, most: u16, // how strong it is
 	slant:       Slant,
+	has_slant:   bool, // the page says that, and does not leave it to the font
+	has_leans:   bool, // and it also says an angle
+	leans:       [2]f32, // then how far it can lean, in degrees, from and to
+	ranges:      [RANGES_MOST][2]u32, // the letters that it is for, from and to
+	range_count: int, // 0: all
 	own:         Own_Font,
 }
+
+@(private = "file")
+RANGES_MOST :: 32 // our choice. A font with more of them is taken as if it was for all letters
 
 @(private = "file")
 Slant :: enum u8 {
@@ -48,6 +57,12 @@ Own_Font :: struct {
 	is_same: bool, // ours is what there is under its name
 	has:  bit_set[Own_Measure; u8], // which of these it says
 	size, ascent, descent, gap: f32, // size-adjust or what font-size-adjust makes of it, and the others for a font that is 1 large
+	part:  u8, // the Font_Face, from 1 on, if it is only for some letters, or 0. See font_has
+	rest:  f32, // `size` for all other letters
+	behind: Family, // and the font that those are from
+	has_lean: bool, // it has a say in how far its letters lean
+	lean:  f32, // then that is it, in place of Style.lean
+	weight: u16, // that which it is set to, in place of Style.weight, or 0
 }
 
 Own_Measure :: enum u8 {
@@ -66,6 +81,23 @@ Own_Look :: enum u8 {
 // How large the letters of an element are
 letters_size :: #force_inline proc "contextless" (s: ^Style) -> f32 {
 	return s.size * s.own.size if .Size in s.own.has else s.size
+}
+
+// How strong they are
+letters_weight :: #force_inline proc "contextless" (s: ^Style) -> u16 {
+	return s.own.weight if s.own.weight != 0 else s.weight
+}
+
+// Whether a font of the page is not for all letters, and the others look different
+has_rest :: #force_inline proc "contextless" (s: ^Style) -> bool {
+	return s.own.part != 0 && (.Size in s.own.has || s.own.behind != s.family)
+}
+
+// The looks of those others
+rest_style :: proc "contextless" (s: ^Style) -> (rest: Style) {
+	rest = s^
+	rest.family, rest.size, rest.own = s.own.behind, s.size * s.own.rest, {}
+	return
 }
 
 // The room over and under a line that the font asks for, with letters of that size. What a page asks for is shared by both sides.
@@ -97,9 +129,21 @@ font_face_read :: proc "contextless" (c: ^Sheets, from, to: int) {
 		case html.same(d.name, "font-style"):
 			word := text_of(c, d.first.text)
 			one.slant = .Italic if html.same(word, "italic") else .Oblique if html.same(word, "oblique") else .Normal
+			one.has_slant = !html.same(word, "auto")
+			one.leans, one.has_leans = leans_read(c, d.value)
 		case html.same(d.name, "unicode-range"):
-			if !range_has(text_of(c, d.value), 'a') {
+			if text := text_of(c, d.value); !range_has(text, 'a') && !range_has(text, ' ') { // https://www.w3.org/TR/css-fonts-4/#first-available-font
 				return
+			}
+			one.range_count = 0
+			at := 0
+			for ends in range_next(text_of(c, d.value), &at) {
+				if one.range_count == len(one.ranges) {
+					one.range_count = 0
+					break
+				}
+				one.ranges[one.range_count] = ends
+				one.range_count += 1
 			}
 		case html.same(d.name, "size-adjust"):       measure_read(&one.own, .Size, &one.own.size, &d, false)
 		case html.same(d.name, "ascent-override"):   measure_read(&one.own, .Ascent, &one.own.ascent, &d, is_normal)
@@ -122,8 +166,9 @@ font_face_read :: proc "contextless" (c: ^Sheets, from, to: int) {
 		one.family, one.has_family = family_named(name)
 		one.is_usable, one.own.is_far, one.own.is_same = true, true, is_common(name)
 	}
-	c.font_faces[c.font_face_count] = one
 	c.font_face_count += 1
+	one.own.part = u8(c.font_face_count) if one.range_count > 0 else 0
+	c.font_faces[c.font_face_count - 1] = one
 }
 
 // Whether a name is just that of a font that all systems have, and that ours are there for
@@ -215,19 +260,59 @@ weights_read :: proc "contextless" (c: ^Sheets, value: Span) -> (least, most: u1
 	return min(numbers[0], numbers[1]), max(numbers[0], numbers[1]), count > 0
 }
 
+// The angles behind `oblique`, in degrees: one, or from where to where. https://www.w3.org/TR/css-fonts-4/#font-prop-desc
+@(private = "file")
+leans_read :: proc "contextless" (c: ^Sheets, value: Span) -> (leans: [2]f32, ok: bool) {
+	count := 0
+	r := Reader{c, int(value.at), int(value.at + value.count)}
+	for t := next_solid(&r); t.kind != .End && count < len(leans); t = next_solid(&r) {
+		if turn := angle_unit(text_of(c, t.text)) if t.kind == .Dimension else 0; turn != 0 {
+			leans[count] = clamp(t.number * turn * 180 / math.PI, -90, 90)
+			count += 1
+		}
+	}
+	if count == 1 {
+		leans[1] = leans[0]
+	}
+	return {min(leans[0], leans[1]), max(leans[0], leans[1])}, count > 0
+}
+
+// Whether a font of the page that is only for some letters, Own_Font.part, is for this one
+font_has :: proc "contextless" (c: ^Sheets, part: u8, letter: rune) -> bool {
+	face := &c.font_faces[part - 1]
+	for ends in face.ranges[:face.range_count] {
+		if u32(letter) >= ends[0] && u32(letter) <= ends[1] {
+			return true
+		}
+	}
+	return false
+}
+
 // Whether a list of ranges has a letter. https://www.w3.org/TR/css-fonts-4/#unicode-range-desc
 range_has :: proc "contextless" (value: string, letter: u32) -> bool {
-	for at := 0; at < len(value); {
+	at := 0
+	for ends in range_next(value, &at) {
+		if letter >= ends[0] && letter <= ends[1] {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+range_next :: proc "contextless" (value: string, place: ^int) -> (ends: [2]u32, ok: bool) {
+	for place^ < len(value) {
+		at := place^
 		end := at
 		for end < len(value) && value[end] != ',' {
 			end += 1
 		}
 		part := strings.trim_controls(value[at:end])
-		at = end + 1
+		place^ = end + 1
 		if len(part) < 3 || part[0] != 'U' && part[0] != 'u' || part[1] != '+' {
 			continue
 		}
-		ends: [2]u32
+		ends = {}
 		which := 0
 		for c in transmute([]u8)part[2:] {
 			switch {
@@ -241,11 +326,9 @@ range_has :: proc "contextless" (value: string, letter: u32) -> bool {
 				}
 			}
 		}
-		if letter >= ends[0] && letter <= ends[1] {
-			return true
-		}
+		return ends, true
 	}
-	return false
+	return
 }
 
 // -- Names in font-family --
@@ -303,7 +386,7 @@ is_font_keyword :: proc "contextless" (name: string) -> bool {
 // letters are. Call it once all of that is known.
 @(private)
 own_font_put :: proc "contextless" (c: ^Sheets, s: ^Style) {
-	first := int(s.own.rule)
+	first, behind := int(s.own.rule), s.own.behind
 	s.own = {}
 	if first > 0 && first <= c.font_face_count {
 		best := &c.font_faces[first - 1]
@@ -323,6 +406,10 @@ own_font_put :: proc "contextless" (c: ^Sheets, s: ^Style) {
 			s.own.look = .Alone
 		} else if best.own.is_far && best.least >= STRONG_FROM && has_lighter {
 			s.own.look = .Bold
+		}
+		s.own.rest, s.own.behind = 1, behind
+		if best.own.is_far {
+			axes_put(s, best)
 		}
 	}
 	if s.adjust.is_on {
@@ -439,16 +526,117 @@ adjust_put :: proc "contextless" (c: ^Sheets, s: ^Style) {
 			m = known
 		}
 	}
-	part: f32
-	switch s.adjust.by {
-	case .Ex_Height:  part = m.high / SIZE
-	case .Cap_Height: part = m.capital / SIZE
-	case .Ch_Width:   part = m.wide / SIZE
-	case .Ic_Width, .Ic_Height: part = m.full / SIZE // no font here has a height of its own for those
-	}
+	part := adjust_part(m, s.adjust.by) / SIZE
 	if s.adjust.from_font {
 		s.adjust.from_font, s.adjust.number = false, part
 	}
 	s.own.size = s.adjust.number / part if part > 0 else 1
 	s.own.has += {.Size}
+	if s.own.part != 0 { // these letters are from ours
+		part = adjust_part(c.letters(c.user_ptr, s.own.behind, {}, SIZE) if c.letters != nil else letter_sizes_assumed(SIZE), s.adjust.by) / SIZE
+		s.own.rest = s.adjust.number / part if part > 0 else 1
+	}
+}
+
+// The part of a letter that font-size-adjust goes by
+@(private = "file")
+adjust_part :: proc "contextless" (m: Letter_Sizes, by: Adjust_By) -> f32 {
+	switch by {
+	case .Ex_Height:  return m.high
+	case .Cap_Height: return m.capital
+	case .Ch_Width:   return m.wide
+	case .Ic_Width, .Ic_Height: return m.full // no font here has a height of its own for those
+	}
+	return 0
+}
+
+// -- font-variation-settings: https://www.w3.org/TR/css-fonts-4/#font-variation-settings-def --
+
+// How an element sets the axes of a variable font. None of ours is one, so only those count that say what stands for it.
+Axes :: struct {
+	text:   Span, // all of them, or nothing for `normal`
+	has:    bit_set[Axis; u8],
+	values: [Axis]f32,
+}
+
+Axis :: enum u8 {
+	Weight, // as font-weight
+	Slant, // in degrees to the left
+}
+
+// normal | [ <string> <number> ]#
+@(private)
+axes_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (d: Decl, ok: bool) {
+	if len(pieces) == 1 && pieces[0].d.kind == .Word && pieces[0].d.word == .Normal {
+		return pieces[0].d, true
+	}
+	if len(pieces) == 0 || len(pieces) % 2 != 0 {
+		return
+	}
+	for &piece, i in pieces {
+		if piece.slash || piece.comma != (i > 0 && i % 2 == 0) {
+			return
+		}
+		if i % 2 != 0 {
+			if piece.d.kind != .Number {
+				return
+			}
+			continue
+		}
+		tag := text_of(c, piece.d.span)
+		if piece.d.kind != .Text || piece.d.unit != .Q || len(tag) != 4 { // .Q: a string, see pieces_read
+			return
+		}
+		for char in transmute([]u8)tag {
+			if char < ' ' || char > '~' {
+				return
+			}
+		}
+	}
+	last := pieces[len(pieces) - 1].text
+	return {kind = .Text, span = span(int(pieces[0].text.at), int(last.at + last.count))}, true
+}
+
+@(private)
+axes_of :: proc "contextless" (c: ^Sheets, d: ^Decl, sizes: ^Sizes) -> (a: Axes) {
+	if d.kind != .Text {
+		return
+	}
+	a.text = d.span
+	pieces: [PIECES_MOST]Piece
+	count, ok := pieces_read(c, int(d.span.at), int(d.span.at + d.span.count), sizes, &pieces)
+	for i := 0; ok && i + 1 < count; i += 2 { // the last one of a name counts
+		switch text_of(c, pieces[i].d.span) {
+		case "wght": a.values[.Weight], a.has = pieces[i + 1].d.number, a.has + {.Weight}
+		case "slnt": a.values[.Slant], a.has = pieces[i + 1].d.number, a.has + {.Slant}
+		}
+	}
+	return
+}
+
+/*
+What a font from the network does by itself, for the one that stands for it. An axis counts if the page says from where to where it
+goes, as a font without one ignores what it is set to. One that only leans to the left is not taken for that: such a range has the sign
+that OpenType has, which is the other way around. If the page does not say how the font leans, it can have an axis for that, whose end
+nobody knows before the font is there.
+*/
+@(private = "file")
+axes_put :: proc "contextless" (s: ^Style, face: ^Font_Face) {
+	LEAN_UNKNOWN_MOST :: 10 // our choice: the axis of many fonts ends there
+	if .Weight in s.axes.has && face.least < face.most {
+		s.own.weight = u16(clamp(s.axes.values[.Weight], f32(face.least), f32(face.most)))
+	}
+	style := s.word[.Font_Style]
+	if style == .Italic && s.word[.Synthesis_Style] == .Oblique_Only { // it wants nothing that only leans
+		return
+	}
+	if face.has_leans {
+		lean := s.lean if style == .Oblique else LEAN_USUAL if style == .Italic else 0
+		if .Slant in s.axes.has && face.leans[0] < face.leans[1] && face.leans[1] > 0 {
+			lean = -s.axes.values[.Slant]
+		}
+		s.own.lean, s.own.has_lean = clamp(lean, face.leans[0], face.leans[1]), true
+	} else if !face.has_slant && style == .Oblique && s.lean != LEAN_USUAL && s.word[.Synthesis_Style] != .None {
+		s.own.lean, s.own.has_lean = clamp(s.lean, -LEAN_UNKNOWN_MOST, LEAN_UNKNOWN_MOST), true
+	}
 }

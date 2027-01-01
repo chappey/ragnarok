@@ -796,8 +796,8 @@ row_end :: proc "contextless" (p: ^Page, s: ^css.Style, text: string, from, room
 			return at, at + 1
 		}
 		before := at
-		c := layout.char_next(text, &at)
-		wide += letter_of(&p.type, &w, c).wide
+		c, l := letter_next(&p.type, &w, text, &at)
+		wide += l.wide
 		if wide > room * 64 && before > from {
 			end = space if space > from else before
 			return end, end

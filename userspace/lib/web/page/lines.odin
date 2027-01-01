@@ -189,31 +189,18 @@ holes_find :: proc "contextless" (p: ^Page, w: ^Written, s: ^css.Style, line: cs
 	if by_ink && .Spaces not_in s.skips && (band[0] > w.baseline + int(f.size) || band[1] < w.baseline - 2 * int(f.size)) {
 		return
 	}
-	strong, leans := is_doubled(f, s), is_leaning(s)
+	strong, lean := is_doubled(f, s), lean_of(s)
 	room := min(thick, SKIP_ROOM_MOST)
 	turned := w.o.turned
 	pen := w.pen + (text_wide(t, s, w.o.text) if turned else 0)
-	last := 0 // as in letters_draw
+	last := Letter{} // as in letters_draw
 	for at := 0; at < len(w.o.text); {
-		c := layout.char_next(w.o.text, &at)
-		if layout.is_unseen(c) {
+		c, shown := letter_next(t, &how, w.o.text, &at)
+		if shown.count == 0 {
 			continue
 		}
-		shown := letter_of(t, &how, c)
 		wide := shown.wide
-		place := pen
-		if turned {
-			pen -= wide
-			place = pen
-			if layout.hangs(c) {
-				place += last
-			} else {
-				last = wide
-				shown.char = layout.mirrored(shown.char)
-			}
-		} else {
-			pen += wide
-		}
+		place := letter_place(&shown, &last, &pen, c, turned)
 		if layout.is_space(c) || c == 0x3000 {
 			if .Spaces in s.skips {
 				hole_add(holes, (place + 32) >> 6, (place + wide + 32) >> 6)
@@ -224,9 +211,9 @@ holes_find :: proc "contextless" (p: ^Page, w: ^Written, s: ^css.Style, line: cs
 			continue
 		}
 		for i in 0 ..< shown.count {
-			char := letter_part(&shown, shown.count - 1 - i if turned else i)
+			char := letter_shown(&shown, i, turned)
 			x := (place + 32) >> 6
-			place += shown.gap + char_width(t, shown.face, char)
+			place += shown.apart + char_width(t, shown.face, char)
 			g := glyph_get(t, shown.face, char)
 			if g == nil || g.width == 0 {
 				continue
@@ -234,10 +221,10 @@ holes_find :: proc "contextless" (p: ^Page, w: ^Written, s: ^css.Style, line: cs
 			left, right := max(int), min(int)
 			top := w.baseline + int(g.top)
 			for row in max(band[0] - top, 0) ..< min(band[1] - top, int(g.height)) {
-				lean := (w.baseline - top - row) / 5 if leans else 0
+				moved := (w.baseline - top - row) * lean / LEAN_ONE
 				for cover, column in t.ink[int(g.at) + row * int(g.width):][:g.width] {
 					if cover >= SKIP_INK {
-						left, right = min(left, column + lean), max(right, column + lean + (2 if strong else 1))
+						left, right = min(left, column + moved), max(right, column + moved + (2 if strong else 1))
 					}
 				}
 			}

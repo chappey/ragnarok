@@ -2,6 +2,7 @@ package page
 
 import "lib:draw"
 import "lib:draw/font"
+import "lib:math"
 import "lib:text/unicode"
 import "lib:web/css"
 import "lib:web/layout"
@@ -55,11 +56,12 @@ Type :: struct {
 	ink:         [GLYPH_BYTES]u8,
 	ink_used:    int,
 	scratch:     font.Scratch,
+	sheets:      ^css.Sheets, // for what a page says of its fonts
 }
 
 @(private)
 is_strong :: proc "contextless" (s: ^css.Style) -> bool {
-	return s.weight >= 600
+	return css.letters_weight(s) >= 600
 }
 
 // Whether a font that is not strong is made so
@@ -102,7 +104,7 @@ reach_of :: proc "contextless" (f: ^font.Font, size: i32, said: Reach_Said) -> (
 @(private)
 face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
 	size := css.letters_size(s)
-	strong := s.own.look == .Bold || s.own.look == .Any && s.weight > 500 || s.own.look == .Alone && is_made_strong(s)
+	strong := s.own.look == .Bold || s.own.look == .Any && css.letters_weight(s) > 500 || s.own.look == .Alone && is_made_strong(s)
 	return face_at(t, s.family, face_size(size), strong && s.family in t.has_bold, reach_said(&s.own, size))
 }
 
@@ -153,11 +155,20 @@ is_doubled :: proc "contextless" (f: ^Face, s: ^css.Style) -> bool {
 	return is_strong(s) && !f.strong
 }
 
-// Whether they are made to lean: no font here does by itself. https://www.w3.org/TR/css-fonts-4/#font-synthesis-style
 @(private)
-is_leaning :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
+LEAN_ONE :: 1024
+
+// How far letters are moved to the right for each row above the baseline, in 1/LEAN_ONE of a pixel, as no font here leans by itself.
+// https://www.w3.org/TR/css-fonts-4/#font-synthesis-style
+@(private)
+lean_of :: proc "contextless" (s: ^css.Style) -> int {
+	STEEPEST :: 80 // our choice: of 90 degrees nothing would be left to see
 	style, made := s.word[.Font_Style], s.word[.Synthesis_Style]
-	return style != .Normal && made != .None && (style == .Oblique || made != .Oblique_Only)
+	if !s.own.has_lean && (style == .Normal || made == .None || style == .Italic && made == .Oblique_Only) {
+		return 0
+	}
+	degrees := s.own.lean if s.own.has_lean else s.lean if style == .Oblique else css.LEAN_USUAL
+	return int(math.round(math.tan(clamp(degrees, -STEEPEST, STEEPEST) * math.PI / 180) * LEAN_ONE))
 }
 
 // How much wider a letter is that is drawn twice
@@ -173,6 +184,8 @@ Writing :: struct {
 	face:    ^Face,
 	capital: ^Face, // for those, or nil if there are none
 	caps:    css.Word, // which letters are such ones
+	rest:    ^Face, // for letters that the font of the page is not for, or nil if those look the same
+	part:    u8, // which those are, for css.font_has
 	letter, space, capital_gap: int, // what comes behind each of them
 }
 
@@ -182,9 +195,10 @@ Letter :: struct {
 	face:  ^Face,
 	char:  rune, // what stands for it
 	more:  [2]rune, // and behind that, if it takes several
-	count: int, // of all those
-	gap:   int, // what comes behind each of them
-	wide:  int, // all of it, with that
+	count: int, // of all those. 0: there is nothing to see of it, and it takes no room
+	gap:   int, // what comes behind all of it
+	apart: int, // what comes between those that stand for it
+	wide:  int, // all of it, with both
 }
 
 // One of those that stand for it
@@ -201,20 +215,94 @@ writing_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> (w: Writing) {
 		w.capital = face_at(t, s.family, face_size(css.letters_size(s) * CAPITAL), w.face.strong, w.face.said)
 		w.capital_gap, _ = gaps_of(w.capital, s)
 	}
+	if css.has_rest(s) {
+		w.rest = face_at(t, s.own.behind, face_size(s.size * s.own.rest), w.face.strong && s.own.behind in t.has_bold, {-1, -1})
+		w.part = s.own.part
+	}
 	return
 }
 
+// Reads the next letter of a text, with the signs on it if there is a single character for all of them. `c` is that one.
 @(private)
-letter_of :: #force_inline proc "contextless" (t: ^Type, w: ^Writing, c: rune) -> (l: Letter) {
+letter_next :: #force_inline proc "contextless" (t: ^Type, w: ^Writing, text: string, at: ^int) -> (c: rune, l: Letter) {
+	c = layout.char_next(text, at)
+	if c >= 0x34F && is_ignored(c) {
+		return
+	}
+	if at^ < len(text) && text[at^] >= 0xCC { // U+0300, before which nothing stands on a letter
+		c = signs_join(t, w, c, text, at)
+	}
 	l = {face = w.face, char = c, count = 1, gap = w.space if is_gap(c) else w.letter}
-	if w.capital != nil {
+	if layout.hangs(c) { // the letter that it stands on has what comes behind both
+		l.gap = 0
+	}
+	if w.rest != nil && !css.font_has(t.sheets, w.part, c) {
+		l.face = w.rest
+	} else if w.capital != nil && !layout.hangs(c) {
 		letter_small(w, &l)
 	}
+	l.apart = l.gap if l.count > 1 && !layout.hangs(l.more[0]) else 0
 	l.wide = l.gap + char_width(t, l.face, l.char)
 	for i in 1 ..< l.count {
-		l.wide += l.gap + char_width(t, l.face, letter_part(&l, i))
+		l.wide += l.apart + char_width(t, l.face, letter_part(&l, i))
 	}
 	return
+}
+
+/*
+What stands for a letter and the signs behind it: the character that means the same as all of them, if a font has it. No font here
+says where a sign goes on a letter, so that looks better even if it has the signs. Goes on behind those that it took.
+https://www.w3.org/TR/css-fonts-4/#cluster-matching
+*/
+@(private = "file")
+signs_join :: proc "contextless" (t: ^Type, w: ^Writing, c: rune, text: string, at: ^int) -> (joined: rune) {
+	PARTS_MOST :: 16 // our choice: no character has as many, and what is behind them stays as it is
+	joined = c
+	if c <= ' ' || layout.hangs(c) {
+		return
+	}
+	parts: [PARTS_MOST]u32
+	count := unicode.decompose(parts[:], c, false)
+	for next := at^; next < len(text); {
+		sign := layout.char_next(text, &next)
+		if !layout.hangs(sign) || is_ignored(sign) {
+			return
+		}
+		more := unicode.decompose(parts[count:], sign, false)
+		if count + more > len(parts) {
+			return
+		}
+		for i in count ..< count + more {
+			if parts[i] >> unicode.CLASS_SHIFT != 0 {
+				unicode.mark_place(parts[:], i)
+			}
+		}
+		count += more
+		whole := parts
+		if unicode.compose(whole[:count]) != 1 {
+			continue
+		}
+		one := rune(whole[0] & unicode.CHAR_MASK)
+		own := font_of(t, w.face, w.face.family)
+		if font.glyph_find(own, one) == 0 { // another font only has it if this one cannot show the sign either
+			if _, glyph := glyph_of(t, w.face, one); glyph == 0 || font.glyph_find(own, sign) != 0 {
+				continue
+			}
+		}
+		joined, at^ = one, next
+	}
+	return
+}
+
+// What says something about the characters around it, and is not seen even if a font has a picture for it: Default_Ignorable_Code_Point,
+// but for U+00AD, which lib:web/layout takes out. https://www.unicode.org/Public/UCD/latest/ucd/DerivedCoreProperties.txt
+@(private = "file")
+is_ignored :: proc "contextless" (c: rune) -> bool {
+	switch c {
+	case 0x34F, 0x61C, 0x115F ..= 0x1160, 0x17B4 ..= 0x17B5, 0x180B ..= 0x180F, 0x200B ..= 0x200F, 0x202A ..= 0x202E, 0x2060 ..= 0x206F, 0x3164,
+	     0xFE00 ..= 0xFE0F, 0xFEFF, 0xFFA0, 0xFFF0 ..= 0xFFF8, 0x1BCA0 ..= 0x1BCA3, 0x1D173 ..= 0x1D17A, 0xE0000 ..= 0xE0FFF: return true
+	}
+	return false
 }
 
 // Makes a small capital of a letter that is to be one.
@@ -238,7 +326,8 @@ letter_small :: proc "contextless" (w: ^Writing, l: ^Letter) {
 	}
 }
 
-// The capitals of a letter of Latin that has none of its own, but several of others. https://www.unicode.org/Public/UCD/latest/ucd/SpecialCasing.txt
+// The capitals of a letter that has none of its own, but several of others, or one with signs on it. Those of Greek with an accent in
+// front or an iota below are left out. https://www.unicode.org/Public/UCD/latest/ucd/SpecialCasing.txt
 @(private = "file")
 capitals_of :: proc "contextless" (c: rune) -> [3]rune {
 	switch c {
@@ -249,6 +338,16 @@ capitals_of :: proc "contextless" (c: rune) -> [3]rune {
 	case 0xFB03:         return {'F', 'F', 'I'}
 	case 0xFB04:         return {'F', 'F', 'L'}
 	case 0xFB05, 0xFB06: return {'S', 'T', 0}
+	case 0x149:          return {0x2BC, 'N', 0}
+	case 0x1F0:          return {'J', 0x30C, 0}
+	case 0x1E96:         return {'H', 0x331, 0}
+	case 0x1E97:         return {'T', 0x308, 0}
+	case 0x1E98:         return {'W', 0x30A, 0}
+	case 0x1E99:         return {'Y', 0x30A, 0}
+	case 0x1E9A:         return {'A', 0x2BE, 0}
+	case 0x390:          return {0x399, 0x308, 0x301}
+	case 0x3B0:          return {0x3A5, 0x308, 0x301}
+	case 0x587:          return {0x535, 0x552, 0}
 	}
 	return {}
 }
@@ -330,11 +429,8 @@ text_wide :: proc "contextless" (t: ^Type, s: ^css.Style, text: string) -> (sum:
 	}
 	w := writing_of(t, s)
 	for at := 0; at < len(text); {
-		c := layout.char_next(text, &at)
-		if layout.is_unseen(c) {
-			continue
-		}
-		sum += letter_of(t, &w, c).wide
+		_, l := letter_next(t, &w, text, &at)
+		sum += l.wide
 	}
 	return
 }
@@ -433,35 +529,22 @@ letter_start :: proc "contextless" (text: string) -> (at: int) {
 // Draws from the pen on, or to the left of it. False if all that follows is beyond the right side.
 @(private = "file")
 letters_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, w: ^Writing, x: ^int, y: int, text: string, color: u32, turned: bool) -> bool {
-	strong, leans := is_doubled(w.face, s), is_leaning(s)
+	strong, lean := is_doubled(w.face, s), lean_of(s)
 	pen := x^
 	defer x^ = pen
-	last := 0 // Turned: how wide the letter is that a sign stands on
+	last := Letter{} // that a sign stands on
 	for at := 0; at < len(text); {
-		c := layout.char_next(text, &at)
-		if layout.is_unseen(c) {
+		c, l := letter_next(t, w, text, &at)
+		if l.count == 0 {
 			continue
 		}
-		l := letter_of(t, w, c)
-		place := pen
-		if turned {
-			pen -= l.wide
-			place = pen
-			if layout.hangs(c) { // https://www.unicode.org/reports/tr9/tr9-51.html#L3
-				place += last
-			} else {
-				last = l.wide
-				l.char = layout.mirrored(l.char)
-			}
-		} else {
-			pen += l.wide
-		}
+		place := letter_place(&l, &last, &pen, c, turned)
 		f := l.face
 		c = l.char
 		if (c > ' ' || is_control(c)) && c != 0xA0 && !(c >= 0xE000 && c <= 0xF8FF) { // those are only in fonts of the page
 			for i in 0 ..< l.count {
-				c = letter_part(&l, l.count - 1 - i if turned else i)
-				defer place += l.gap + char_width(t, f, c)
+				c = letter_shown(&l, i, turned)
+				defer place += l.apart + char_width(t, f, c)
 				left := place >> 6
 				if left > to.clip.x + to.clip.w {
 					return false
@@ -470,7 +553,7 @@ letters_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, w
 					continue
 				}
 				if g := glyph_get(t, f, c); g != nil && g.width > 0 {
-					glyph_show(t, to, g, (place + 32) >> 6, y, color, strong, leans)
+					glyph_show(t, to, g, (place + 32) >> 6, y, color, strong, lean)
 					if font.g_drawn != nil { // somebody wants to know what the page shows
 						cell := draw.Rect{left, y - int(f.size), char_width(t, f, c) >> 6, int(f.size) * 5 / 4}
 						ink := draw.Rect{((place + 32) >> 6) + int(g.left), y + int(g.top), int(g.width), int(g.height)}
@@ -483,8 +566,30 @@ letters_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, w
 	return true
 }
 
+// Moves the pen on by a letter, and returns where that is drawn from. `last` is the one that signs behind it stand on.
 @(private)
-glyph_show :: proc "contextless" (t: ^Type, to: draw.Surface, g: ^Glyph, x, y: int, color: u32, strong, leans: bool) {
+letter_place :: proc "contextless" (l, last: ^Letter, pen: ^int, c: rune, turned: bool) -> (place: int) {
+	place = pen^
+	pen^ += -l.wide if turned else l.wide
+	place = pen^ if turned else place
+	if layout.hangs(c) { // https://www.unicode.org/reports/tr9/tr9-51.html#L3
+		place += last.wide - last.gap if turned else -last.gap
+		return
+	}
+	last^ = l^
+	l.char = layout.mirrored(l.char) if turned else l.char
+	return
+}
+
+// Which of those that stand for a letter is drawn as number `i` from the left
+@(private)
+letter_shown :: #force_inline proc "contextless" (l: ^Letter, i: int, turned: bool) -> rune {
+	return letter_part(l, l.count - 1 - i if turned && !layout.hangs(l.more[0]) else i)
+}
+
+// `lean` is as lean_of has it.
+@(private)
+glyph_show :: proc "contextless" (t: ^Type, to: draw.Surface, g: ^Glyph, x, y: int, color: u32, strong: bool, lean: int) {
 	clip := to.clip
 	alpha := color >> 24
 	solid := color & 0xFFFFFF
@@ -493,10 +598,7 @@ glyph_show :: proc "contextless" (t: ^Type, to: draw.Surface, g: ^Glyph, x, y: i
 		if at < clip.y || at >= clip.y + clip.h {
 			continue
 		}
-		left := x + int(g.left)
-		if leans { // a fifth of the height above the baseline
-			left += (y - at) / 5
-		}
+		left := x + int(g.left) + (y - at) * lean / LEAN_ONE
 		cover := t.ink[int(g.at) + row * int(g.width):][:g.width]
 		for i in 0 ..< (2 if strong else 1) {
 			for column in max(clip.x - left - i, 0) ..< min(int(g.width), clip.x + clip.w - left - i) {

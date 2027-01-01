@@ -464,6 +464,11 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	if at < P_COLORS {
 		word := s.word[Words(at - P_WORDS)]
 		put(t, word_names[word] if word != .None_Such else "none")
+		if at == int(of_word(.Font_Style)) && word == .Oblique && s.lean != LEAN_USUAL {
+			put(t, " ")
+			number_put(t, s.lean)
+			put(t, "deg")
+		}
 		return
 	}
 	if at < P_OTHERS {
@@ -516,6 +521,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Font_Ligatures:
 		into: [LIGATURES_BYTES]u8
 		put(t, ligatures_text(s.ligatures, &into))
+	case .Font_Variation: span_put(c, t, s.axes.text, "normal")
 	case .Font_Size_Adjust:
 		if !s.adjust.is_on {
 			put(t, "none")

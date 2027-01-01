@@ -234,6 +234,7 @@ KNOWN := [?]Known {
 	{"font-variant", 0, .Font_Variant},
 	{"font-variant-caps", Property(P_WORDS + int(Words.Font_Caps)), .None},
 	{"font-variant-ligatures", Property(P_OTHERS + int(Others.Font_Ligatures)), .None},
+	{"font-variation-settings", Property(P_OTHERS + int(Others.Font_Variation)), .None},
 	{"font-weight", Property(P_OTHERS + int(Others.Font_Weight)), .None},
 	{"gap", 0, .Gap},
 	{"grid", 0, .Grid},

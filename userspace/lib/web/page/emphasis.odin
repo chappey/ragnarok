@@ -25,13 +25,9 @@ marks_paint :: proc "contextless" (p: ^Page, to: draw.Surface, w: ^Written, by :
 	apart := int(s.length[.Letter_Spacing].px * 64)
 	pen := w.pen + by.x * 64 + (text_wide(t, s, o.text) if o.turned else 0)
 	for at := 0; at < len(o.text); {
-		c := layout.char_next(o.text, &at)
-		if layout.is_unseen(c) {
-			continue
-		}
-		letter := letter_of(t, &how, c)
+		c, letter := letter_next(t, &how, o.text, &at)
 		pen -= letter.wide if o.turned else 0
-		if layout.is_emphasized(c) {
+		if letter.count > 0 && layout.is_emphasized(c) {
 			text_draw(t, to, &like, pen + (letter.wide - apart - wide) / 2, baseline, mark, ink)
 		}
 		pen += letter.wide if !o.turned else 0
