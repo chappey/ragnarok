@@ -124,6 +124,7 @@ Others :: enum u8 {
 	Font_Size, Font_Weight, Font_Family, Line_Height, Flex_Grow, Flex_Shrink, Flex_Line_Count, Order, Opacity, Z_Index, Decoration,
 	Decoration_Color, Decoration_Style, Decoration_Thickness, Underline_Offset,
 	Line_Inset_Start, Line_Inset_End, Skip_Ink, Skip_Spaces, // of the lines at texts: see lib:web/layout/lined.odin and lib:web/page/lines.odin
+	Emphasis_Style, Emphasis_Color, Emphasis_Position, // see emphasis.odin
 	Background_Image, Mask, Content,
 	Grid_Columns, Grid_Rows, Grid_Auto_Columns, Grid_Auto_Rows, Grid_Areas, Column_Start, Column_End, Row_Start, Row_End,
 	Background_Size, Mask_Size, Mask_Position, Mask_Repeat, Fill, Stroke, Stroke_Width,
@@ -265,9 +266,11 @@ Style :: struct {
 	clamps:      bool, // what is behind some line or box in it is not shown. Worked out from the others
 	orphans, widows: u8, // so many lines stay together before and behind a break
 	letter:      u8, // how much further on the style of its ::first-letter is, or 0
+	marker:      u8, // and that of its ::marker, if a sheet has one for it
 	picture:     Span, // all layers of the background, for grounds_of
 	shadowed:    bool,
 	text_shadow: Span, // for text_shadows_of
+	emphasis:    Emphasis,
 	masked:      bool, // the background is only to be seen through a picture, that of Rare.mask
 	content:     Span, // for ::before and ::after, with \" \" around texts, as it stands in the sheet
 	before, after: u32, // the styles of those two, or 0

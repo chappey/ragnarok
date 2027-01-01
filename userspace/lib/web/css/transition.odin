@@ -718,6 +718,7 @@ follows :: proc "contextless" (c: ^Sheets, before, after: ^Style, p: Property) -
 		}
 		#partial switch Others(max(int(p) - P_OTHERS, 0)) {
 		case .Decoration_Color: return s.look.color if s.look.has_color else s.color[.Color], int(p) >= P_OTHERS
+		case .Emphasis_Color: return emphasis_color(s), true
 		case .Outline_Color:
 			o := &rare_of(c, s).outline
 			return s.color[.Color] if o.style == .None || o.style == .None_Such else o.color, true

@@ -18,7 +18,7 @@ Short :: enum u8 {
 	Row_Insets, Row_Insets_Start, Row_Insets_End, Row_Insets_Cap, Row_Insets_Junction,
 	Both_Insets, Both_Insets_Start, Both_Insets_End, Both_Insets_Cap, Both_Insets_Junction,
 	Both_Cap_Start, Both_Cap_End, Both_Junction_Start, Both_Junction_End,
-	Transition, Baseline_Shift,
+	Transition, Baseline_Shift, Text_Emphasis,
 }
 
 @(private)
@@ -389,6 +389,10 @@ KNOWN := [?]Known {
 	{"text-decoration-skip-spaces", Property(P_OTHERS + int(Others.Skip_Spaces)), .None},
 	{"text-decoration-style", Property(P_OTHERS + int(Others.Decoration_Style)), .None},
 	{"text-decoration-thickness", Property(P_OTHERS + int(Others.Decoration_Thickness)), .None},
+	{"text-emphasis", 0, .Text_Emphasis},
+	{"text-emphasis-color", Property(P_OTHERS + int(Others.Emphasis_Color)), .None},
+	{"text-emphasis-position", Property(P_OTHERS + int(Others.Emphasis_Position)), .None},
+	{"text-emphasis-style", Property(P_OTHERS + int(Others.Emphasis_Style)), .None},
 	{"text-indent", Property(Lengths.Text_Indent), .None},
 	{"text-justify", Property(P_WORDS + int(Words.Text_Justify)), .None},
 	{"text-overflow", Property(P_WORDS + int(Words.Text_Overflow)), .None},

@@ -150,6 +150,12 @@ ends_plain :: proc "contextless" (l: ^Layout, frags: []Frag, all, from_right: bo
 	}
 }
 
+// Where a text begins and ends without the spaces at both ends of it
+text_solid :: proc "contextless" (text: string) -> (from, to: int) {
+	from = spacers_end(text)
+	return from, max(spacers_begin(text), from)
+}
+
 // How long the space is at a place in a text, or 0: also one that a line is not broken at
 @(private = "file")
 spacer_at :: proc "contextless" (text: string, at: int) -> (size: int) {

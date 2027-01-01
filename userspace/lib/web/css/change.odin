@@ -604,11 +604,12 @@ style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 	was_shown := old != 0 && from.word[.Display] != .None
 	is_shown := to.word[.Display] != .None
 	size, contains := from.size, rare_of(c, from).contains // copies, as that place gets the new one
-	has_same_parts := old != 0 && (from.before != 0) == (to.before != 0) && (from.after != 0) == (to.after != 0) && (from.letter != 0) == (to.letter != 0)
+	has_same_parts := old != 0 && (from.before != 0) == (to.before != 0) && (from.after != 0) == (to.after != 0) && (from.letter != 0) == (to.letter != 0) && (from.marker != 0) == (to.marker != 0)
 	if has_same_parts {
-		pairs := [4][2]u32 {
+		pairs := [5][2]u32 {
 			{old, made}, {from.before, to.before}, {from.after, to.after},
 			{old + u32(from.letter), made + u32(to.letter)} if to.letter != 0 else {},
+			{old + u32(from.marker), made + u32(to.marker)} if to.marker != 0 else {},
 		}
 		for pair in pairs {
 			if pair[1] != 0 {
@@ -624,9 +625,9 @@ style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 			for pair in pairs {
 				if pair[1] != 0 {
 					other := &c.styles[pair[0]]
-					before, after, letter := other.before, other.after, other.letter
+					before, after, letter, marker := other.before, other.after, other.letter, other.marker
 					other^ = c.styles[pair[1]]
-					other.before, other.after, other.letter = before, after, letter
+					other.before, other.after, other.letter, other.marker = before, after, letter, marker
 				}
 			}
 			if changed == .Colors && c.has_letters { // those that lib:web/layout makes have to be made again
@@ -709,11 +710,12 @@ style_compare :: proc "contextless" (c: ^Sheets, old, new: u32) -> Changed {
 	same(c, &a.picture, &b.picture)
 	same(c, &a.content, &b.content)
 	same(c, &a.text_shadow, &b.text_shadow)
+	same(c, &a.emphasis.text, &b.emphasis.text)
 	if a.quotes != b.quotes && min(a.quotes, b.quotes) > 1 && text_of(c, c.quotes[a.quotes]) == text_of(c, c.quotes[b.quotes]) {
 		b.quotes = a.quotes
 	}
 	is_same := scopes_same(c, a.scope, b.scope)
-	a.before, a.after, a.letter, a.scope = b.before, b.after, b.letter, b.scope
+	a.before, a.after, a.letter, a.marker, a.scope = b.before, b.after, b.letter, b.marker, b.scope
 	if a.rare != 0 && b.rare != 0 {
 		r, s := c.rares[a.rare], c.rares[b.rare]
 		#assert(offset_of(Rare, ratio) % size_of(Span) == 0) // all in front of it are places in a sheet
@@ -755,6 +757,7 @@ style_compare :: proc "contextless" (c: ^Sheets, old, new: u32) -> Changed {
 	}
 	a.color, a.decoration, a.look, a.under, a.lined = b.color, b.decoration, b.look, b.under, b.lined // only painting reads these, and the pointer the next one
 	a.text_shadow, a.transitions = b.text_shadow, b.transitions
+	a.emphasis.color, a.emphasis.has_color = b.emphasis.color, b.emphasis.has_color
 	a.word[.Pointer_Events], a.word[.Scrollbar_Width] = b.word[.Pointer_Events], b.word[.Scrollbar_Width]
 	return .Colors if a == b else .Places
 }

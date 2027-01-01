@@ -279,9 +279,12 @@ Text_Ground :: struct {
 
 // Draws text in the colors of a gradient: first aside as a shape, then through it.
 @(private)
-text_ground_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, pen, baseline: int, text: string, turned: bool) {
+text_ground_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, w: ^Written) {
+	o := w.o
+	s, text, turned, pen, baseline := &p.styles[o.style], o.text, o.turned, w.pen, w.baseline
 	ground := &p.text_ground
-	seen := draw.intersect({r.x - 4, r.y - 4, r.w + 8, r.h + 8}, to.clip)
+	far := 4 + (int(text_reach(p, o)) if s.emphasis.shape != .None else 0)
+	seen := draw.intersect({r.x - 4, r.y - far, r.w + 8, r.h + 2 * far}, to.clip)
 	if seen.w <= 0 || seen.h <= 0 {
 		return
 	}
@@ -298,12 +301,15 @@ text_ground_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rec
 		if has {
 			plain = table_color(p, gradient_at(&p.gradient, r.x + r.w / 2 - ground.rect.x, r.y + r.h / 2 - ground.rect.y))
 		}
-		text_draw(&p.type, to, s, pen, baseline, text, plain if plain >> 24 > 0 else 0xFF_000000, turned)
+		plain = plain if plain >> 24 > 0 else 0xFF_000000
+		text_draw(&p.type, to, s, pen, baseline, text, plain, turned)
+		marks_paint(p, to, w, {}, plain)
 		return
 	}
 	aside := draw.surface(&p.group[0][0], seen.w, seen.w, seen.h)
 	draw.fill(aside, aside.clip, 0)
 	text_draw(&p.type, aside, s, pen - seen.x * 64, baseline - seen.y, text, 0xFF_FFFFFF, turned)
+	marks_paint(p, aside, w, {-seen.x, -seen.y}, 0xFF_FFFFFF)
 	for y in 0 ..< seen.h {
 		for x in 0 ..< seen.w {
 			if part := p.group[0][y * seen.w + x] & 255; part > 0 {
@@ -361,6 +367,7 @@ text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, written: ^
 		if one.blur < 0.5 {
 			text_draw(&p.type, to, s, pen + x * 64, baseline + y, text, color, turned)
 			lines_paint(p, to, written, LINES_ALL, {x, y}, color)
+			marks_paint(p, to, written, {x, y}, color)
 			continue
 		}
 		// https://www.w3.org/TR/filter-effects-1/#feGaussianBlurElement
@@ -384,6 +391,7 @@ text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, written: ^
 		left, top := seen.x - reach, seen.y - reach
 		text_draw(&p.type, aside, s, pen + (x - left) * 64, baseline + y - top, text, 0xFF_FFFFFF, turned)
 		lines_paint(p, aside, written, LINES_ALL, {x - left, y - top}, 0xFF_FFFFFF)
+		marks_paint(p, aside, written, {x - left, y - top}, 0xFF_FFFFFF)
 		cover := p.group[0][:w * h]
 		for &pixel in cover {
 			pixel = (pixel & 255) << 16 // a fraction, so that nothing is lost on the way

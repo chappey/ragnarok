@@ -111,7 +111,7 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 		reach += css.shadow_reach(&p.c, &p.styles[o.style])
 	}
 	s := &p.styles[o.style]
-	if o.kind == .Text {
+	if o.kind == .Text || o.kind == .Marker {
 		reach += text_reach(p, o)
 	}
 	if .Shared in o.ends {
@@ -180,14 +180,22 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 		// https://www.w3.org/TR/css-text-decor-4/#painting-order
 		lines_paint(p, into, &w, {.Underline, .Overline})
 		if color >> 24 == 0 && p.text_ground.is_on && draw.intersect(r, p.text_ground.rect).w > 0 {
-			text_ground_paint(p, into, r, s, pen, baseline, o.text, o.turned)
+			text_ground_paint(p, into, r, &w)
 		} else {
-			text_draw(&p.type, into, s, pen, baseline, o.text, color, o.turned)
+			from, to := 0, len(o.text)
+			if max(o.plain[0], o.plain[1]) > 0 { // what is not there at an end of a line is not shown as missing either
+				from, to = layout.text_solid(o.text)
+				from = from if o.plain[1 if o.turned else 0] > 0 else 0
+				to = to if o.plain[0 if o.turned else 1] > 0 else len(o.text)
+			}
+			left := o.text[to:] if o.turned else o.text[:from]
+			text_draw(&p.type, into, s, pen + text_wide(&p.type, s, left), baseline, o.text[from:to], color, o.turned)
 		}
+		marks_paint(p, into, &w)
 		lines_paint(p, into, &w, {.Through})
 	case .Picture: picture_paint(p, into, r, s, o.node)
 	case .Control: control_paint(p, into, r, s, o.node)
-	case .Marker: marker_paint(p, into, r, s, o, x, area.x)
+	case .Marker: marker_paint(p, into, r, s, o, {x, y}, {area.x, area.y})
 	case .Bars: bars_paint(p, into, r, o.inner)
 	case .Filter: // what it does is done by filter.odin
 		if p.covers {
@@ -688,11 +696,13 @@ has_document :: proc "contextless" (p: ^Page, node: Id) -> bool {
 }
 
 @(private)
-marker_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, o: ^layout.Out, x, corner: int) {
+marker_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, o: ^layout.Out, from, corner: [2]int) {
 	color := s.color[.Color]
 	baseline := r.y + int(o.baseline)
 	if o.text != "" {
-		text_draw(&p.type, to, s, int((o.x - f32(x)) * 64) + corner * 64, baseline, o.text, color)
+		w := Written{o = o, r = r, pen = int((o.x - f32(from.x)) * 64) + corner.x * 64, baseline = baseline, from = from, corner = corner}
+		text_draw(&p.type, to, s, w.pen, baseline, o.text, color)
+		marks_paint(p, to, &w)
 		return
 	}
 	radius := max(int(s.size * 0.18), 2)

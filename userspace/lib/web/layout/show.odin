@@ -677,7 +677,7 @@ frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place
 		out_add(l, {
 			kind = frag.kind, ends = frag.ends, frame = frame, style = frag.style, node = frag.node,
 			x = place.x + frag.x + dx, y = place.y + frag.y + dy, w = frag.w, h = frag.h, baseline = frag.ascent, text = frag.text,
-			turned = frag.kind == .Text && frag.level & 1 == 1, plain = frag.plain, apart_up = frag.apart_up, cut = frag.cut,
+			turned = frag.kind == .Text && frag.level & 1 == 1, plain = frag.plain, apart_up = frag.apart_up, cut = frag.cut, marked = frag.marked,
 			gap_x = place.x + dx if frag.cut != 0 else 0,
 		}, frag.hangs)
 		if frag.kind == .Back {
@@ -1055,34 +1055,42 @@ marker_is_text :: proc "contextless" (s: ^css.Style) -> bool {
 	return s.word[.Display] == .List_Item && s.word[.List_Style_Position] == .Inside && is_disclosure(s.word[.List_Style_Type])
 }
 
+// How the marker of a list item looks: as its ::marker, or as the item if no sheet has one
+@(private)
+marker_style :: proc "contextless" (l: ^Layout, item: u32) -> u32 {
+	return item + u32(l.c.styles[item].marker)
+}
+
 // The number or dot of a list item. https://www.w3.org/TR/css-lists-3/#markers
 @(private)
 marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) {
 	b := &l.boxes[box]
 	s := style(l, box)
-	ascent, descent := l.metrics(l.user_ptr, s)
+	number := marker_style(l, b.style)
+	own := &l.c.styles[number]
+	ascent, descent := l.metrics(l.user_ptr, own)
 	baseline := b.baseline if b.baseline >= 0 else ascent
 	type := s.word[.List_Style_Type]
 	turned := from_right(s) // then it stands at the right
-	out := Out{kind = .Marker, frame = frame, style = b.style, node = b.node, y = y + baseline - ascent, h = ascent + descent, baseline = ascent}
+	out := Out{kind = .Marker, frame = frame, style = number, node = b.node, y = y + baseline - ascent, h = ascent + descent, baseline = ascent}
 	if type != .Disc && type != .Circle && type != .Square {
-		number := item_number(l.d, b.node)
+		value := item_number(l.d, b.node)
 		start := l.text_used
 		count := 0
 		if turned { // as it is seen
 			count = copy(l.texts[start:], " " if is_disclosure(type) else " .")
 		}
-		count += css.number_write(type, number, l.texts[start + count:])
+		count += css.number_write(type, value, l.texts[start + count:])
 		if !turned {
 			count += copy(l.texts[start + count:], " " if is_disclosure(type) else ". ")
 		}
 		l.text_used += count
 		out.text = string(l.texts[start:][:count])
-		out.w = l.measure(l.user_ptr, s, out.text)
+		out.w = l.measure(l.user_ptr, own, out.text)
 		out.x = x - out.w if !turned else x + b.w
 	} else {
-		out.w = s.size * 0.4
-		out.x = x - s.size * 0.9 if !turned else x + b.w + s.size * 0.9 - out.w
+		out.w = own.size * 0.4
+		out.x = x - own.size * 0.9 if !turned else x + b.w + own.size * 0.9 - out.w
 	}
 	if s.word[.List_Style_Position] == .Inside {
 		out.x = x + b.pad[.Left] - out.w - 4 if !turned else x + b.w - b.pad[.Right] + 4 // the text does not make room for it

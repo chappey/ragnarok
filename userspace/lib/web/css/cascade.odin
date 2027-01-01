@@ -211,7 +211,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	n.user = made // it can be the container of its ::before
 	if pseudos - {.None} != {} && c.styles[made].word[.Display] != .None {
 		for pseudo in Pseudo.Before ..= Pseudo.Scroll_Bar {
-			if pseudo not_in pseudos || pseudo == .Scroll_Bar && !has_bars(&c.styles[made]) {
+			if pseudo not_in pseudos || pseudo == .Scroll_Bar && !has_bars(&c.styles[made]) || pseudo == .Marker && c.styles[made].word[.Display] != .List_Item {
 				continue
 			}
 			one := style_add(c, made) or_else 0
@@ -219,6 +219,9 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 				break
 			}
 			declarations_gather(c, 0, matched, pseudo, one, made, id)
+			if pseudo == .Marker {
+				marker_settle(c)
+			}
 			rares, transitions = c.rare_count, c.transitions_count
 			style_finish(c, one, made, 0)
 			if c.between_count > 0 {
@@ -231,6 +234,10 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 				s.word[.Position] = .Static
 				c.has_letters = true
 				c.styles[made].letter = u8(one - made)
+				continue
+			}
+			if pseudo == .Marker {
+				c.styles[made].marker = u8(one - made)
 				continue
 			}
 			if pseudo == .Scroll_Bar {
@@ -252,6 +259,30 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 		}
 	}
 	return made
+}
+
+// Leaves only what a ::marker takes of its declarations: how its text looks. https://www.w3.org/TR/css-lists-3/#marker-properties
+// Our choice: not yet `content`.
+@(private)
+marker_settle :: proc "contextless" (c: ^Sheets) {
+	WORDS :: bit_set[Words; u128] {
+		.Font_Style, .Font_Caps, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
+		.White_Space, .Text_Transform, .Overflow_Wrap, .Word_Break, .Line_Break, .Direction, .Unicode_Bidi,
+	}
+	for &d, at in c.winners {
+		takes := false
+		switch {
+		case at < P_WORDS:  takes = Lengths(at) == .Letter_Spacing || Lengths(at) == .Word_Spacing
+		case at < P_COLORS: takes = Words(at - P_WORDS) in WORDS
+		case at < P_OTHERS: takes = Colors(at - P_COLORS) == .Color
+		case:
+			#partial switch Others(at - P_OTHERS) {
+			case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Font_Ligatures, .Font_Size_Adjust, .Text_Shadow,
+			     .Emphasis_Style, .Emphasis_Color, .Emphasis_Position, .Skip_Ink: takes = true
+			}
+		}
+		d = d if takes else nil
+	}
 }
 
 // Whether a sheet can still say with ::-webkit-scrollbar that there are none. The property goes before it, as in other
@@ -292,6 +323,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
 	s.own = from.own
 	s.quotes, s.under, s.skips, s.root_size, s.text_shadow = from.quotes, from.under, from.skips, from.root_size, from.text_shadow
+	s.emphasis = from.emphasis
 	s.ligatures, s.adjust = from.ligatures, from.adjust
 	s.near = from.near
 	if r := rare_of(c, from); from.rare != 0 && r.contains != .None {
@@ -690,6 +722,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		blockify(s)
 		s.word[.Float] = .None
 	}
+	emphasis_settle(c, s)
 	s.look.color = s.look.color if s.look.has_color else s.color[.Color]
 	s.look.offset, s.look.size = s.under, s.size
 	if s.under == UNDER_AUTO {
@@ -770,7 +803,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 	case at < P_OTHERS: inherited = Colors(at - P_COLORS) == .Color
 	case:
 		#partial switch Others(at - P_OTHERS) {
-		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Skip_Ink, .Skip_Spaces, .Text_Shadow, .Orphans, .Widows, .Font_Ligatures, .Font_Size_Adjust: inherited = true
+		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Skip_Ink, .Skip_Spaces, .Text_Shadow, .Emphasis_Style, .Emphasis_Color, .Emphasis_Position, .Orphans, .Widows, .Font_Ligatures, .Font_Size_Adjust: inherited = true
 		}
 	}
 	if kind == .Unset {
@@ -1072,6 +1105,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Skip_Ink:    s.skips = (s.skips - SKIPS_INK) + (from.skips & SKIPS_INK)
 	case .Skip_Spaces: s.skips = (s.skips & SKIPS_INK) + (from.skips - SKIPS_INK)
 	case .Text_Shadow: s.text_shadow = from.text_shadow
+	case .Emphasis_Style, .Emphasis_Color, .Emphasis_Position: emphasis_copy(s, from, p)
 	case .Font_Ligatures: s.ligatures = from.ligatures
 	case .Font_Size_Adjust: s.adjust = from.adjust
 	case .Background_Image: s.picture = from.picture
@@ -1194,6 +1228,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Skip_Spaces: s.skips = (s.skips & SKIPS_INK) + transmute(bit_set[Line_Skip; u8])u8(d.number)
 	case .Background_Image: s.picture = d.span
 	case .Text_Shadow: s.text_shadow = d.span
+	case .Emphasis_Style, .Emphasis_Color, .Emphasis_Position: emphasis_put(s, p, d)
 	case .Font_Ligatures: s.ligatures = transmute(Ligatures)u8(d.number)
 	case .Font_Size_Adjust: s.adjust = adjust_of(d)
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color: outline_put(c, s, p, d, sizes)

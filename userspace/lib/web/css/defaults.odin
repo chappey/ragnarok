@@ -45,7 +45,7 @@ pre code, pre kbd, pre samp, pre tt { font-size: 1em }
 listing, plaintext, pre, xmp { white-space: pre }
 big { font-size: larger }
 small, sub, sup { font-size: smaller }
-rt, rtc { font-size: 50% }
+rt, rtc { font-size: 50%; text-emphasis: none }
 rtc > rt { font-size: inherit }
 sub { vertical-align: sub }
 sup { vertical-align: super }

@@ -544,14 +544,18 @@ note_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fit: Fit, x: 
 	top, bottom = up + top, up - bottom
 	own_top, own_bottom := f32(-1e9), f32(1e9)
 	frags := l.frags[line.first:l.frag_count]
-	for frag in frags {
+	for &frag in frags {
 		if frag.kind == .Back || frag.apart != apart {
 			continue
 		}
 		if is_part_in(l, frag.part, note) {
-			own_top, own_bottom = max(own_top, frag.y), min(own_bottom, frag.y - frag.h)
-		} else if is_under(l, frag.part, note, true) {
+			over, below := marked_reach(l, &frag)
+			own_top, own_bottom = max(own_top, over), min(own_bottom, below)
+		} else if is_under(l, frag.part, note, false) { // the marks at it stand on the other side of the annotation
 			top, bottom = max(top, frag.y), min(bottom, frag.y - frag.h)
+		} else if is_under(l, frag.part, note, true) {
+			over, below := marked_reach(l, &frag)
+			top, bottom = max(top, over), min(bottom, below)
 		}
 	}
 	if own_top > own_bottom {
@@ -570,6 +574,17 @@ note_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fit: Fit, x: 
 			}
 		}
 		reach_grow(line, apart, own_top + by, -own_bottom - by)
+		for &frag in frags { // https://www.w3.org/TR/css-text-decor-4/#text-emphasis-position-property: marks go around annotations
+			if frag.kind != .Text || frag.apart != apart || !is_under(l, frag.part, note, false) {
+				continue
+			}
+			s := &l.c.styles[frag.style]
+			if s.emphasis.shape == .None || css.emphasis_is_under(s) != (side == .Under) {
+				continue
+			}
+			frag.marked = max(frag.marked, frag.y - frag.h - own_bottom - by if side == .Under else own_top + by - frag.y)
+			marks_grow(l, line, s, frag.text, frag.y + frag.marked, frag.y - frag.h - frag.marked, apart)
+		}
 	}
 	note_shift(l, line, note, fit, x)
 	note_leave(line.pens, fit)

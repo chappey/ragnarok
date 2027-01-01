@@ -1012,6 +1012,12 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	case .Skip_Ink, .Skip_Spaces:
 		skips := skips_read(c, p, pieces) or_return
 		d = {kind = .Number, number = f32(transmute(u8)skips)}
+	case .Emphasis_Style:    d = emphasis_shape_read(c, pieces) or_return
+	case .Emphasis_Position: d = emphasis_sides_read(pieces) or_return
+	case .Emphasis_Color:
+		if len(pieces) != 1 || d.kind != .Color && d.kind != .Current {
+			return false
+		}
 	case .Background_Image:
 		if d.kind == .Word && d.word == .None || d.kind == .Nothing {
 			d = {kind = .Text}
@@ -1555,6 +1561,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Gap:            return p == of_length(.Row_Gap) || p == of_length(.Column_Gap)
 	case .Overflow:       return p == of_word(.Overflow_X) || p == of_word(.Overflow_Y)
 	case .Text_Decoration: return p >= of_other(.Decoration) && p <= of_other(.Decoration_Thickness)
+	case .Text_Emphasis:  return p == of_other(.Emphasis_Style) || p == of_other(.Emphasis_Color)
 	case .Decoration_Inset: return p == of_other(.Line_Inset_Start) || p == of_other(.Line_Inset_End)
 	case .Vertical_Align, .Baseline_Shift: return p == of_word(.Vertical_Align) || p == of_length(.Vertical_Shift)
 	case .Place_Items:    return p == of_word(.Align_Items) || p == of_word(.Justify_Items)
@@ -1672,6 +1679,7 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 	case .Overflow:       return n <= 2 && longhand_read(c, of_word(.Overflow_X), pieces[:1]) && longhand_read(c, of_word(.Overflow_Y), pieces[n - 1:])
 	case .Place_Content:  return n <= 2 && longhand_read(c, of_word(.Align_Content), pieces[:1]) && longhand_read(c, of_word(.Justify_Content), pieces[n - 1:])
 	case .Text_Decoration: return text_decoration_read(c, pieces)
+	case .Text_Emphasis:  return emphasis_read(c, pieces)
 	case .Decoration_Inset: // https://www.w3.org/TR/css-text-decor-4/#text-decoration-inset-property
 		if n == 2 && (pieces[0].d.kind == .Word || pieces[1].d.kind == .Word) { // `auto` is for both
 			return false

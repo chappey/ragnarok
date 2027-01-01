@@ -60,6 +60,11 @@ text_reach :: proc "contextless" (p: ^Page, o: ^layout.Out) -> (reach: f32) {
 			}
 		}
 	}
+	if s.emphasis.shape != .None {
+		like := css.emphasis_style(s)
+		f := face_of(&p.type, &like)
+		reach = max(reach, o.marked + f.ascent + f.descent)
+	}
 	if s.text_shadow.count > 0 {
 		reach += shadows_find(p, s).reach
 	}

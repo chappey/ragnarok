@@ -86,6 +86,7 @@ Pseudo :: enum u8 {
 	Before,
 	After,
 	First_Letter,
+	Marker, // of a list item
 	Scroll_Bar, // ::-webkit-scrollbar, only for whether there is one
 	Other, // one that is not drawn here
 }
@@ -450,6 +451,10 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 			return
 		}
 		s.specificity += 1
+		if html.same(name, "marker") {
+			s.pseudo = .Marker if s.pseudo == .None else .Other // our choice: the marker of a ::before is not known here
+			return {}, true
+		}
 		s.pseudo = .Before if is_before else .After if is_after else .First_Letter if html.same(name, "first-letter") else .Scroll_Bar if html.same(name, "-webkit-scrollbar") else .Other
 		return {}, true
 	}

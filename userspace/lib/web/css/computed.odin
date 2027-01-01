@@ -121,6 +121,17 @@ color_put :: proc "contextless" (t: ^Text, color: u32) {
 	put(t, ")")
 }
 
+// https://drafts.csswg.org/cssom/#serialize-a-string
+@(private = "file")
+string_put :: proc "contextless" (t: ^Text, text: string) {
+	put(t, "\"")
+	for i in 0 ..< len(text) {
+		put(t, "\\" if text[i] == '"' || text[i] == '\\' else "")
+		put(t, text[i:][:1])
+	}
+	put(t, "\"")
+}
+
 @(private = "file")
 span_put :: proc "contextless" (c: ^Sheets, t: ^Text, s: Span, other: string) {
 	text := strings.trim(text_of(c, s))
@@ -338,6 +349,10 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 	case .Intrinsic_Size: pair_put(c, s, &t, P_OTHERS + int(Others.Intrinsic_Width), P_OTHERS + int(Others.Intrinsic_Height))
 	case .Decoration_Inset: pair_put(c, s, &t, P_OTHERS + int(Others.Line_Inset_Start), P_OTHERS + int(Others.Line_Inset_End))
 	case .Text_Decoration: property_put(c, s, &t, Property(P_OTHERS + int(Others.Decoration)), w, h)
+	case .Text_Emphasis:
+		property_put(c, s, &t, of_other(.Emphasis_Style), w, h)
+		put(&t, " ")
+		property_put(c, s, &t, of_other(.Emphasis_Color), w, h)
 	case .Font_Variant:
 		caps := s.word[.Font_Caps]
 		if s.ligatures == LIGATURES_NONE && caps != .Normal { // there is no way to say that
@@ -612,15 +627,20 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		switch s.dots {
 		case .None:  put(t, "no-ellipsis")
 		case .Three: put(t, "ellipsis")
-		case .Text: // https://drafts.csswg.org/cssom/#serialize-a-string
-			put(t, "\"")
-			text := text_of(c, rare.block_ellipsis)
-			for i in 0 ..< len(text) {
-				put(t, "\\" if text[i] == '"' || text[i] == '\\' else "")
-				put(t, text[i:][:1])
-			}
-			put(t, "\"")
+		case .Text:  string_put(t, text_of(c, rare.block_ellipsis))
 		}
+	case .Emphasis_Style:
+		if s.emphasis.shape == .Text {
+			string_put(t, text_of(c, s.emphasis.text))
+			break
+		}
+		open, shape := emphasis_names(s)
+		put(t, open)
+		put(t, shape)
+	case .Emphasis_Color: color_put(t, emphasis_color(s))
+	case .Emphasis_Position:
+		put(t, "auto" if .Auto in s.emphasis.sides else "under" if .Under in s.emphasis.sides else "over")
+		put(t, " left" if .Left in s.emphasis.sides else "")
 	case .Continue:
 		names := [Continue]string{.Normal = "normal", .Discard = "discard", .Collapse = "collapse", .Legacy = "-webkit-legacy"}
 		put(t, names[s.continues])

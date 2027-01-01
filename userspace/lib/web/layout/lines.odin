@@ -1004,6 +1004,7 @@ reach_grow :: proc "contextless" (line: ^Line, apart: u8, ascent, descent: f32) 
 @(private)
 text_put :: proc "contextless" (l: ^Layout, line: ^Line, own: ^css.Style, frag: ^u32, item: ^Item, from, to: int, wide, ascent, descent, up: f32, apart: u8, s: ^css.Style) {
 	line_grow(line, s, ascent, descent, up, apart)
+	marks_grow(l, line, s, item.text[from:to], up + ascent, up - descent, apart)
 	run_put(l, line, own, frag, item, from, to, ascent, descent, up, apart, s, wide)
 	if wide != 0 || !is_all_unseen(item.text[from:to]) {
 		line.blanks = {}

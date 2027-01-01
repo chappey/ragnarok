@@ -25,7 +25,8 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 		mark: [8]u8
 		count := css.number_write(s.word[.List_Style_Type], 0, mark[:])
 		count += copy(mark[count:], " ")
-		text_add(l, &b, top, string(mark[:count]), s, l.boxes[box].style)
+		number := marker_style(l, l.boxes[box].style)
+		text_add(l, &b, top, string(mark[:count]), &l.c.styles[number], number)
 	}
 	own := u32(0)
 	if kind := l.boxes[box].kind; s.letter != 0 && (kind == .Block || kind == .Cell || kind == .Caption) {
@@ -100,7 +101,8 @@ marker_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 		count += copy(text[count:], ".")
 	}
 	box.marked = true
-	text_add(l, b, id, string(text[:count]), s, box.style)
+	number := marker_style(l, box.style)
+	text_add(l, b, id, string(text[:count]), &l.c.styles[number], number)
 	lines_close(l, b)
 }
 

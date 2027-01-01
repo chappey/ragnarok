@@ -166,6 +166,7 @@ Frag :: struct {
 	plain: [2]f32, // as those three of its Out
 	apart_up: f32,
 	cut:   u16,
+	marked: f32, // as that of its Out
 	text:  string,
 }
 
@@ -209,6 +210,7 @@ Out :: struct {
 	gap_h:    f32,
 	plain:    [2]f32, // Text: how much of it, at the left and at the right, is spaces at an end of the line, which no line is drawn at
 	apart_up: f32, // Text: how far the baseline that css.Style.risen is from is above that of the line, if it is part
+	marked:   f32, // Text: how far the marks at its letters are away from it, because of annotations between both
 	cut:      u16, // Text: the first one for its line in Layout.cuts, or 0. Their x is from `gap_x` then
 	text:     string,
 }
