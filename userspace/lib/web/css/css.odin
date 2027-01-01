@@ -18,7 +18,7 @@ Transforms 1, in the plane         https://www.w3.org/TR/css-transforms-1/
 Sizing 4, for aspect-ratio and contain-intrinsic-size  https://www.w3.org/TR/css-sizing-4/
 Containment 3, for @container, of August 2022 https://www.w3.org/TR/css-contain-3/
 Lists and Counters 3, of November 2020        https://www.w3.org/TR/css-lists-3/
-Counter Styles 3, without @counter-style and symbols()   https://www.w3.org/TR/css-counter-styles-3/
+Counter Styles 3, for counter() and counters(), without @counter-style and symbols()   https://www.w3.org/TR/css-counter-styles-3/
 Animations 1, of March 2023        https://www.w3.org/TR/css-animations-1/
 Anchor Positioning 1, without position-area and @position-try   https://drafts.csswg.org/css-anchor-position-1/
 Multi-column Layout 1, Fragmentation 3        https://www.w3.org/TR/css-multicol-1/ https://www.w3.org/TR/css-break-3/
@@ -260,7 +260,6 @@ Style :: struct {
 	order, z:    i16,
 	z_auto:      bool,
 	quotes:      u8, // its place in Sheets.quotes, or 0
-	list_mark:   Span, // the name for Word.Counter_Style, or the text for Word.Counter_Text, of list-style-type
 	max_lines:   u8, // for `clamps`: the lines that it shows, or 0 if only its height says so
 	max_auto:    bool, // both do
 	dots:        Dots, // at the end of the last of those

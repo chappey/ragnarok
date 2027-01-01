@@ -655,7 +655,7 @@ property_note :: proc "contextless" (c: ^Sheets, id: Id, pseudo: int, before, af
 	if len(names) == 0 && !logged && after.zoom == before.zoom {
 		switch {
 		case at < P_WORDS:  if before.length[Lengths(at)] == after.length[Lengths(at)] && p != of_length(.Vertical_Shift) && p != of_length(.Spacing_X) {return}
-		case at < P_COLORS: if before.word[Words(at - P_WORDS)] == after.word[Words(at - P_WORDS)] && (p != of_word(.List_Style_Type) || before.list_mark == after.list_mark) {return}
+		case at < P_COLORS: if before.word[Words(at - P_WORDS)] == after.word[Words(at - P_WORDS)] {return}
 		case at < P_OTHERS: if before.color[Colors(at - P_COLORS)] == after.color[Colors(at - P_COLORS)] {return}
 		}
 	}

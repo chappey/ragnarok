@@ -23,7 +23,8 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 	l.letter = 0
 	if marker_is_text(s) {
 		mark: [8]u8
-		count := css.marker_write(l.c, s, 0, mark[:])
+		count := css.number_write(s.word[.List_Style_Type], 0, mark[:])
+		count += copy(mark[count:], " ")
 		number := marker_style(l, l.boxes[box].style)
 		text_add(l, &b, top, string(mark[:count]), &l.c.styles[number], number)
 	}
@@ -94,10 +95,10 @@ marker_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 	if box.kind != .Block || box.node == 0 || s.word[.Display] != .List_Item || s.word[.List_Style_Position] != .Inside || type == .None {
 		return
 	}
-	text: [css.MARKER_MOST]u8
-	count := css.marker_write(l.c, s, item_number(l.d, id), text[:])
-	for count > 0 && text[count - 1] == ' ' { // nothing follows it
-		count -= 1
+	text: [64]u8
+	count := css.number_write(type, item_number(l.d, id), text[:])
+	if type != .Disc && type != .Circle && type != .Square {
+		count += copy(text[count:], ".")
 	}
 	box.marked = true
 	number := marker_style(l, box.style)

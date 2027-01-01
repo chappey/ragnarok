@@ -709,7 +709,6 @@ style_compare :: proc "contextless" (c: ^Sheets, old, new: u32) -> Changed {
 	}
 	same(c, &a.picture, &b.picture)
 	same(c, &a.content, &b.content)
-	same(c, &a.list_mark, &b.list_mark)
 	same(c, &a.text_shadow, &b.text_shadow)
 	same(c, &a.emphasis.text, &b.emphasis.text)
 	if a.quotes != b.quotes && min(a.quotes, b.quotes) > 1 && text_of(c, c.quotes[a.quotes]) == text_of(c, c.quotes[b.quotes]) {

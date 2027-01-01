@@ -1074,14 +1074,24 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 	turned := from_right(s) // then it stands at the right
 	out := Out{kind = .Marker, frame = frame, style = number, node = b.node, y = y + baseline - ascent, h = ascent + descent, baseline = ascent}
 	if type != .Disc && type != .Circle && type != .Square {
-		text: [css.MARKER_MOST]u8
-		count := css.marker_write(l.c, s, item_number(l.d, b.node), text[:])
-		if count == 0 { // list-style-type: ""
-			return
-		}
+		value := item_number(l.d, b.node)
 		start := l.text_used
-		l.text_used += text_order(string(text[:count]), turned, l.texts[start:])
-		out.text = string(l.texts[start:l.text_used])
+		count := 0
+		if turned { // as it is seen
+			count = copy(l.texts[start:], " " if is_disclosure(type) else " .")
+		}
+		digits := l.texts[start + count:]
+		written := css.number_write(type, value, digits)
+		if turned && written > 1 && digits[0] == '-' { // the minus belongs to no direction of its own, so it goes as the list does
+			copy(digits, digits[1:written])
+			digits[written - 1] = '-'
+		}
+		count += written
+		if !turned {
+			count += copy(l.texts[start + count:], " " if is_disclosure(type) else ". ")
+		}
+		l.text_used += count
+		out.text = string(l.texts[start:][:count])
 		out.w = l.measure(l.user_ptr, own, out.text)
 		out.x = x - out.w if !turned else x + b.w
 	} else {

@@ -681,18 +681,6 @@ lanes_direction_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (wor
 	return word, true
 }
 
-// <counter-style> | <string> | none: https://www.w3.org/TR/css-lists-3/#propdef-list-style-type
-@(private)
-list_type_read :: proc "contextless" (c: ^Sheets, piece: Piece) -> (d: Decl, ok: bool) {
-	switch {
-	case piece.d.kind == .Text && piece.d.unit == .Q: return {kind = .Word, word = .Counter_Text, span = piece.d.span}, true
-	case piece.d.kind != .Word: return
-	case word_fits(.List_Style_Type, piece.d.word): return {kind = .Word, word = piece.d.word}, true
-	case counter_style_find(text_of(c, piece.name)) != nil: return {kind = .Word, word = .Counter_Style, span = piece.name}, true
-	}
-	return
-}
-
 @(private)
 longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []Piece) -> bool {
 	if len(pieces) == 0 {
@@ -749,10 +737,6 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 		return false
 	}
 	d := pieces[0].d
-	if property == of_word(.List_Style_Type) {
-		put(c, property, list_type_read(c, pieces[0]) or_return)
-		return true
-	}
 	if property == of_word(.Display) && d.kind == .Nothing && html.same(text_of(c, pieces[0].name), "layout") {
 		r := Reader{c, int(pieces[0].name.at + pieces[0].name.count) + 1, c.used} // behind its (
 		if next_solid(&r).kind != .Ident || next_solid(&r).kind != .Close {
@@ -1759,18 +1743,16 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 	case .Font_Variant: return variant_read(c, pieces)
 	case .Font_Synthesis: return synthesis_read(c, pieces)
 	case .List_Style: // https://www.w3.org/TR/css-lists-3/#list-style-property
-		type, position := Decl{kind = .Word, word = .Disc}, Word.Outside
+		type, position := Word.Disc, Word.Outside
 		for piece in pieces {
-			if piece.d.kind == .Text && piece.d.unit != .Q { // a picture
-				continue
+			switch {
+			case piece.d.kind == .Text:
+			case word_fits(.List_Style_Type, piece.d.word): type = piece.d.word
+			case word_fits(.List_Style_Position, piece.d.word): position = piece.d.word
+			case: return false
 			}
-			if word_fits(.List_Style_Position, piece.d.word) {
-				position = piece.d.word
-				continue
-			}
-			type = list_type_read(c, piece) or_return
 		}
-		put(c, of_word(.List_Style_Type), type)
+		put(c, of_word(.List_Style_Type), {kind = .Word, word = type})
 		put(c, of_word(.List_Style_Position), {kind = .Word, word = position})
 	case .Flex_Flow:
 		direction, wrap := Word.Row, Word.Nowrap

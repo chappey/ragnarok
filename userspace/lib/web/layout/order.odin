@@ -1,6 +1,5 @@
 package layout
 
-import "lib:text/utf8"
 import "lib:web/css"
 
 /*
@@ -130,73 +129,6 @@ bidi_make :: proc "contextless" (l: ^Layout, box: u32) {
 		levels_write(l, units[first:count], from, &to, base)
 		from = to
 	}
-}
-
-// Writes a short text that is no part of a Lines in the order that it is seen in from left to right, and with the signs that
-// it has in that one. One of more than ORDER_MOST letters stays as it is.
-@(private)
-text_order :: proc "contextless" (text: string, turned: bool, into: []u8) -> (count: int) {
-	ORDER_MOST :: 128 // our choice
-	units: [ORDER_MOST]Unit
-	starts: [ORDER_MOST + 1]u8
-	#assert(css.MARKER_MOST <= 256)
-	n := 0
-	for at := 0; at < len(text); n += 1 {
-		if n == ORDER_MOST || len(text) > css.MARKER_MOST {
-			return copy(into, text)
-		}
-		starts[n] = u8(at)
-		units[n] = unit_of(char_next(text, &at))
-	}
-	if !turned && !can_turn(text) {
-		return copy(into, text)
-	}
-	bidi_resolve(units[:n], 1 if turned else 0)
-	order: [ORDER_MOST]u8
-	high := u8(0)
-	for i in 0 ..< n {
-		order[i] = u8(i)
-		high = max(high, units[i].level)
-	}
-	for level := high; level > 0; level -= 1 { // L2
-		for from := 0; from < n; from += 1 {
-			to := from
-			for to < n && units[order[to]].level >= level {
-				to += 1
-			}
-			for i, j := from, to - 1; i < j; i, j = i + 1, j - 1 {
-				order[i], order[j] = order[j], order[i]
-			}
-			from = max(from, to)
-		}
-	}
-	put :: proc "contextless" (text: string, at: int, turned: bool, into: []u8, count: ^int) {
-		at := at
-		c := char_next(text, &at)
-		bytes, size := utf8.encode_rune(mirrored(c) if turned else c)
-		if count^ + size <= len(into) {
-			count^ += copy(into[count^:], bytes[:size])
-		}
-	}
-	for i := 0; i < n; i += 1 {
-		at := order[i]
-		is_turned := units[at].level % 2 == 1
-		last := i
-		for is_turned && last + 1 < n && hangs_at(text, int(starts[order[last]])) && units[order[last + 1]].level == units[at].level {
-			last += 1
-		}
-		for j := last; j >= i; j -= 1 { // what stands on a letter is behind it also there (L3)
-			put(text, int(starts[order[j]]), is_turned, into, &count)
-		}
-		i = last
-	}
-	return
-}
-
-@(private = "file")
-hangs_at :: proc "contextless" (text: string, at: int) -> bool {
-	at := at
-	return hangs(char_next(text, &at))
 }
 
 // Reads the next paragraph, which ends at a forced break. `first` is where its own units begin: before them are the signs

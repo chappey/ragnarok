@@ -4,7 +4,7 @@ package css
 import "lib:web/html"
 
 // Counters. https://www.w3.org/TR/css-lists-3/#auto-numbering
-// Left out: reversed(), @counter-style and symbols().
+// Left out: reversed(), @counter-style, symbols(), and the styles of counter_styles.odin in list-style-type.
 
 COUNTERS_MOST :: 128 // our choice: at one place of a page
 
@@ -224,7 +224,6 @@ Counter_Style :: struct {
 	system:    Counter_System,
 	from_zero: bool, // Fixed: the first symbol is for 0 instead of 1
 	symbols:   string, // with a space between two. Additive: each behind its weight, the largest one first
-	prefix, suffix: string, // around it in a marker
 	negative:  string, // in front of a number below 0, or "" for a minus
 	range:     [2]i32, // the first and the last number that it has, or {} for all that its system can write
 	fallback:  string, // the style for all others, or "" for decimal
@@ -374,36 +373,8 @@ symbols_write :: proc "contextless" (t: ^Number_Text, style: ^Counter_Style, num
 	return true
 }
 
-MARKER_MOST :: 256 // our choice: bytes of a marker
-
-// The text of the marker of a list item, with what stands around the number.
-// https://www.w3.org/TR/css-lists-3/#content-property and https://www.w3.org/TR/css-counter-styles-3/#counter-style-suffix
-marker_write :: proc "contextless" (c: ^Sheets, s: ^Style, number: int, into: []u8) -> (count: int) {
-	suffix := ". "
-	#partial switch type := s.word[.List_Style_Type]; type {
-	case .None: return 0
-	case .Counter_Text: return copy(into, text_of(c, s.list_mark))
-	case .Counter_Style:
-		style := counter_style_find(text_of(c, s.list_mark))
-		if style == nil {
-			return 0
-		}
-		count = copy(into, style.prefix)
-		count += styled_write(style, number, into[count:])
-		suffix = style.suffix
-	case:
-		if type == .Disc || type == .Circle || type == .Square || type == .Disclosure_Closed || type == .Disclosure_Open {
-			suffix = " "
-		}
-		count = number_write(type, number, into)
-	}
-	count += copy(into[count:], suffix)
-	return
-}
-
 // Writes a number as lists have it. Those that a style has no letters for are written with digits.
 // https://www.w3.org/TR/css-counter-styles-3/#predefined-counters
-@(private)
 number_write :: proc "contextless" (type: Word, number: int, into: []u8) -> int {
 	text: [40]u8
 	at := len(text)

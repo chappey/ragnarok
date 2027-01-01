@@ -323,7 +323,6 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
 	s.own = from.own
 	s.quotes, s.under, s.skips, s.root_size, s.text_shadow = from.quotes, from.under, from.skips, from.root_size, from.text_shadow
-	s.list_mark = from.list_mark
 	s.emphasis = from.emphasis
 	s.ligatures, s.adjust = from.ligatures, from.adjust
 	s.near = from.near
@@ -815,11 +814,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 		by := s.zoom / source.zoom // so much larger is all of it here
 		switch {
 		case at < P_WORDS:  s.length[Lengths(at)] = len_grown(source.length[Lengths(at)], by)
-		case at < P_COLORS:
-			s.word[Words(at - P_WORDS)] = source.word[Words(at - P_WORDS)]
-			if Words(at - P_WORDS) == .List_Style_Type {
-				s.list_mark = source.list_mark
-			}
+		case at < P_COLORS: s.word[Words(at - P_WORDS)] = source.word[Words(at - P_WORDS)]
 		case at < P_OTHERS: s.color[Colors(at - P_COLORS)] = source.color[Colors(at - P_COLORS)]
 		case: other_copy(c, s, source, Others(at - P_OTHERS), by)
 		}
@@ -849,11 +844,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 			case .Fit_Content: l.kind = .Fit_To
 			}
 		}
-	case at < P_COLORS:
-		s.word[Words(at - P_WORDS)] = d.word
-		if Words(at - P_WORDS) == .List_Style_Type {
-			s.list_mark = d.span if d.word == .Counter_Style || d.word == .Counter_Text else {}
-		}
+	case at < P_COLORS: s.word[Words(at - P_WORDS)] = d.word
 	case at < P_OTHERS:
 		color := Colors(at - P_COLORS)
 		s.color[color] = d.color if d.kind == .Color else (from if color == .Color else s).color[.Color]
