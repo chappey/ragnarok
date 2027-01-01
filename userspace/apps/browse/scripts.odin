@@ -430,6 +430,11 @@ scripts_sheet_give :: proc "contextless" (node: html.Id, number: int) -> bool {
 	return g_scripts.dom != nil && dom.sheet_give(g_scripts.dom, node, number)
 }
 
+// Whether lib:web/dom fetches and gives the sheet of a <link> itself. Without scripts it counts by its `href`, if it has one.
+scripts_sheet_is_module :: proc "contextless" (node: html.Id) -> bool {
+	return g_scripts.dom != nil && dom.sheet_is_module(g_scripts.dom, node)
+}
+
 scripts_sheets_give :: proc "contextless" () {
 	if g_scripts.dom != nil {
 		dom.adopted_give(g_scripts.dom)
@@ -482,7 +487,7 @@ trees_link :: proc "contextless" (d: ^html.Document) -> bool {
 			known := false
 			href, _ := html.attr(d, html.Id(id), "href")
 			address: Address
-			if !address_from(&address, href) {
+			if scripts_sheet_is_module(html.Id(id)) || !address_from(&address, href) {
 				continue
 			}
 			h := address_hash(address_text(&address))

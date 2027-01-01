@@ -71,7 +71,7 @@ sheets_find :: proc "contextless" () {
 		if n.tag == .Link {
 			rel, _ := html.attr(d, id, "rel")
 			href, there := html.attr(d, id, "href")
-			if !there || !word_in(rel, "stylesheet") || word_in(rel, "alternate") {
+			if !there || !word_in(rel, "stylesheet") || word_in(rel, "alternate") || scripts_sheet_is_module(id) {
 				continue
 			}
 			address: Address

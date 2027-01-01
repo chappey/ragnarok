@@ -49,6 +49,7 @@ Page :: struct {
 	has_flaw:   proc "contextless" (user_ptr: rawptr, id: Id) -> bool, // whether a script says that something is wrong with what it holds
 	defined_user_ptr: rawptr, // for all three
 	trees:    Trees, // for the program to set after `load`
+	style_rounds: u32, // how often all sheets were given anew
 	tops:     [TOPS_MOST]html.Ref, // the top layer: what a script shows above all else, the last one in front
 	top_count: int,
 	user_ptr: rawptr,
@@ -199,6 +200,7 @@ read_on :: proc "contextless" (p: ^Page) -> Id {
 
 // The sheets of the page follow, with css.sheet_add, and then `lay`.
 style_begin :: proc "contextless" (p: ^Page, width, height: int, zoom := f32(1)) {
+	p.style_rounds += 1
 	css.begin(&p.c, &p.d, f32(width), f32(height), zoom)
 	p.l.width, p.l.height = f32(width), f32(height)
 }

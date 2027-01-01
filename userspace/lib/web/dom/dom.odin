@@ -323,6 +323,10 @@ Dom :: struct {
 	sheet_list: Value, // the sheets of elements that scripts have asked for, or UNDEFINED. See sheet.odin
 	adopted:   Value, // `document.adoptedStyleSheets`, or UNDEFINED
 	sheet_serial: i32,
+	sheet_links: [SHEET_LINKS_MOST]Sheet_Link, // those whose sheet is a module. See sheet_link.odin
+	sheet_link_count: int, // places that were used
+	sheet_link_at: Id, // up to where their sheets were given, or 0 for all of them,
+	sheet_link_round: u32, // in that Page.style_rounds
 	// Shadow trees, see shadow.odin
 	adoptions: Value, // a list with one of sheets for each tree that a script gave some, or UNDEFINED
 	adoptions_most: int, // when it is time to look for those of trees that are gone
@@ -438,6 +442,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	intrinsics.mem_zero(&d.kin, size_of(d.kin))
 	intrinsics.mem_zero(&d.timers, size_of(d.timers))
 	d.sheet_serial = 0
+	sheet_links_open(d)
 	shadows_open(d)
 	d.live_count, d.selection = 0, nil
 	editing_open(d)

@@ -326,6 +326,7 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id, notes := true) {
 			if d.frame_count > 0 && !d.frames_due {
 				d.frames_due = load_of(d, id).has_frame
 			}
+			sheet_link_note(d, id)
 		}
 		if d.has_groups {
 			details_placed(d, id)

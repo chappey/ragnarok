@@ -94,6 +94,9 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 			sheet_forget(d, id)
 		}
 	}
+	if tag == .Link && (name == "import" || name == "rel" || name == "href" || name == "disabled") {
+		sheet_link_note(d, id)
+	}
 	if len(name) > 2 && name[:2] == "on" {
 		handler_forget(d, id, name[2:])
 	}

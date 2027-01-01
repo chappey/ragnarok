@@ -39,6 +39,7 @@ Module_State :: enum u8 {
 Module :: struct {
 	hash:       u64, // of its address, which is in Dom.module_names. That of a script in the page is empty
 	id:         js.Module_Id,
+	sheet:      ^js.Host, // of one that is .Css and .Read, or nil
 	error:      u32, // a slot of js.vm_retain, or 0
 	link:       u16, // the first one that it asks for,
 	link_count: u16,
@@ -92,6 +93,7 @@ script_kind :: proc "contextless" (d: ^Dom, id: Id) -> Script_Kind {
 @(private)
 modules_open :: proc "contextless" (d: ^Dom) {
 	d.module_count, d.link_count, d.module_stamp, d.roots, d.waits_for_text = 1, 0, 0, {}, false
+	d.modules[0] = {}
 	d.module_names, d.imports, d.import_map, d.nonces = js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED
 }
 
@@ -101,6 +103,11 @@ modules_mark :: proc "contextless" (d: ^Dom) {
 	js.vm_mark(&d.vm, d.imports)
 	js.vm_mark(&d.vm, d.import_map)
 	js.vm_mark(&d.vm, d.nonces)
+	for m in d.modules[:d.module_count] {
+		if m.sheet != nil {
+			js.vm_mark(&d.vm, js.object_value(m.sheet))
+		}
+	}
 }
 
 @(private)
@@ -430,6 +437,9 @@ module_take :: proc "contextless" (d: ^Dom, at: int, text, base: string) {
 		id, error := js.vm_module_value(vm, v, g.base)
 		(error == .None) or_return
 		m.id, m.state = id, .Read
+		if m.type == .Css {
+			m.sheet, _ = js.as_host(v)
+		}
 		return true
 	}
 	given := Given{at, text, base}
@@ -788,8 +798,9 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 			did = true
 		}
 		if d.ended != .None {
-			break
+			return
 		}
 	}
+	did |= sheet_links_step(d)
 	return
 }

@@ -199,12 +199,13 @@ style_changed :: proc "contextless" (d: ^Dom, id: Id) {
 	style_tell_later(d, id)
 }
 
-// Each <style> in `top` is in the page now.
+// Each <style> and <link> in `top` is in the page now.
 @(private)
 styles_placed :: proc "contextless" (d: ^Dom, top: Id) {
 	for at := top; at != 0; at = html.following(doc(d), at, top) {
 		spend(d, 1)
 		style_tell_later(d, at)
+		sheet_link_note(d, at)
 	}
 }
 
@@ -271,6 +272,7 @@ styles_tell :: proc "contextless" (d: ^Dom) {
 
 @(private)
 sheets_forget_gone :: proc "contextless" (d: ^Dom) {
+	sheet_links_leave(d)
 	if d.sheet_list == js.UNDEFINED {
 		return
 	}
@@ -297,6 +299,10 @@ sheet_of :: proc "contextless" (d: ^Dom, id: Id) -> (v: Value, ok: bool) {
 		return js.NULL, true
 	}
 	href := js.NULL
+	if sheet_is_module(d, id) {
+		h := sheet_link_sheet(d, id)
+		return js.object_value(h) if h != nil else js.NULL, true
+	}
 	if doc(d).nodes[id].tag == .Link {
 		if d.hooks.sheet == nil {
 			return js.NULL, true
@@ -464,9 +470,11 @@ rules_changed :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 
 /*
 Gives the sheet of an element to `d.view.c`, if a script has changed it, with the number that the program has for it. False if
-the program has to do that with what the page says.
+the program has to do that with what the page says. Before that it gives the modules of the links in front of the element, so the
+program has to ask for the elements in their order.
 */
 sheet_give :: proc "contextless" (d: ^Dom, id: Id, number := 0) -> bool {
+	sheet_links_give(d, id)
 	h, _ := sheet_known(d, id)
 	if h == nil || !sheet_is_own(h) {
 		return false
@@ -475,8 +483,9 @@ sheet_give :: proc "contextless" (d: ^Dom, id: Id, number := 0) -> bool {
 	return true
 }
 
-// Those that a script has made for the page, which count after all others
+// Those that a script has made for the page, which count after all others. The program has given all of these before.
 adopted_give :: proc "contextless" (d: ^Dom) {
+	sheet_links_give(d, 0)
 	if d.adopted == js.UNDEFINED {
 		return
 	}

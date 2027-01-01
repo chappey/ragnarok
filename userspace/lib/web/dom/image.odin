@@ -172,6 +172,9 @@ link_state :: proc "contextless" (d: ^Dom, id: Id) -> (p: Picture) {
 	if href, _ := attr_of(d, id, "href"); href == "" {
 		return
 	}
+	if sheet_is_module(d, id) { // `sheet_links_step` tells it
+		return
+	}
 	if has_word(rel, "stylesheet", folds = true) {
 		return picture_of(d, id, asks = true) if !has_word(rel, "alternate", folds = true) else {}
 	}

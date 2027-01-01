@@ -655,6 +655,10 @@ tree_adopted :: proc "contextless" (scripts: rawptr, root: Id, adds: bool) -> bo
 @(private = "file")
 sheet_changed :: proc "contextless" (scripts: rawptr, root, id: Id, adds: bool) -> (is_mine, ok: bool) {
 	d := (^Dom)(scripts)
+	if sheet_is_module(d, id) {
+		h := sheet_link_sheet(d, id)
+		return true, h == nil || tree_give(d, h, root, adds)
+	}
 	h, _ := sheet_known(d, id)
 	if h == nil || !sheet_is_own(h) {
 		return
