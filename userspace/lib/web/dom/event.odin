@@ -935,18 +935,18 @@ handler_get :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> Value {
 
 @(private, rodata)
 HANDLERS := [?]string {
-	"onabort", "onauxclick", "onbeforeinput", "onblur", "oncancel", "oncanplay", "onchange", "onclick", "onclose", "oncontextmenu", "oncopy", "oncut", "ondblclick",
-	"ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop", "onended", "onerror", "onfocus", "onformdata", "oninput",
-	"oninvalid", "onkeydown", "onkeypress", "onkeyup", "onload", "onloadeddata", "onloadedmetadata", "onmousedown", "onmouseenter", "onmouseleave", "onmousemove",
+	"onabort", "onauxclick", "onbeforeinput", "onblur", "oncancel", "oncanplay", "oncanplaythrough", "onchange", "onclick", "onclose", "oncontextmenu", "oncopy", "oncut", "ondblclick",
+	"ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop", "ondurationchange", "onemptied", "onended", "onerror", "onfocus", "onformdata", "oninput",
+	"oninvalid", "onkeydown", "onkeypress", "onkeyup", "onload", "onloadeddata", "onloadedmetadata", "onloadstart", "onmousedown", "onmouseenter", "onmouseleave", "onmousemove",
 	"onmouseout", "onmouseover", "onmouseup", "onpaste", "onpause", "onplay", "onplaying", "onpointerdown", "onpointerenter", "onpointerleave", "onpointermove",
-	"onpointerout", "onpointerover", "onpointerup", "onprogress", "onreset", "onresize", "onscroll", "onselect", "onselectionchange", "onselectstart",
-	"onsubmit", "ontimeupdate", "ontoggle", "ontouchcancel", "ontouchend", "ontouchmove", "ontouchstart", "ontransitionrun", "ontransitionstart", "ontransitionend", "ontransitioncancel", "onanimationend",
+	"onpointerout", "onpointerover", "onpointerup", "onprogress", "onratechange", "onreset", "onresize", "onscroll", "onseeked", "onseeking", "onselect", "onselectionchange", "onselectstart",
+	"onstalled", "onsubmit", "onsuspend", "ontimeupdate", "ontoggle", "ontouchcancel", "ontouchend", "ontouchmove", "ontouchstart", "ontransitionrun", "ontransitionstart", "ontransitionend", "ontransitioncancel", "onanimationend",
 	"onanimationiteration", "onanimationstart", "onvolumechange", "onwaiting", "onwheel",
 	// Only of the window, from here on
 	"onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange", "onmessage", "onmessageerror", "onoffline", "ononline",
 	"onpagehide", "onpageshow", "onpopstate", "onrejectionhandled", "onstorage", "onunhandledrejection", "onunload",
 	// Only of an XMLHttpRequest, then a WebSocket, and then of IndexedDB
-	"onloadend", "onloadstart", "onreadystatechange", "ontimeout", "onopen", "onblocked", "oncomplete", "onsuccess", "onupgradeneeded", "onversionchange",
+	"onloadend", "onreadystatechange", "ontimeout", "onopen", "onblocked", "oncomplete", "onsuccess", "onupgradeneeded", "onversionchange",
 	"onfinish", "onremove", // of an Animation
 }
 
@@ -955,7 +955,7 @@ HANDLERS_OF_WINDOW :: 16
 @(private)
 ONMESSAGE :: 5 // its place among those
 @(private)
-HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 12
+HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 11
 
 @(private)
 handler_target :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.Host, type: Value, ok: bool) {

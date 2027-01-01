@@ -102,7 +102,11 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 	} else if tag == .Canvas {
 		canvas_note(d, id, name)
 	} else if (tag == .Audio || tag == .Video) && name == "src" {
-		player_note(d, id)
+		if has_attr(d, id, "src") { // that it is gone changes nothing
+			player_note(d, id)
+		}
+	} else if (tag == .Audio || tag == .Video) && name == "loading" {
+		player_loading_note(d, id)
 	} else if d.frame_count > 0 && (name == "src" || name == "srcdoc") && is_frame(&doc(d).nodes[id]) {
 		frame_attr_note(d, id)
 	} else if tag == .Input && name == "type" {

@@ -229,6 +229,7 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 	lives_removing(d, id)
 	was_elsewhere := !was_there && customs_roam(d) && is_connected(d, up)
 	owner_set(d, id, html.ROOT if was_there else owner_of(d, up))
+	player_child_leaves(d, id, up)
 	html.unlink(doc(d), id)
 	if d.frame_count > 0 {
 		frames_leave(d, id)
@@ -287,6 +288,7 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id, notes := true) {
 		html.link(doc(d), id, parent, next)
 		spend(d, 1 + doc(d).work - looked)
 		lives_added(d, id)
+		player_source_came(d, id)
 		if roams {
 			customs_adopted(d, id, from, owner_of(d, parent))
 		}

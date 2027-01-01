@@ -98,6 +98,7 @@ What :: enum u32 {
 	Plain, // an object with nothing in it
 	Internals, // of an element of a script
 	Validity, // what is wrong with what that holds
+	Media_Error, // its code, and a message
 	Range, // or a StaticRange
 	Selection,
 	File_Reader,
@@ -305,7 +306,7 @@ Dom :: struct {
 	player:    Value, // the same for what a script has set on an <audio> or <video>. See media.odin
 	players:   [PLAYERS_MOST]Player,
 	player_serial: u32,
-	players_due: bool, // one of them has to choose its file, so `players_step` is to be called
+	players_due: bool, // one of them chooses its file in a microtask, which the parser has to let run
 	canvas:    Canvas_Tools,
 	has_fields: bool, // some definition is for a control of forms
 	styled:    html.Ref, // whose attribute `style` was last written by style.odin

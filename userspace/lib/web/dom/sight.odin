@@ -329,6 +329,10 @@ sights_tell :: proc "contextless" (d: ^Dom) -> (told: bool) {
 		}
 		jobs_run(d)
 	}
+	if players_look(d) {
+		jobs_run(d)
+		told = true
+	}
 	return
 }
 

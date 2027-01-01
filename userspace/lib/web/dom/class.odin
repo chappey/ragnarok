@@ -22,7 +22,7 @@ Interface :: enum u8 {
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
 	Close_Event, Page_Event, Version_Event, Storage_Event, Animation_Event, Transition_Event, Playback_Event, Toggle_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
-	Element_Internals, Validity_State, Custom_State_Set,
+	Element_Internals, Validity_State, Custom_State_Set, Media_Error,
 	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata, Xml_Document,
 	Audio_Maker, Option_Maker, File_Reader, Path, Context_2D, Canvas_Gradient, Canvas_Pattern, Image_Data, Text_Metrics, Worker, Worker_Scope,
 	Performance_Entry, Performance_Mark, Performance_Measure, Performance_Navigation, Performance_Observer, Performance_List,
@@ -105,6 +105,7 @@ KINDS := [Interface]Kind {
 	.Performance_Navigation = {"PerformanceNavigationTiming", .Performance_Entry}, .Performance_Observer = {"PerformanceObserver", .None},
 	.Performance_List = {"PerformanceObserverEntryList", .None},
 	.Element_Internals = {"ElementInternals", .None}, .Validity_State = {"ValidityState", .None}, .Custom_State_Set = {"CustomStateSet", .None},
+	.Media_Error = {"MediaError", .None},
 	.Animation = {"Animation", .Event_Target}, .Css_Transition = {"CSSTransition", .Animation}, .Animation_Effect = {"AnimationEffect", .None}, .Keyframe_Effect = {"KeyframeEffect", .Animation_Effect},
 	.Animation_Timeline = {"AnimationTimeline", .None}, .Document_Timeline = {"DocumentTimeline", .Animation_Timeline}, .Playback_Event = {"AnimationPlaybackEvent", .Event},
 	.Readable_Stream = {"ReadableStream", .None}, .Readable_Reader = {"ReadableStreamDefaultReader", .None}, .Readable_Controller = {"ReadableStreamDefaultController", .None},
@@ -386,6 +387,7 @@ classes_fill :: proc "contextless" () {
 	of(.Element_Internals, INTERNALS_METHODS[:], INTERNALS_ROWS[:])
 	of(.Validity_State, {}, VALIDITY_ROWS[:])
 	of(.Custom_State_Set, STATES_METHODS[:], STATES_ROWS[:])
+	of(.Media_Error, {}, MEDIA_ERROR_ROWS[:])
 	of(.Readable_Stream, READABLE_METHODS[:], READABLE_ROWS[:])
 	of(.Readable_Reader, READER_METHODS[:], READER_ROWS[:])
 	of(.Readable_Controller, SOURCE_METHODS[:], SOURCE_ROWS[:])
@@ -514,6 +516,7 @@ classes_fill :: proc "contextless" () {
 	classes[.Performance_Observer].static_accessors = WATCHER_STATICS[:]
 	classes[.File_Reader].constants = FILE_READER_CONSTANTS[:]
 	classes[.Media].constants = PLAYER_CONSTANTS[:]
+	classes[.Media_Error].constants = MEDIA_ERROR_CONSTANTS[:]
 	maker(.Comment, comment_construct)
 	maker(.Fragment, fragment_construct)
 	maker(.Dom_Exception, error_construct)

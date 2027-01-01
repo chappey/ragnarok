@@ -933,9 +933,14 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 			for at in (^int)(data)^ ..< doc(d).node_count {
 				details_came(d, Id(at))
 				style_tell_later(d, Id(at))
+				player_came(d, Id(at))
 			}
 			return true
 		}, &from)
+		if d.players_due {
+			d.players_due = false
+			jobs_run(d)
+		}
 		d.version += 1
 		d.pictures_due = true
 		d.sheets_due = true // a script in the middle of the page can ask for sizes
@@ -1070,7 +1075,7 @@ load_end :: proc "contextless" (d: ^Dom) {
 // https://html.spec.whatwg.org/multipage/parsing.html#the-end, from where nothing delays the load event any more
 @(private)
 load_send :: proc "contextless" (d: ^Dom) {
-	if !d.load_due || frames_loading(d) {
+	if !d.load_due || frames_loading(d) || players_loading(d) {
 		return
 	}
 	d.load_due = false

@@ -564,7 +564,7 @@ work_one :: proc "contextless" (now: u64) -> bool {
 		g_picture_news = false
 		dom.pictures_came(d)
 	}
-	if dom.pictures_tell(d) || dom.players_step(d) {
+	if dom.pictures_tell(d) {
 		return true
 	}
 	if sights_ready() {
