@@ -657,9 +657,32 @@ size_word_open :: proc "contextless" (p: Property, text, other: string, into: []
 	return written(&w)
 }
 
-// Whether the sizes in some declarations can go by what is in a box. At the end of a way from or to one, it is still not just that end.
+// Whether the sizes in some declarations, as the text of a `style`, can go by what is in a box. At the end of a way from or to one, it
+// is still not just that end. Others have such words too, which are as they are at an end.
 has_size_word :: proc "contextless" (text: string) -> bool {
-	return has_fold(text, "calc-size(") || has_fold(text, "-content") || has_fold(text, "auto") || has_fold(text, "stretch")
+	for at := 0; at < len(text); {
+		end, colon := at, -1
+		for end < len(text) && text[end] != ';' {
+			if colon < 0 && text[end] == ':' {
+				colon = end
+			}
+			end += 1
+		}
+		if colon >= 0 {
+			from := at
+			for from < colon && html.is_space(text[from]) {
+				from += 1
+			}
+			p, short, ok := property_find(text[from:colon])
+			value := text[colon + 1:end]
+			if ok && (short == .Flex || short == .None && is_sizing(p)) &&
+			   (has_fold(value, "calc-size(") || has_fold(value, "-content") || has_fold(value, "auto") || has_fold(value, "stretch")) {
+				return true
+			}
+		}
+		at = end + 1
+	}
+	return false
 }
 
 // One part of a way, as its text is read again
