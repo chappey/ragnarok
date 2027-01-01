@@ -392,6 +392,7 @@ KNOWN := [?]Known {
 	{"table-layout", Property(P_WORDS + int(Words.Table_Layout)), .None},
 	{"text-align", Property(P_WORDS + int(Words.Text_Align)), .None},
 	{"text-align-last", Property(P_WORDS + int(Words.Text_Align_Last)), .None},
+	{"text-autospace", Property(P_WORDS + int(Words.Text_Autospace)), .None},
 	{"text-decoration", 0, .Text_Decoration},
 	{"text-decoration-color", Property(P_OTHERS + int(Others.Decoration_Color)), .None},
 	{"text-decoration-inset", 0, .Decoration_Inset},
@@ -538,6 +539,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Word_Break: return w == .Normal || w == .Break_All || w == .Keep_All || w == .Break_Word
 	case .Wrap_Inside: return w == .Auto || w == .Avoid
 	case .Text_Justify: return w == .Auto || w == .None || w == .Inter_Word || w == .Inter_Character
+	case .Text_Autospace: return w == .Normal || w == .Auto || w == .No_Autospace || w == .Ideograph_Alpha || w == .Ideograph_Numeric || w == .Ideograph_Alpha_Numeric
 	case .Hanging_Punctuation: return w == .None || w == .Last
 	case .Line_Break: return w == .Auto || w == .Loose || w == .Normal || w == .Strict || w == .Anywhere
 	case .List_Style_Type:

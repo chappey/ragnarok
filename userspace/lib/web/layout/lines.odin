@@ -140,6 +140,7 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 	number := l.boxes[box].item
 	noted := l.boxes[box].noted
 	gone: f32 // of `spaces`: what is gone at the end of a base
+	beside: Beside
 	for at := number; at != 0 && noted; at = l.items[at].next { // before `pens` is used for this line
 		if item := &l.items[at]; item.kind == .Atom || item.kind == .Float {
 			if !l.boxes[item.box].sized {
@@ -198,8 +199,14 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 				}
 				begun = true
 				solid, end, breaks, ends := word_next(item.text, at, w)
+				if solid > at {
+					space := beside_space(l, own, &beside, number, at).wide
+					line += space
+					word += space if word > 0 else 0 // where the line can be broken there is none
+				}
 				wide := wide_of(l, own, s, item.text[at:solid], line + spaces) - hung_wide(l, box, s, item, at, solid, end)
 				if solid > at {
+					beside_note(&beside, item.text[at:solid], number, 0)
 					if !noting && (w.all || (w.breaks && s.word[.Overflow_Wrap] == .Anywhere)) {
 						first := at
 						if is_east(char_next(item.text, &first)) {
@@ -211,6 +218,9 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 					}
 					line += spaces + wide
 					spaces, held = 0, 0
+				}
+				if end > solid {
+					beside = {}
 				}
 				if stop := before_break(item.text, end) if ends else end; stop > solid {
 					blank := wide_of(l, own, s, item.text[solid:stop], line + spaces)
@@ -242,7 +252,15 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 				at = end
 			}
 		case .Open, .Close:
+			if item.kind == .Open {
+				if space := beside_open(l, own, &beside, number).wide; space > 0 {
+					line += space
+					word += space if word > 0 else 0
+					beside = {}
+				}
+			}
 			edge, margin := item_edges(l, item, 0)
+			beside = beside if edge == 0 && margin == 0 else {}
 			word += edge + margin
 			line += edge + margin
 			begun |= edge > 0 || margin != 0
@@ -264,6 +282,7 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 				word = 0
 			}
 			held, begun = 0, true
+			beside = {}
 		case .Float:
 			b := &l.boxes[item.box]
 			if !b.sized {
@@ -274,6 +293,7 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 			least = max(least, b.least + across(b.margin))
 			floated += b.most + across(b.margin)
 		case .Break:
+			beside = {}
 			if noting {
 				break
 			}
@@ -284,6 +304,7 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 				pens_clear(p)
 			}
 		case .Chance:
+			beside = {}
 			if noting {
 				break
 			}
@@ -339,6 +360,7 @@ Line :: struct {
 	apart_count: int,
 	began:   f32, // where the pen was before the item that it is at
 	using pens: ^Pens, // those of Layout
+	beside:  Beside,
 }
 
 // How far something goes up and down from a baseline
@@ -631,6 +653,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		line.x, line.indent, line.blanks, line.filled = 0, 0, {}, false
 		line.reach, line.apart_count = REACH_NONE, 0
 		line.began = 0
+		line.beside = {}
 		pens_clear(line.pens)
 		chain_draw(l, box, above, line, around)
 		return false
@@ -700,6 +723,13 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			if line.x == 0 && !line.filled {
 				line.blanks = {}
 			}
+			if space := beside_open(l, own, &line.beside, number); space.wide > 0 {
+				none := u32(0)
+				line.x += space.wide
+				beside_put(l, &line, &none, space, b.turned)
+				line.beside = {}
+			}
+			line.beside = line.beside if left == 0 && margin_left == 0 else {}
 			line.x += margin_left
 			open_draw(l, box, number, &line, around, !item.again)
 			line.x += left
@@ -707,6 +737,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			above = number
 		case .Close:
 			right, margin_right := item_edges(l, item, around)
+			line.beside = line.beside if right == 0 && margin_right == 0 else {}
 			line.x += right
 			line.filled |= right > 0 || margin_right != 0
 			if open := &l.items[above]; open.frag != 0 && open.frag >= u32(line.first) {
@@ -737,6 +768,8 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 					continue
 				}
 				solid, end, breaks, ends_line := word_next(item.text, at, wrap)
+				space := beside_space(l, own, &line.beside, number, at) if solid > at else {}
+				line.x += space.wide // for now, as it is not there if the line is broken here
 				wide := wide_of(l, own, s, item.text[at:solid], line.left + line.x)
 				room = room_of(&line)
 				hung := hung_wide(l, box, s, item, at, solid, end)
@@ -749,6 +782,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				if wrap.all && wrap.wraps && line.x + wide > room + 0.01 && solid > at && (mark.item == 0 || depth <= mark.depth) { // it is broken there before the word would go to the next line
 					cut, cut_wide := letters_fit(l, own, s, item.text[at:solid], line.left + line.x, room - line.x, !line.filled && room >= around, !wrap.any, wrap)
 					if cut > 0 && at + cut < solid {
+						beside_put(l, &line, &frag, space, b.turned)
 						text_put(l, &line, own, &frag, item, at, at + cut, cut_wide, ascent, descent, up, apart, s)
 						at += cut
 						if finish(l, box, f, &line, &fits, x, around, top, least_height, number, at, above, false) {
@@ -790,6 +824,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 					// As many letters as fit
 					if line.filled && !wrap.all && mark.item == 0 && line.x > 0 && wide <= room && above == 0 {
 						// a whole line is enough for it
+						line.x -= space.wide
 						if finish(l, box, f, &line, &fits, x, around, top, least_height, number, at, above, false) {
 							break loop
 						}
@@ -799,7 +834,11 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 					cut, cut_wide := letters_fit(l, own, s, item.text[at:solid], line.left + line.x, room - line.x, !line.filled, !wrap.any && !wrap.breaks, wrap)
 					cut += at
 					if cut > at {
+						beside_put(l, &line, &frag, space, b.turned)
 						text_put(l, &line, own, &frag, item, at, cut, cut_wide, ascent, descent, up, apart, s)
+						beside_note(&line.beside, item.text[at:cut], number, frag)
+					} else {
+						line.x -= space.wide
 					}
 					if cut < solid {
 						at = cut
@@ -814,10 +853,15 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 					at = solid
 				} else if solid > at {
 					line.bare = false
+					beside_put(l, &line, &frag, space, b.turned)
 					text_put(l, &line, own, &frag, item, at, solid, wide, ascent, descent, up, apart, s)
 					line.hung = hung
+					beside_note(&line.beside, item.text[at:solid], number, frag)
 				}
 				at = solid
+				if end > at {
+					line.beside = {}
+				}
 				if stop := before_break(item.text, end) if ends_line else end; stop > at {
 					blanks_put(l, &line, own, &frag, item, at, stop, wrap, b.turned, ascent, descent, up, apart, s)
 				}
@@ -894,6 +938,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				room = line.right - line.left
 			}
 			atom_put(l, box, &line, number, wide, outer)
+			line.beside = {}
 			line.x += wide
 			line.blanks = {}
 			line.filled = true
@@ -946,6 +991,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				line_begin(l, f, &line, x, around, top, least_height)
 			}
 		case .Chance:
+			line.beside = {}
 			if noting {
 				break
 			}

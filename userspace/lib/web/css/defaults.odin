@@ -39,7 +39,7 @@ dir, menu, ul { list-style-type: disc }
 ol ul, ul ul, menu ul { list-style-type: circle }
 ol ol ul, ol ul ul, ul ol ul, ul ul ul { list-style-type: square }
 dd { margin-inline-start: 40px }
-code, kbd, listing, plaintext, pre, samp, tt, xmp { font-family: monospace }
+code, kbd, listing, plaintext, pre, samp, tt, xmp { font-family: monospace; text-autospace: no-autospace }
 code, kbd, samp, tt, pre, listing, plaintext, xmp { font-size: 0.875em }
 pre code, pre kbd, pre samp, pre tt { font-size: 1em }
 listing, plaintext, pre, xmp { white-space: pre }

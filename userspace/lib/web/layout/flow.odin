@@ -1112,7 +1112,7 @@ static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]
 	is_flex := l.boxes[parent].kind == .Flex
 	f := flex_new(l, parent) if is_flex else Flex{is_row = true}
 	if is_flex {
-		main = s.word[.Justify_Content]
+		main = flow_word(l, parent, 0, s.word[.Justify_Content])
 		#partial switch main {
 		case .Space_Around, .Space_Evenly: main = .Center
 		case .Space_Between, .Stretch, .Normal: main = .Flex_Start

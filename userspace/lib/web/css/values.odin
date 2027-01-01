@@ -120,6 +120,11 @@ letter_size :: proc "contextless" (c: ^Sheets, unit: Unit, family: Family, own: 
 	return m.line
 }
 
+// How wide a letter of East Asia is, which is the unit `ic`
+letter_full :: proc "contextless" (c: ^Sheets, s: ^Style) -> f32 {
+	return letter_size(c, .Ic, s.family, s.own, s.size)
+}
+
 // -- Colors: https://www.w3.org/TR/css-color-4/ --
 
 COLOR_BYTES_MOST :: 256 // our choice: no color takes more to write
@@ -686,6 +691,42 @@ lanes_direction_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (wor
 	return word, true
 }
 
+// How a box stands among others and what is in it, in any order, as the one word that means both, or .None_Such. Left out: run-in, and
+// list items but those that are blocks. https://www.w3.org/TR/css-display-3/#the-display-properties
+@(private = "file")
+display_join :: proc "contextless" (first, second: string) -> Word {
+	outer, inner := first, second
+	if html.same(inner, "block") || html.same(inner, "inline") {
+		outer, inner = inner, outer
+	}
+	in_line := html.same(outer, "inline")
+	if !in_line && !html.same(outer, "block") {
+		return .None_Such
+	}
+	if html.same(inner, "flow") {
+		return .Inline if in_line else .Block
+	}
+	#partial switch word_find(inner) {
+	case .Flow_Root:  return .Inline_Block if in_line else .Flow_Root
+	case .Flex:       return .Inline_Flex if in_line else .Flex
+	case .Grid:       return .Inline_Grid if in_line else .Grid
+	case .Grid_Lanes: return .Inline_Grid_Lanes if in_line else .Grid_Lanes
+	case .Table:      return .Inline_Table if in_line else .Table
+	case .List_Item:  return .None_Such if in_line else .List_Item
+	}
+	return .None_Such
+}
+
+// Left out: punctuation, insert and replace. https://drafts.csswg.org/css-text-4/#text-autospace-property
+@(private = "file")
+autospace_join :: proc "contextless" (first, second: string) -> Word {
+	one, other := word_find(first), word_find(second)
+	if one == .Ideograph_Alpha && other == .Ideograph_Numeric || one == .Ideograph_Numeric && other == .Ideograph_Alpha {
+		return .Ideograph_Alpha_Numeric
+	}
+	return .None_Such
+}
+
 @(private)
 longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []Piece) -> bool {
 	if len(pieces) == 0 {
@@ -756,6 +797,18 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 				}
 			}
 		}
+	}
+	if len(pieces) == 2 && (property == of_word(.Display) || property == of_word(.Text_Autospace)) {
+		if pieces[1].comma || pieces[1].slash {
+			return false
+		}
+		first, second := text_of(c, pieces[0].name), text_of(c, pieces[1].name)
+		word := display_join(first, second) if property == of_word(.Display) else autospace_join(first, second)
+		if word == .None_Such {
+			return false
+		}
+		put(c, property, {kind = .Word, word = word})
+		return true
 	}
 	if at >= P_WORDS && at < P_OTHERS && len(pieces) != 1 {
 		return false

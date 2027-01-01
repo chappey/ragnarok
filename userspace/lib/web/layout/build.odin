@@ -10,6 +10,7 @@ Builder :: struct {
 	box:    u32, // what the boxes go into
 	lines:  u32, // the Lines that is open, or 0
 	last:   u32, // its last item
+	text:   u32, // the last one that is a text, if all that is behind it is where elements begin or end that leave their text in its place, or 0
 	above:  u32, // the inline element that is open
 	table:  u32, // a table that nobody wrote, around cells or rows without one
 }
@@ -457,10 +458,18 @@ item_add :: proc "contextless" (l: ^Layout, b: ^Builder, item: Item) {
 	}
 	b.last = number
 	#partial switch item.kind {
-	case .Atom, .Break: l.boxes[b.lines].solid = true
+	case .Atom, .Break:
+		l.boxes[b.lines].solid = true
+		b.text = 0
 	case .Open, .Close: // https://www.w3.org/TR/CSS22/visuren.html#phantom-line-box
 		edge, margin := item_edges(l, &l.items[number], 0)
 		l.boxes[b.lines].solid |= edge > 0 || margin != 0
+		s := &l.c.styles[item.style]
+		if edge != 0 || margin != 0 || s.word[.Unicode_Bidi] != .Normal || s.word[.Position] != .Static || s.word[.Vertical_Align] != .Baseline {
+			b.text = 0
+		}
+	case .Text: b.text = number
+	case .Chance, .Float, .Out: b.text = 0
 	}
 	if item.kind == .Atom || item.kind == .Break {
 		l.spaced = item.kind == .Break
@@ -581,9 +590,40 @@ text_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id, text: string, s
 			}
 		}
 	}
+	shown = shown[signs_join(l, b, s, shown):]
 	if shown != "" {
 		item_add(l, b, {kind = .Text, node = id, style = style_number, text = shown})
 	}
+}
+
+// Gives the signs that a text begins with to the one before it, if they stand on its last letter and look the same. Returns how many
+// bytes those are. https://www.w3.org/TR/css-text-3/#boundary-shaping
+@(private = "file")
+signs_join :: proc "contextless" (l: ^Layout, b: ^Builder, s: ^css.Style, text: string) -> (end: int) {
+	if text == "" || text[0] < 0xCC || b.last == 0 || b.text == 0 { // before U+0300 there are none
+		return
+	}
+	before := &l.items[b.text]
+	if before.text == "" || uintptr(raw_data(before.text)) + uintptr(len(before.text)) != uintptr(raw_data(text)) {
+		return
+	}
+	from := &l.c.styles[before.style]
+	if s.family != from.family || s.own != from.own || s.size != from.size || s.weight != from.weight || s.lean != from.lean ||
+	   s.color[.Color] != from.color[.Color] || s.length[.Letter_Spacing] != from.length[.Letter_Spacing] || s.decoration != from.decoration {
+		return
+	}
+	for p in ([?]css.Words{.Font_Style, .Synthesis_Style, .Visibility}) {
+		if s.word[p] != from.word[p] {
+			return
+		}
+	}
+	for next := 0; next < len(text); end = next {
+		if !hangs(char_next(text, &next)) {
+			break
+		}
+	}
+	before.text = string(raw_data(before.text)[:len(before.text) + end])
+	return
 }
 
 // https://www.w3.org/TR/css-pseudo-4/#first-letter-styling

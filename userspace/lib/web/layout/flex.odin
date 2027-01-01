@@ -181,7 +181,7 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 	// https://www.w3.org/TR/css-flexbox-1/#align-content-property
 	at, between := f32(0), f32(0)
 	if spare := f.cross - total; f.wraps && len(lines) > 0 {
-		word := s.word[.Align_Content]
+		word := flow_word(l, box, 1, s.word[.Align_Content])
 		if word == .Normal || word == .Stretch {
 			for &line in lines {
 				line.size += max(spare, 0) / f32(len(lines))
@@ -840,7 +840,7 @@ flex_place :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, at: f3
 	}
 	x, between := f32(0), f32(0)
 	if autos == 0 || left <= 0 {
-		word := s.word[.Justify_Content]
+		word := flow_word(l, f.box, 0, s.word[.Justify_Content])
 		if word == .Left || word == .Right {
 			word = side_word(word, f.back) if f.is_row else .Start
 		}

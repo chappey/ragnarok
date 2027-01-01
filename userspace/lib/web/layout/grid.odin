@@ -413,11 +413,14 @@ slot_place :: #force_inline proc "contextless" (by, spare: f32, back: bool) -> f
 	return spare - by if back else by
 }
 
-// flow-start is where the first item goes. https://drafts.csswg.org/css-grid-3/#alignment
+// flow-start is where the first item goes: https://drafts.csswg.org/css-grid-3/#alignment. In a flex container that is flex-start.
 @(private)
 flow_word :: proc "contextless" (l: ^Layout, box: u32, which: int, word: css.Word) -> css.Word {
 	if word != .Flow_Start && word != .Flow_End {
 		return word
+	}
+	if l.boxes[box].kind == .Flex {
+		return .Flex_Start if word == .Flow_Start else .Flex_End
 	}
 	return .End if (word == .Flow_End) != lanes_back(l, box)[which] else .Start
 }

@@ -90,6 +90,7 @@ Words :: enum u8 {
 	Table_Layout, Vertical_Align, Background_Repeat, Background_Attachment,
 	Visibility, Font_Style, Text_Align, Text_Align_Last, Text_Transform, White_Space, Overflow_Wrap, Word_Break, Line_Break, Wrap_Inside,
 	Text_Justify, // none if a line is never made wider. All others are as inter-word here
+	Text_Autospace, // see lib:web/layout/autospace.odin
 	Hanging_Punctuation, // last if a bracket or quote at the end of a block hangs. The other values are not known here
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 	Lanes_Direction, // which way grid lanes run, and what in them is backwards
@@ -113,7 +114,7 @@ Words :: enum u8 {
 }
 WORDS_INHERITED :: bit_set[Words; u128] {
 	.Interpolate_Size, .Font_Caps, .Ruby_Position, .Ruby_Align, .Ruby_Overhang, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
-	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Justify, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .Hanging_Punctuation, .List_Style_Type,
+	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Justify, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .Text_Autospace, .Hanging_Punctuation, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
 }
 
