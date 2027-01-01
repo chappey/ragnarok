@@ -335,6 +335,14 @@ blob_place :: proc "contextless" (d: ^Dom, address: ^js.String) -> int {
 }
 
 @(private)
+blob_at :: proc "contextless" (d: ^Dom, address: ^js.String) -> (blob: ^js.Host) {
+	if at := blob_place(d, address); at >= 0 {
+		blob, _ = host_in(d.blobs.items[at + 1], .Blob)
+	}
+	return
+}
+
+@(private)
 blob_address_end :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
 	d := of(vm)

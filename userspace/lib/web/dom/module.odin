@@ -40,6 +40,7 @@ Module :: struct {
 	hash:       u64, // of its address, which is in Dom.module_names. That of a script in the page is empty
 	id:         js.Module_Id,
 	sheet:      ^js.Host, // of one that is .Css and .Read, or nil
+	blob:       ^js.Host, // what its blob: address stood for when somebody asked for it, until it is read, or nil
 	error:      u32, // a slot of js.vm_retain, or 0
 	link:       u16, // the first one that it asks for,
 	link_count: u16,
@@ -104,8 +105,10 @@ modules_mark :: proc "contextless" (d: ^Dom) {
 	js.vm_mark(&d.vm, d.import_map)
 	js.vm_mark(&d.vm, d.nonces)
 	for m in d.modules[:d.module_count] {
-		if m.sheet != nil {
-			js.vm_mark(&d.vm, js.object_value(m.sheet))
+		for h in ([2]^js.Host{m.sheet, m.blob}) {
+			if h != nil {
+				js.vm_mark(&d.vm, js.object_value(h))
+			}
 		}
 	}
 }
@@ -323,7 +326,7 @@ module_want :: proc "contextless" (d: ^Dom, address: string, from: Module, type 
 			return u16(i)
 		}
 	}
-	return module_add(d, address, {hash = hash, nonce = from.nonce, by_parser = from.by_parser, shares = from.shares, type = type})
+	return module_add(d, address, {hash = hash, nonce = from.nonce, by_parser = from.by_parser, shares = from.shares, type = type, blob = from.blob})
 }
 
 @(private)
@@ -344,6 +347,11 @@ module_add :: proc "contextless" (d: ^Dom, address: string, m: Module) -> (at: u
 	}
 	names.items[d.module_count] = text
 	d.modules[d.module_count] = m
+	if !has_prefix(address, BLOB_SCHEME) {
+		d.modules[d.module_count].blob = nil
+	} else if m.blob == nil {
+		d.modules[d.module_count].blob = blob_at(d, js.as_string(text))
+	}
 	d.module_count += 1
 	d.waits_for_text = true
 	return u16(d.module_count - 1)
@@ -501,15 +509,7 @@ module_unpack :: proc "contextless" (d: ^Dom, module: int, address: string) {
 	m := &d.modules[module]
 	m.state = .Failed
 	data, is_data := url.data_open(address)
-	words := data.type
-	for i in 0 ..< len(words) {
-		if words[i] == ';' {
-			words = words[:i]
-			break
-		}
-	}
-	type, _ := word_next(&words)
-	if !is_data || m.type == .Script && !is_script_name(type) || m.type == .Css && !html.same(type, "text/css") {
+	if !is_data || !type_fits(m.type, data.type) {
 		return
 	}
 	js.burn(&d.vm, len(address) / 16)
@@ -520,6 +520,43 @@ module_unpack :: proc "contextless" (d: ^Dom, module: int, address: string) {
 		}
 	}
 	js.exception_take(&d.vm) // if there was no room
+	ended_note(d)
+	jobs_run(d)
+}
+
+// Whether that can be a module of this type, by what is said of it
+@(private = "file")
+type_fits :: proc "contextless" (type: js.Module_Type, said: string) -> bool {
+	words := said
+	for i in 0 ..< len(words) {
+		if words[i] == ';' {
+			words = words[:i]
+			break
+		}
+	}
+	name, _ := word_next(&words)
+	return !(type == .Script && !is_script_name(name) || type == .Css && !html.same(name, "text/css"))
+}
+
+// The same for one that a Blob of this page has, which the program knows nothing of. https://fetch.spec.whatwg.org/#scheme-fetch
+@(private = "file")
+module_unwrap :: proc "contextless" (d: ^Dom, module: int, address: string) {
+	vm, m := &d.vm, &d.modules[module]
+	h := js.keep(vm, js.object_value(m.blob))
+	blob, _ := js.as_host(h)
+	m.state, m.blob = .Failed, nil
+	if m.type == .Script && !is_allowed(d, .Address, 0, address) {
+		say(d, "The site does not allow a module from a Blob")
+		return
+	}
+	type, has_type := js.string_utf8(vm, js.as_string(slot(blob, O_TYPE)^))
+	if has_type && type_fits(m.type, type) {
+		if bytes, has_room := body_bytes(vm, slot(blob, O_BYTES)^); has_room {
+			js.burn(vm, len(bytes) / 16)
+			module_read(d, module, string(bytes), address)
+		}
+	}
+	js.exception_take(vm) // if there was no room
 	ended_note(d)
 	jobs_run(d)
 }
@@ -679,13 +716,17 @@ reason_complain :: proc "contextless" (d: ^Dom, reason: Value) {
 	complain(d, {value = reason, line = line, column = column, name = from})
 }
 
+@(private = "file")
+IMPORT_VALUES :: 5 // of each `import()` in Dom.imports: where it stands, its nonce, the name, the promise, and a Blob or NULL
+
 // A script has called `import()`. All else waits until it is over.
 @(private)
 import_asked :: proc "contextless" (vm: ^VM, user_ptr: rawptr, from: Value, owner: u32, specifier, promise: Value) -> (ok: bool) {
 	d := (^Dom)(user_ptr)
 	list := list_at(vm, &d.imports)
 	(list != nil) or_return
-	return js.array_push_all(vm, list, from, js.int_value(i32(owner)), specifier, promise)
+	blob := blob_at(d, js.as_string(specifier)) // the script can take its address away before it is over
+	return js.array_push_all(vm, list, from, js.int_value(i32(owner)), specifier, promise, js.object_value(blob) if blob != nil else js.NULL)
 }
 
 // Goes on with whatever modules wait for. True if it did something. Not in the middle of a script.
@@ -702,8 +743,12 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 			break // until another one is through
 		}
 		from, nonce, specifier, promise := list.items[0], u16(js.as_int(list.items[1])), list.items[2], list.items[3]
-		copy(list.items[:list.count - 4], list.items[4:list.count])
-		list.count -= 4
+		blob, _ := js.as_host(list.items[4])
+		if blob != nil {
+			js.keep(vm, js.object_value(blob))
+		}
+		copy(list.items[:list.count - IMPORT_VALUES], list.items[IMPORT_VALUES:list.count])
+		list.count -= IMPORT_VALUES
 		list.length = list.count
 		r := &d.roots[root]
 		r.promise = js.vm_retain(vm, promise)
@@ -718,7 +763,7 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 				at = base_of(d, page[:]) // what `eval` runs, for one
 			}
 			if address, is_known := module_resolve(d, name, at, room[:]); is_known {
-				r.module = module_want(d, address, {nonce = nonce}, js.vm_import_type(promise))
+				r.module = module_want(d, address, {nonce = nonce, blob = blob}, js.vm_import_type(promise))
 			} else {
 				name_complain(d, name)
 			}
@@ -734,6 +779,14 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 		m := &d.modules[i]
 		answer := Module_Answer.Refused
 		address, has_room := js.string_utf8(vm, js.as_string(names.items[i]))
+		if m.blob != nil && has_room && (m.type != .Css || d.view != nil) {
+			module_unwrap(d, i, address)
+			did = true
+			if i == d.module_count - 1 {
+				d.waits_for_text = false
+			}
+			continue
+		}
 		if d.hooks.module != nil && has_room && (m.type != .Css || d.view != nil) { // a worker has no sheets
 			room: [NONCE_BYTES_MOST]u8
 			nonce := ""
