@@ -413,6 +413,15 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if short == .Container {
 		return container_read(c, from, to)
 	}
+	if short == .Corner_Shape || short == .None && is_corner(property) {
+		return corners_shape_read(c, property, short, from, to)
+	}
+	if short == .None && property == of_other(.Border_Shape) {
+		_, count := border_shapes_read(c, from, to) or_return
+		c.has_border_shapes ||= count > 0
+		put(c, property, {kind = .Text, span = span(from, to) if count > 0 else {}})
+		return true
+	}
 	if short == .None && property == of_other(.Container_Type) {
 		type := contain_read(c, from, to) or_return
 		put(c, property, {kind = .Number, number = f32(type)})
@@ -1086,7 +1095,8 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Timing, .Animation_Compose, .Animation_Play,
 	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside, .Clip_Path:
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside, .Clip_Path,
+	     .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left, .Border_Shape:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)
@@ -1551,6 +1561,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Border_Style:   return p >= of_word(.Border_Top_Style) && p <= of_word(.Border_Left_Style)
 	case .Border_Color:   return p >= of_color(.Border_Top_Color) && p <= of_color(.Border_Left_Color)
 	case .Border_Radius:  return in_four(.Radius_Top_Left, p)
+	case .Corner_Shape:   return is_corner(p)
 	case .Border_Spacing: return p == of_length(.Spacing_X) || p == of_length(.Spacing_Y)
 	case .Background:
 		return p == of_color(.Background_Color) || p == of_other(.Background_Image) || p == of_other(.Background_Size) || p == of_other(.Background_Origin) || p == of_other(.Background_Clip) || p == of_word(.Background_Repeat) || p == of_word(.Background_Attachment) || covers(.Background_Position, p)
@@ -1671,7 +1682,7 @@ ends_put :: proc "contextless" (c: ^Sheets, start, end: Property, pieces: []Piec
 shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) -> bool {
 	n := len(pieces)
 	switch short {
-	case .None, .All, .Background, .Mask, .Container, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area, .Animation, .Transition: return false
+	case .None, .All, .Background, .Mask, .Container, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area, .Animation, .Transition, .Corner_Shape: return false
 	// https://www.w3.org/TR/css-align-3/#place-items-property https://www.w3.org/TR/css-align-3/#place-self-property
 	case .Place_Items: return n <= 2 && longhand_read(c, of_word(.Align_Items), pieces[:1]) && longhand_read(c, of_word(.Justify_Items), pieces[n - 1:])
 	case .Place_Self:  return n <= 2 && longhand_read(c, of_word(.Align_Self), pieces[:1]) && longhand_read(c, of_word(.Justify_Self), pieces[n - 1:])

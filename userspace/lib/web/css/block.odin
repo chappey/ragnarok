@@ -39,7 +39,7 @@ g_sets: [Short]Property_Set // what each shorthand sets, once that was asked for
 
 // Those that are put together again, a wider one before those that it holds
 @(private, rodata)
-JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap, .Intrinsic_Size, .Transition, .Font_Variant}
+JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Corner_Shape, .Overflow, .Gap, .Intrinsic_Size, .Transition, .Font_Variant}
 
 @(private)
 Entry :: struct {
@@ -668,7 +668,7 @@ get :: proc "contextless" (b: ^Block, e: ^Entry) -> (important, ok: bool) {
 joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) {
 	#partial switch short {
 	case .Border, .Border_Block, .Border_Inline, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left: return border_joined(b, short)
-	case .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap, .Intrinsic_Size, .Margin_Block, .Margin_Inline,
+	case .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Corner_Shape, .Overflow, .Gap, .Intrinsic_Size, .Margin_Block, .Margin_Inline,
 	     .Padding_Block, .Padding_Inline, .Inset_Block, .Inset_Inline:
 	case .Transition: return transition_joined(b)
 	case .Font_Variant: return variant_joined(b)

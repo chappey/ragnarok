@@ -879,7 +879,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			k := &l.boxes[b.first]
 			out.gap_x, out.gap_w = x + k.x, k.w
 		}
-		if is_row && (!has_ground(s) || is_spaced(l, table_of(l, place.box))) {
+		if is_row && (!has_ground(s) || cells_apart(l, table_of(l, place.box))) {
 			// its borders are for the cells, and so is its background if there is something between them
 		} else if (is_seen(s) || s.shadowed) && b.style != sh.owner || (b.style == sh.owner && border_seen(s)) {
 			ground := out
@@ -1027,10 +1027,11 @@ has_ground :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
 	return s.color[.Background_Color] >> 24 != 0 || s.picture.count > 0
 }
 
+// Whether each cell draws its part of a row, and not the row all of it: with room between them, or if one can have a shape
 @(private)
-is_spaced :: proc "contextless" (l: ^Layout, table: u32) -> bool {
+cells_apart :: proc "contextless" (l: ^Layout, table: u32) -> bool {
 	s := style(l, table)
-	return s.word[.Border_Collapse] != .Collapse && (s.length[.Spacing_X].px > 0 || s.length[.Spacing_Y].px > 0)
+	return s.word[.Border_Collapse] != .Collapse && (s.length[.Spacing_X].px > 0 || s.length[.Spacing_Y].px > 0 || l.c.has_border_shapes)
 }
 
 // The table that a row or a group is in
@@ -1060,7 +1061,7 @@ cell_grounds :: proc "contextless" (l: ^Layout, cell: u32, row_x, row_y, x, y: f
 			part_show(l, column, cell, table_x, table_y, x, y, frame)
 		}
 	}
-	if is_spaced(l, table) {
+	if cells_apart(l, table) {
 		if group != 0 {
 			part_show(l, group, cell, table_x, table_y, x, y, frame)
 		}
@@ -1075,7 +1076,7 @@ part_show :: proc "contextless" (l: ^Layout, box, cell: u32, around_x, around_y,
 		return
 	}
 	out_add(l, {
-		kind = .Back, ends = {.Part}, frame = frame, ground = l.group.level, style = b.style, node = b.node, x = x, y = y, w = l.boxes[cell].w, h = l.boxes[cell].h,
+		kind = .Back, ends = {.Part}, frame = frame, ground = l.group.level, style = b.style, node = b.node, x = x, y = y, w = l.boxes[cell].w, h = l.boxes[cell].h, ink = l.boxes[cell].style,
 		gap_x = around_x + b.x, baseline = around_y + b.y, gap_w = b.w, gap_h = b.h,
 	})
 }

@@ -200,7 +200,7 @@ Out :: struct {
 	inner:    u16, // Bars: the frame that they are for
 	turned:   bool, // Text: it runs from right to left. Rule: it lies between rows
 	line:     css.Word, // Rule: its style
-	ink:      u32, // and its color
+	ink:      u32, // and its color. Part: the style of the cell
 	ground:   u8, // while the list is made: it goes behind the text of the Group with that level. 0: it does not
 	style:    u32,
 	node:     Id,

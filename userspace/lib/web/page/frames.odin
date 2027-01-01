@@ -56,7 +56,7 @@ look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 		case .Cut:
 			s.clip = cut(s.clip, shifted(f.rect, s.shift))
 			s.painted = cut(s.painted, shifted(f.rect, s.shift))
-			if is_rounded(&p.styles[f.style]) {
+			if is_rounded(&p.styles[f.style]) || css.has_border_shape(&p.c, &p.styles[f.style]) {
 				s.effect = u16(i)
 			}
 			if one := scroll_of(p, f.node, false); one != nil { // by a script
@@ -66,7 +66,7 @@ look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 		case .Scroll:
 			s.view = shifted(f.rect, s.shift)
 			s.clip, s.painted = cut(s.clip, s.view), cut(s.painted, s.view)
-			if is_rounded(&p.styles[f.style]) {
+			if is_rounded(&p.styles[f.style]) || css.has_border_shape(&p.c, &p.styles[f.style]) {
 				s.effect = u16(i)
 			}
 			if one := scroll_of(p, f.node, false); one != nil {

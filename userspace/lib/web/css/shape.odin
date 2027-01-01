@@ -219,13 +219,21 @@ edges_done :: proc "contextless" (e: ^Edges) -> (count: int, is_even, ok: bool) 
 	return e.count, e.is_even, !e.cut
 }
 
-// The lines along edges, as a path
+// The lines along edges, as a path. Each part of it goes on until it is closed.
 edges_path :: proc "contextless" (p: ^draw.Path, edges: []Edge) {
-	for one, i in edges {
-		if i == 0 || one.a != edges[i - 1].b {
-			draw.move_to(p, f64(one.a.x), f64(one.a.y))
+	start: [2]f32
+	is_closed := true
+	for one in edges {
+		if is_closed {
+			start = one.a
+			draw.move_to(p, f64(start.x), f64(start.y))
 		}
-		draw.line_to(p, f64(one.b.x), f64(one.b.y))
+		is_closed = one.b == start
+		if is_closed { // so that a line along it has a corner there too
+			draw.path_close(p)
+		} else {
+			draw.line_to(p, f64(one.b.x), f64(one.b.y))
+		}
 	}
 }
 

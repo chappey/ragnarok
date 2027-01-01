@@ -305,6 +305,7 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 	case .Inset:         sides_put(c, s, &t, int(Lengths.Top))
 	case .Border_Width:  sides_put(c, s, &t, int(Lengths.Border_Top_Width))
 	case .Border_Radius: radii_put(c, s, &t)
+	case .Corner_Shape:  sides_put(c, s, &t, P_OTHERS + int(Others.Corner_Top_Left))
 	case .Border_Style:  sides_put(c, s, &t, P_WORDS + int(Words.Border_Top_Style))
 	case .Border_Color:  sides_put(c, s, &t, P_COLORS + int(Colors.Border_Top_Color))
 	case .Border, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left:
@@ -623,6 +624,8 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .View_Transition_Name: span_put(c, t, rare.view_name, "none")
 	case .Shape_Outside:     span_put(c, t, rare.shape, "none")
 	case .Clip_Path:         span_put(c, t, rare.clip, "none")
+	case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left: span_put(c, t, rare.corners[at - int(of_other(.Corner_Top_Left))], "round")
+	case .Border_Shape:      span_put(c, t, rare.border_shape, "none")
 	case .Shape_Margin:      length_put(t, rare.shape_margin)
 	case .Shape_Threshold:   number_put(t, rare.shape_threshold)
 	case .Anchor_Name:       span_put(c, t, rare.anchor_name, "none")
@@ -873,8 +876,9 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 		case .Stroke_Width:     return plain(c, s, &w, p, r.stroke_width, "1px")
 		case .Background_Size, .Mask_Size, .Grid_Auto_Columns, .Grid_Auto_Rows: return plain(c, s, &w, p, rare_text(r, o)^, "auto")
 		case .Mask_Position:    return plain(c, s, &w, p, r.mask_at, "0% 0%")
-		case .Transform, .Translate, .Rotate, .Scale, .Filter, .Backdrop_Filter, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside, .Clip_Path:
+		case .Transform, .Translate, .Rotate, .Scale, .Filter, .Backdrop_Filter, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside, .Clip_Path, .Border_Shape:
 			return plain(c, s, &w, p, rare_text(r, o)^, "none")
+		case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left: return plain(c, s, &w, p, rare_text(r, o)^, "round")
 		case .Rule_Width, .Rule_Color, .Row_Rule_Width, .Row_Rule_Color:
 			axis, part := gap_part(o, .Rule_Style, 3)
 			if r.rule_lists[axis][part].count > 0 {

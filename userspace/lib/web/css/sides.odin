@@ -19,10 +19,10 @@ from_right :: #force_inline proc "contextless" (s: ^Style) -> bool {
 @(private)
 is_flow_name :: proc "contextless" (name: string) -> bool {
 	switch html.lower(name[0]) {
-	case 'b', 'i', 'm', 'p': // border, inset, margin, padding
+	case 'b', 'c', 'i', 'm', 'p': // border, corner, inset, margin, padding
 	case: return false
 	}
-	return has_fold(name, "inline") || has_fold(name, "border-start") || has_fold(name, "border-end")
+	return has_fold(name, "inline") || has_fold(name, "border-start") || has_fold(name, "border-end") || has_fold(name, "corner-start") || has_fold(name, "corner-end")
 }
 
 @(private)
@@ -35,6 +35,9 @@ side_turned :: #force_inline proc "contextless" (side: int) -> int {
 turned :: proc "contextless" (p: Property) -> Property {
 	if first := of_length(.Radius_Top_Left); p >= first && p < first + 4 { // around the box, so each is beside its counterpart
 		return first + (p - first) ~ 1
+	}
+	if is_corner(p) {
+		return of_other(.Corner_Top_Left) + (p - of_other(.Corner_Top_Left)) ~ 1
 	}
 	for first in ([?]Property{of_length(.Top), of_length(.Margin_Top), of_length(.Padding_Top), of_length(.Border_Top_Width), of_word(.Border_Top_Style), of_color(.Border_Top_Color)}) {
 		if p >= first && p < first + 4 {

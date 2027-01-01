@@ -1,6 +1,7 @@
 package page
 
 import "lib:draw"
+import "lib:dsa"
 import "lib:math"
 import "lib:web/css"
 import "lib:web/layout"
@@ -10,8 +11,9 @@ import "lib:web/layout"
 GROUP_PIXELS  :: 256 << 10 // our choice, like the next one: of what is drawn aside to be scaled or turned
 CORNER_PIXELS :: 256 << 10 // a circle as wide as 512 of them
 
-// Of the four corners, from the upper left one on: how far each reaches across and down
-Radii :: [4][2]f32
+// Of the four corners, from the upper left one on: how far each reaches across and down, and how it bends: css.corner_curve, less 1.
+// So one that is {} is sharp.
+Radii :: [4][3]f32
 
 @(private)
 is_rounded :: proc "contextless" (s: ^css.Style) -> bool {
@@ -23,12 +25,74 @@ is_rounded :: proc "contextless" (s: ^css.Style) -> bool {
 	return false
 }
 
+// How much of a border a corner loses at its inner edge, as the line of both has the same width all around. Our choice: between the
+// shapes that are easily worked out it goes evenly.
+@(private = "file")
+bend_part :: proc "contextless" (bend: f32) -> f32 {
+	STRAIGHT :: 0.5858 // 2 - sqrt(2)
+	switch {
+	case bend >= 0:  return 1
+	case bend >= -1: return 1 + bend * (1 - STRAIGHT)
+	case:            return max(2 + bend, 0) * STRAIGHT
+	}
+}
+
+// How far a place is inside of the line of a corner, along with the slope there. `at` are parts of how far it reaches, from where
+// its center is if it is round. https://drafts.csswg.org/css-borders-4/#corner-shape-rendering
+@(private = "file")
+bend_off :: proc "contextless" (at: [2]f32, bend: f32) -> (off: f32, slope: [2]f32) {
+	STEEP :: 8 // our choice: from here on it is a corner
+	curve := bend + 1
+	at := at
+	if abs(curve) >= STEEP {
+		return 1 if curve > 0 else -1, {}
+	}
+	if curve < 0 { // the same from the other side
+		at = 1 - at
+	}
+	power := math.pow(f32(2), abs(curve))
+	x, y := math.pow(max(at.x, 1e-6), power - 1), math.pow(max(at.y, 1e-6), power - 1)
+	off = 1 - x * at.x - y * at.y
+	return -off if curve < 0 else off, {power * x, power * y}
+}
+
+// By how much corners across from each other have to shrink so that they do not meet, if one of them goes inward. The other one
+// counts as straight at least. https://drafts.csswg.org/css-borders-4/#corner-shape-constrain-radii
+@(private = "file")
+across_fit :: proc "contextless" (a, b: [3]f32, size: [2]f32) -> f32 {
+	if a == {} || b == {} || a.z >= -1 && b.z >= -1 || a.x + b.x <= size.x || a.y + b.y <= size.y {
+		return 1
+	}
+	STEPS :: 64 // our choice, like the 20 below
+	power := math.pow(f32(2), min(abs(min(a.z, -1) + 1), 8))
+	low, high := f32(0), f32(1)
+	for _ in 0 ..< 20 {
+		factor := (low + high) / 2
+		meets := false
+		for i in 0 ..= STEPS {
+			sine, cosine := math.sincos(f32(i) / STEPS * math.PI / 2)
+			along := [2]f32{math.pow(max(cosine, 0), 2 / power), math.pow(max(sine, 0), 2 / power)} * a.xy * factor // from its corner
+			at := 1 - (size - along) / (b.xy * factor)
+			if at.x > 0 && at.y > 0 {
+				off, _ := bend_off(at, min(b.z, -1))
+				meets ||= off < 0
+			}
+		}
+		if meets {
+			high = factor
+		} else {
+			low = factor
+		}
+	}
+	return high
+}
+
 // https://www.w3.org/TR/css-backgrounds-3/#corner-overlap
 @(private)
 radii_of :: proc "contextless" (c: ^css.Sheets, s: ^css.Style, w, h: f32) -> (radii: Radii) {
 	for &one, i in radii {
 		across, down := s.length[css.Lengths(int(css.Lengths.Radius_Top_Left) + i)], css.radius_down(c, s, i)
-		one = {max(across.px + f32(across.part) * w / 10000, 0), max(down.px + f32(down.part) * h / 10000, 0)}
+		one = {max(across.px + f32(across.part) * w / 10000, 0), max(down.px + f32(down.part) * h / 10000, 0), css.corner_curve(c, s, i) - 1}
 		if one.x == 0 || one.y == 0 { // it is square then
 			one = {}
 		}
@@ -44,7 +108,11 @@ radii_of :: proc "contextless" (c: ^css.Sheets, s: ^css.Style, w, h: f32) -> (ra
 	fit(&factor, radii[0].y, radii[3].y, h)
 	fit(&factor, radii[1].y, radii[2].y, h)
 	for &one in radii {
-		one *= factor
+		one.xy *= factor
+	}
+	factor = min(across_fit(radii[0], radii[2], {w, h}), across_fit({radii[1].y, radii[1].x, radii[1].z}, {radii[3].y, radii[3].x, radii[3].z}, {h, w}))
+	for &one in radii {
+		one.xy *= factor
 	}
 	return
 }
@@ -53,9 +121,9 @@ radii_of :: proc "contextless" (c: ^css.Sheets, s: ^css.Style, w, h: f32) -> (ra
 @(private)
 radii_inside :: proc "contextless" (radii: Radii, top, right, bottom, left: f32) -> Radii {
 	r := radii
-	less := Radii{{left, top}, {right, top}, {right, bottom}, {left, bottom}}
+	less := [4][2]f32{{left, top}, {right, top}, {right, bottom}, {left, bottom}}
 	for &one, i in r {
-		one -= less[i]
+		one.xy -= less[i] * bend_part(one.z)
 		if one.x <= 0 || one.y <= 0 {
 			one = {}
 		}
@@ -72,9 +140,9 @@ radii_around :: proc "contextless" (radii: Radii, out: f32) -> Radii {
 		if one == {} {
 			continue
 		}
-		for &radius in one {
+		for &radius in one[:2] {
 			part := min(radius / out, 1) - 1 if out > 0 else 0
-			radius = max(radius + out * (1 + part * part * part), 0)
+			radius = max(radius + out * (1 + part * part * part) * bend_part(one.z), 0)
 		}
 	}
 	return r
@@ -100,6 +168,14 @@ corner_cover :: proc "contextless" (r: draw.Rect, radii: ^Radii, i, x, y: int) -
 	if dx <= 0 || dy <= 0 {
 		return 255
 	}
+	if reach.z != 0 {
+		off, steep := bend_off({dx, dy}, reach.z)
+		if steep == {} {
+			return 255 if off > 0 else 0
+		}
+		steep /= reach.xy
+		return u32(clamp(off / math.sqrt(steep.x * steep.x + steep.y * steep.y) + 0.5, 0, 1) * 255 + 0.5)
+	}
 	// The way to an ellipse, as good as it gets from its slope
 	off := 1 - dx * dx - dy * dy
 	slope := 2 * math.sqrt(dx * dx / (reach.x * reach.x) + dy * dy / (reach.y * reach.y))
@@ -115,6 +191,18 @@ rounded_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [
 	border := [4]f32{}
 	for side in css.Side {
 		border[int(side)] = s.length[css.Lengths(int(css.Lengths.Border_Top_Width) + int(side))].px
+	}
+	if css.has_border_shape(&p.c, s) {
+		temp := dsa.arena_temp_begin(&p.layers)
+		defer dsa.arena_temp_end(temp)
+		left, top := int(border[int(css.Side.Left)] + 0.5), int(border[int(css.Side.Top)] + 0.5)
+		whole := draw.Rect{box.x - left, box.y - top, box.w + left + int(border[int(css.Side.Right)] + 0.5), box.h + top + int(border[int(css.Side.Bottom)] + 0.5)}
+		cover, ok := shape_keep(p, to, s, whole, box)
+		run_paint(p, to, from, corner, first, last, effect, depth)
+		if ok {
+			shape_put(to, &cover, cover.inner)
+		}
+		return
 	}
 	radii := radii_of(&p.c, s, f.w + border[int(css.Side.Left)] + border[int(css.Side.Right)], f.h + border[int(css.Side.Top)] + border[int(css.Side.Bottom)])
 	radii = radii_inside(radii, border[int(css.Side.Top)], border[int(css.Side.Right)], border[int(css.Side.Bottom)], border[int(css.Side.Left)])
@@ -487,6 +575,13 @@ shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, box: draw.Rect,
 			}
 			radius = min(radius, w / 2, h / 2)
 		}
+		// One without blur has corners that bend as those of the box do. (Limit: a blurred one is round)
+		is_bent := false
+		for &radius in radii {
+			is_bent ||= one.blur <= 0.5 && radius.z != 0
+		}
+		whole := draw.Rect{int(math.floor(left + 0.5)), int(math.floor(top + 0.5)), int(w + 0.5), int(h + 0.5)}
+		bent := radii_around(radii^, spread) if spread >= 0 else radii_inside(radii^, -spread, -spread, -spread, -spread)
 		area := box
 		if !inset {
 			area = {int(left - reach) - 1, int(top - reach) - 1, int(w + 2 * reach) + 3, int(h + 2 * reach) + 3}
@@ -522,6 +617,12 @@ shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, box: draw.Rect,
 				part := clamp(0.5 - away, 0, 1)
 				if one.blur > 0.5 {
 					part = smooth_step(away / sigma)
+				} else if is_bent {
+					cover := u32(255 if draw.contains(whole, {x, y}) else 0)
+					for corner := 0; corner < 4 && cover > 0; corner += 1 {
+						cover = min(cover, corner_cover(whole, &bent, corner, x, y))
+					}
+					part = f32(cover) / 255
 				}
 				if inset {
 					part = 1 - part

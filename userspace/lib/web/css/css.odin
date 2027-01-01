@@ -146,6 +146,7 @@ Others :: enum u8 {
 	Row_Inset_Cap_Start, Row_Inset_Cap_End, Row_Inset_Junction_Start, Row_Inset_Junction_End,
 	Contain, Content_Visibility, Intrinsic_Width, Intrinsic_Height,
 	Shape_Outside, Shape_Margin, Shape_Threshold, Clip_Path, // see shape.odin
+	Corner_Top_Left, Corner_Top_Right, Corner_Bottom_Right, Corner_Bottom_Left, Border_Shape, // see corner.odin
 	Zoom, // worked out before all others
 	Font_Ligatures, // font-variant-ligatures
 	Font_Size_Adjust, // see face.odin
@@ -318,6 +319,8 @@ Rare :: struct {
 	view_name:  Span, // view-transition-name, for effects_of
 	shape:      Span, // shape-outside, for shape_of
 	clip:       Span, // clip-path, for clip_of
+	corners:    [4]Span, // corner-shape, for corner_curve
+	border_shape: Span, // for border_shapes
 	moving:     Span, // the variables that `transition-property` names, for custom_moving
 	anchored:   [int(Lengths.Margin_Left) + 1]Span, // by Lengths: the texts of those that go by an anchor
 	rule_lists: [2][3]Span, // for rules_open: the styles, widths and colors of the lines between columns and rows, if there are several
@@ -432,6 +435,7 @@ Sheets :: struct {
 	quotes:       [QUOTES_MOST]Span, // the marks for each depth in turn; 0 is for ours, and 1 is without any
 	quotes_count: int,
 	has_near:     bool, // a length is a part of one of them
+	has_border_shapes: bool, // perhaps: a sheet speaks of them
 	in_has:       bool, // a :has() is being read
 	scope:        Id, // of the Question that is being asked, or 0
 	scripts:      bool, // of the page are run. For the caller to set
@@ -660,6 +664,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
 	c.item_name = {}
 	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false
+	c.has_border_shapes = false
 	c.quotes_count, c.asked_count, c.registered_count, c.font_face_count = 2, 0, 0, 0
 	c.keyframes_count = 0
 	c.taint_count, c.starting_taints, c.frames_taint = 0, 0, false

@@ -18,7 +18,7 @@ Short :: enum u8 {
 	Row_Insets, Row_Insets_Start, Row_Insets_End, Row_Insets_Cap, Row_Insets_Junction,
 	Both_Insets, Both_Insets_Start, Both_Insets_End, Both_Insets_Cap, Both_Insets_Junction,
 	Both_Cap_Start, Both_Cap_End, Both_Junction_Start, Both_Junction_End,
-	Transition, Baseline_Shift, Text_Emphasis,
+	Transition, Baseline_Shift, Text_Emphasis, Corner_Shape,
 }
 
 @(private)
@@ -135,6 +135,7 @@ KNOWN := [?]Known {
 	{"border-right-color", Property(P_COLORS + int(Colors.Border_Right_Color)), .None},
 	{"border-right-style", Property(P_WORDS + int(Words.Border_Right_Style)), .None},
 	{"border-right-width", Property(Lengths.Border_Right_Width), .None},
+	{"border-shape", Property(P_OTHERS + int(Others.Border_Shape)), .None},
 	{"border-spacing", 0, .Border_Spacing},
 	{"border-start-end-radius", Property(Lengths.Radius_Top_Right), .None},
 	{"border-start-start-radius", Property(Lengths.Radius_Top_Left), .None},
@@ -193,6 +194,15 @@ KNOWN := [?]Known {
 	{"content", Property(P_OTHERS + int(Others.Content)), .None},
 	{"content-visibility", Property(P_OTHERS + int(Others.Content_Visibility)), .None},
 	{"continue", Property(P_OTHERS + int(Others.Continue)), .None},
+	{"corner-bottom-left-shape", Property(P_OTHERS + int(Others.Corner_Bottom_Left)), .None},
+	{"corner-bottom-right-shape", Property(P_OTHERS + int(Others.Corner_Bottom_Right)), .None},
+	{"corner-end-end-shape", Property(P_OTHERS + int(Others.Corner_Bottom_Right)), .None},
+	{"corner-end-start-shape", Property(P_OTHERS + int(Others.Corner_Bottom_Left)), .None},
+	{"corner-shape", 0, .Corner_Shape},
+	{"corner-start-end-shape", Property(P_OTHERS + int(Others.Corner_Top_Right)), .None},
+	{"corner-start-start-shape", Property(P_OTHERS + int(Others.Corner_Top_Left)), .None},
+	{"corner-top-left-shape", Property(P_OTHERS + int(Others.Corner_Top_Left)), .None},
+	{"corner-top-right-shape", Property(P_OTHERS + int(Others.Corner_Top_Right)), .None},
 	{"counter-increment", Property(P_OTHERS + int(Others.Counter_Increment)), .None},
 	{"counter-reset", Property(P_OTHERS + int(Others.Counter_Reset)), .None},
 	{"counter-set", Property(P_OTHERS + int(Others.Counter_Set)), .None},

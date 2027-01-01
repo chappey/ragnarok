@@ -142,8 +142,19 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 			ground.x, ground.y = at_pixel(o.gap_x, x, area.x), at_pixel(o.baseline, y, area.y)
 			ground.w = at_pixel(o.gap_x + o.gap_w, x, area.x) - ground.x
 			ground.h = at_pixel(o.baseline + o.gap_h, y, area.y) - ground.y
+			temp := dsa.arena_temp_begin(&p.layers)
+			defer dsa.arena_temp_end(temp)
+			cell := &p.styles[o.ink]
+			cover: Shape_Cover
+			is_shaped := false
+			if css.has_border_shape(&p.c, cell) {
+				cover, is_shaped = shape_keep(p, into, cell, r, r)
+			}
 			fill(into, r, s.color[.Background_Color])
 			ground_picture(p, draw.clipped(into, r), ground, s, o.frame)
+			if is_shaped {
+				shape_put(into, &cover, cover.outer)
+			}
 			return
 		}
 		if .Shared in o.ends {
@@ -270,8 +281,19 @@ fill :: proc "contextless" (to: draw.Surface, r: draw.Rect, color: u32) {
 
 // The background of a box, and its borders on the inside of `around`
 @(private)
-back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Rect, s: ^css.Style, ends: bit_set[layout.End; u8], frame: u16) {
+back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Rect, s: ^css.Style, ends: bit_set[layout.End; u8], frame: u16, is_shaped := false) {
 	if around.w <= 0 || around.h <= 0 {
+		return
+	}
+	if !is_shaped && css.has_border_shape(&p.c, s) {
+		temp := dsa.arena_temp_begin(&p.layers)
+		defer dsa.arena_temp_end(temp)
+		cover, ok := shape_keep(p, to, s, r, r)
+		back_paint(p, to, r, around, s, ends, frame, true)
+		if ok {
+			shape_border(to, &cover, s)
+			shape_put(to, &cover, cover.outer)
+		}
 		return
 	}
 	border: [css.Side]int
@@ -291,7 +313,7 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 	color := s.color[.Background_Color]
 	radii: Radii
 	kept: Corners
-	round := is_rounded(s)
+	round := is_rounded(s) && !is_shaped
 	if round {
 		radii = radii_of(&p.c, s, f32(r.w), f32(r.h))
 		if .Left not_in ends {
@@ -336,6 +358,9 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 	if s.shadowed {
 		inside := radii_inside(radii, f32(border[.Top]), f32(border[.Right]), f32(border[.Bottom]), f32(border[.Left]))
 		shadows_paint(p, to, inner, &inside, s, true)
+	}
+	if is_shaped { // its border is for whoever asks
+		return
 	}
 	inks: [css.Side]u32
 	for side in css.Side {
@@ -682,7 +707,8 @@ picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 			}
 		}
 		if from, ok := node_picture(p, ask); ok && from.pixels != nil {
-			if !is_rounded(s) {
+			is_shaped := css.has_border_shape(&p.c, s)
+			if !is_rounded(s) && !is_shaped {
 				picture_draw(draw.clipped(to, r), at, from)
 				return
 			}
@@ -692,6 +718,17 @@ picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 			}
 			radii := radii_of(&p.c, s, f32(r.w) + less[.Left] + less[.Right], f32(r.h) + less[.Top] + less[.Bottom])
 			radii = radii_inside(radii, less[.Top], less[.Right], less[.Bottom], less[.Left])
+			if is_shaped {
+				temp := dsa.arena_temp_begin(&p.layers)
+				defer dsa.arena_temp_end(temp)
+				left, top := int(less[.Left] + 0.5), int(less[.Top] + 0.5)
+				cover, shaped := shape_keep(p, to, s, {r.x - left, r.y - top, r.w + left + int(less[.Right] + 0.5), r.h + top + int(less[.Bottom] + 0.5)}, r)
+				picture_draw(draw.clipped(to, r), at, from)
+				if shaped {
+					shape_put(to, &cover, cover.inner)
+				}
+				return
+			}
 			kept := corners_keep(p, to, r, &radii)
 			picture_draw(draw.clipped(to, r), at, from)
 			corners_put(p, to, r, &radii, &kept)
