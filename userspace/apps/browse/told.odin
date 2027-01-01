@@ -260,6 +260,31 @@ told_details :: proc "contextless" (node: html.Id) -> bool {
 	return true
 }
 
+// A button was clicked that sends and resets nothing, but can be for a popover.
+told_button :: proc "contextless" (node: html.Id) {
+	if is_on() {
+		run_begin()
+		dom.button_send(g_scripts.dom, node)
+	}
+}
+
+// The mouse went down or up, which takes away popovers that it is not in.
+told_press :: proc "contextless" (node: html.Id, is_down: bool) {
+	if is_on() {
+		run_begin()
+		dom.popovers_press(g_scripts.dom, node, is_down)
+	}
+}
+
+// Takes the last popover away. False if there is none.
+told_escape :: proc "contextless" () -> bool {
+	if !is_on() {
+		return false
+	}
+	run_begin()
+	return dom.popover_close(g_scripts.dom)
+}
+
 // Follows a link whose address is a script. False if it is none, or if no script runs here.
 told_link :: proc "contextless" (href: string) -> bool {
 	copied: Address

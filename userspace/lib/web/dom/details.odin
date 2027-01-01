@@ -103,7 +103,7 @@ details_note :: proc "contextless" (d: ^Dom, id: Id, name: string, had: bool) {
 	if had == has {
 		return
 	}
-	toggle_later(d, id, had)
+	toggle_later(d, id, details_toggled, .Details, had, has)
 	for has {
 		other := rival(d, id)
 		if other == 0 || !shut(d, other) {
@@ -137,34 +137,49 @@ details_came :: proc "contextless" (d: ^Dom, id: Id) {
 	defer d.is_changing = was
 	d.has_groups |= has_attr(d, id, "name")
 	if has_attr(d, id, "open") {
-		toggle_later(d, id, false)
+		toggle_later(d, id, details_toggled, .Details, false, true)
 		if rival(d, id, ahead = true) != 0 {
 			shut(d, id)
 		}
 	}
 }
 
+@(private = "file")
+details_toggled :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return toggle_told(vm, args)
+}
+
+// An event about something that opens or closes. https://html.spec.whatwg.org/multipage/interaction.html#toggleevent
+@(private)
+toggle_make :: proc "contextless" (d: ^Dom, type: Value, was_open, is_open: bool, source: Value, flags: Event_Flags) -> (e: ^js.Host, ok: bool) {
+	e = event_make(d, .Toggle_Event, type, flags + {.Ready, .Trusted}) or_return
+	js.keep(&d.vm, js.object_value(e))
+	field_put(e, .Toggle_Event, "oldState", text_value(&d.vm, "open" if was_open else "closed") or_return)
+	field_put(e, .Toggle_Event, "newState", text_value(&d.vm, "open" if is_open else "closed") or_return)
+	field_put(e, .Toggle_Event, "source", source)
+	return e, true
+}
+
+// What `toggle_later` has put off
+@(private)
+toggle_told :: proc "contextless" (vm: ^VM, args: []Value) -> (result: Value, ok: bool) {
+	d := of(vm)
+	target, _ := js.as_host(args[0])
+	type := js.keep(vm, text_value(vm, "toggle") or_return)
+	e := toggle_make(d, type, args[1] == js.TRUE, args[2] == js.TRUE, args[3], {}) or_return
+	_ = dispatch(d, target, e) or_return
+	return js.UNDEFINED, true
+}
+
 // Sends `toggle` when the script is over. If one is on its way it goes, and the new one says how it was before that.
 // https://html.spec.whatwg.org/multipage/interactive-elements.html#queue-a-details-toggle-event-task
-@(private = "file")
-toggle_later :: proc "contextless" (d: ^Dom, id: Id, was_open: bool) {
-	tell :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-		d := of(vm)
-		target, _ := js.as_host(args[0])
-		type := text_value(vm, "toggle") or_return
-		e := event_make(d, .Toggle_Event, type, {.Ready, .Trusted}) or_return
-		js.keep(vm, js.object_value(e))
-		for name, i in ([2]string{"oldState", "newState"}) {
-			field_put(e, .Toggle_Event, name, text_value(vm, "open" if args[i + 1] == js.TRUE else "closed") or_return)
-		}
-		_ = dispatch(d, target, e) or_return
-		return js.UNDEFINED, true
-	}
+@(private)
+toggle_later :: proc "contextless" (d: ^Dom, id: Id, tell: js.Native_Proc, topic: Topic, was_open, is_open: bool, source := js.NULL) -> bool {
 	was := js.bool_value(was_open)
-	if t, _ := later_find(d, id); t != nil {
+	if t, _ := later_find(d, id, topic); t != nil {
 		was = (^js.Array)(js.as_object(t.args)).items[1]
 	}
 	mark := d.vm.temps_count
 	defer d.vm.temps_count = mark
-	later_once(d, id, tell, was, js.bool_value(has_attr(d, id, "open")))
+	return later_once(d, id, tell, was, js.bool_value(is_open), source, topic = topic)
 }

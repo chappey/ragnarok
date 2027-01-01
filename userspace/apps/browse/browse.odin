@@ -444,6 +444,10 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 	if whole != keys.ESCAPE && (whole != 'J' || is_typed) && !told_key(key, repeats) {
 		return
 	}
+	if whole == keys.ESCAPE && told_escape() {
+		g_view_due = true
+		return
+	}
 	if page.focused(g_page) != 0 {
 		switch whole {
 		case keys.ESCAPE:            focus_set(0)
@@ -598,7 +602,18 @@ press_begin :: proc "contextless" (at: [2]int) {
 	x, y := on_page(at)
 	out, byte, ok := page.text_near(g_page, x, y)
 	g_press.caret, g_press.has_caret = {out, byte}, ok
-	told_mouse(node_at(at), "mousedown", at)
+	mouse_press(at, true)
+}
+
+// Scripts hear of it first, and can change the page.
+@(private = "file")
+mouse_press :: proc "contextless" (at: [2]int, is_down: bool) {
+	node := node_at(at)
+	whose := html.ref_of(&g_page.d, node)
+	told_mouse(node, "mousedown" if is_down else "mouseup", at)
+	if id := html.find(&g_page.d, whose); id != 0 {
+		told_press(id, is_down)
+	}
 }
 
 @(private = "file")
@@ -631,7 +646,7 @@ press_end :: proc "contextless" (at: [2]int) {
 	g_states_due |= page.point(g_page, 0, .Active)
 	hover_look(at)
 	if !g_press.on_bar {
-		told_mouse(node_at(at), "mouseup", at)
+		mouse_press(at, false)
 	}
 	if !click {
 		return

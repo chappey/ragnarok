@@ -98,6 +98,9 @@ held_put :: proc "contextless" (e: ^js.Host, of: Interface, held: Modifiers) {
 }
 
 mouse_send :: proc "contextless" (d: ^Dom, id: Id, type: string, m: Mouse) -> (is_fine: bool) {
+	if type == "click" {
+		d.clicked = html.ref_of(doc(d), id) if id != 0 else {}
+	}
 	fill :: proc "contextless" (d: ^Dom, e: ^js.Host, data: rawptr) -> bool {
 		m := (^Mouse)(data)
 		field_put(e, .Ui_Event, "view", js.vm_global(&d.vm))

@@ -21,7 +21,7 @@ Interface :: enum u8 {
 	Headers, Request, Response, Form_Data, Blob, File, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
-	Close_Event, Page_Event, Version_Event, Storage_Event, Animation_Event, Transition_Event, Playback_Event, Toggle_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
+	Close_Event, Page_Event, Version_Event, Storage_Event, Animation_Event, Transition_Event, Playback_Event, Toggle_Event, Command_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
 	Element_Internals, Validity_State, Custom_State_Set, Media_Error,
 	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata, Xml_Document,
 	Audio_Maker, Option_Maker, File_Reader, Path, Context_2D, Canvas_Gradient, Canvas_Pattern, Image_Data, Text_Metrics, Worker, Worker_Scope,
@@ -97,6 +97,7 @@ KINDS := [Interface]Kind {
 	.Selection = {"Selection", .None}, .Node_Iterator = {"NodeIterator", .None}, .Cdata = {"CDATASection", .Text}, .Xml_Document = {"XMLDocument", .Document},
 	.Close_Event = {"CloseEvent", .Event}, .Page_Event = {"PageTransitionEvent", .Event}, .Storage_Event = {"StorageEvent", .Event},
 	.Animation_Event = {"AnimationEvent", .Event}, .Transition_Event = {"TransitionEvent", .Event}, .Toggle_Event = {"ToggleEvent", .Event},
+	.Command_Event = {"CommandEvent", .Event},
 	.Form_Data_Event = {"FormDataEvent", .Event}, .Clipboard_Event = {"ClipboardEvent", .Event}, .Drag_Event = {"DragEvent", .Mouse_Event},
 	.Audio_Maker = {"Audio", .Audio}, .Option_Maker = {"Option", .Option}, .File_Reader = {"FileReader", .Event_Target}, .Path = {"Path2D", .None},
 	.Context_2D = {"CanvasRenderingContext2D", .None}, .Canvas_Gradient = {"CanvasGradient", .None}, .Canvas_Pattern = {"CanvasPattern", .None},
@@ -345,7 +346,7 @@ classes_fill :: proc "contextless" () {
 		case .Input:    of(which, CARET_METHODS[:], INPUT_ROWS[:])
 		case .Textarea: of(which, CARET_METHODS[:], AREA_ROWS[:])
 		case .Label:    of(which, {}, LABEL_ROWS[:])
-		case .Button:   of(which, CHECK_METHODS[:], OWNED_ROWS[:])
+		case .Button:   of(which, CHECK_METHODS[:], BUTTON_ROWS[:])
 		case .Fieldset: of(which, CHECK_METHODS[:], FIELDSET_ROWS[:])
 		case .Object:   of(which, CHECK_METHODS[:], OWNED_ROWS[:1])
 		case .Select:   of(which, SELECT_METHODS[:], SELECT_ROWS[:])
@@ -778,7 +779,9 @@ ELEMENT_ROWS := [?]js.Accessor_Row {
 	{"scrollLeft", size_get, size_set, i32(Size_Get.Scroll_Left)}, {"scrollTop", size_get, size_set, i32(Size_Get.Scroll_Top)},
 }
 @(private)
-HTML_METHODS := [?]js.Method{{"attachInternals", element_attach_internals, 0}, {"blur", element_blur, 0}, {"click", element_click, 0}, {"focus", element_focus, 0}}
+HTML_METHODS := [?]js.Method{{"attachInternals", element_attach_internals, 0}, {"blur", element_blur, 0}, {"click", element_click, 0}, {"focus", element_focus, 0},
+	{"hidePopover", element_hide_popover, 0}, {"showPopover", element_show_popover, 0}, {"togglePopover", element_toggle_popover, 0},
+}
 @(private)
 HTML_ROWS := [?]js.Accessor_Row {
 	{"offsetLeft", size_get, nil, i32(Size_Get.Offset_Left)}, {"offsetTop", size_get, nil, i32(Size_Get.Offset_Top)},
@@ -787,6 +790,7 @@ HTML_ROWS := [?]js.Accessor_Row {
 	{"contentEditable", element_get_editable, element_set_editable, 0}, {"isContentEditable", element_is_editable, nil, 0},
 	{"dataset", element_get_dataset, nil, 0}, {"innerText", element_get_inner_text, element_set_inner_text, 0},
 	{"outerText", element_get_inner_text, nil, 0}, {"style", element_get_style, element_set_style, 0}, {"tabIndex", element_get, element_set, 4},
+	{"popover", element_get_popover, element_set_popover, 0},
 }
 @(private)
 SVG_ROWS := [?]js.Accessor_Row{{"dataset", element_get_dataset, nil, 0}, {"style", element_get_style, element_set_style, 0}, {"tabIndex", element_get, element_set, 4}}
@@ -846,6 +850,12 @@ FORM_METHODS := [?]js.Method{{"checkValidity", form_check_native, 0}, {"reportVa
 @(private)
 OWNED_ROWS := [?]js.Accessor_Row{{"form", control_get, nil, i32(Control_Get.Form)}, {"labels", control_get, nil, i32(Control_Get.Labels)}}
 @(private)
+BUTTON_ROWS := [?]js.Accessor_Row {
+	{"form", control_get, nil, i32(Control_Get.Form)}, {"labels", control_get, nil, i32(Control_Get.Labels)},
+	{"command", button_get_command, button_set_command, 0}, {"commandForElement", aim_get, aim_set, i32(Aim.Command)},
+	{"popoverTargetElement", aim_get, aim_set, i32(Aim.Popover)}, {"type", button_get_type, button_set_type, 0},
+}
+@(private)
 FIELDSET_ROWS := [?]js.Accessor_Row{{"elements", node_get_list, nil, i32(List.Fields)}, {"form", control_get, nil, i32(Control_Get.Form)}}
 @(private)
 LABEL_ROWS := [?]js.Accessor_Row{{"control", control_get, nil, i32(Control_Get.Label_Control)}, {"form", control_get, nil, i32(Control_Get.Label_Form)}}
@@ -856,6 +866,7 @@ INPUT_ROWS := [?]js.Accessor_Row {
 	{"selectionEnd", control_get, control_set, i32(Control_Get.End)}, {"selectionStart", control_get, control_set, i32(Control_Get.Start)},
 	{"selectionDirection", control_get, control_set, i32(Control_Get.Way)},
 	{"value", control_get, control_set, i32(Control_Get.Value)},
+	{"popoverTargetElement", aim_get, aim_set, i32(Aim.Popover)},
 }
 @(private)
 AREA_ROWS := [?]js.Accessor_Row {

@@ -92,6 +92,7 @@ customs_mark :: proc "contextless" (d: ^Dom) {
 	js.vm_mark(&d.vm, d.awaited_names)
 	js.vm_mark(&d.vm, d.hidden)
 	js.vm_mark(&d.vm, d.typed)
+	js.vm_mark(&d.vm, d.aimed)
 	js.vm_mark(&d.vm, d.player)
 }
 
@@ -491,6 +492,7 @@ custom_attr_note :: proc "contextless" (d: ^Dom, id: Id, name: string, called: h
 @(private)
 reactions_run :: proc "contextless" (vm: ^VM, user_ptr: rawptr) -> bool {
 	d := (^Dom)(user_ptr)
+	popovers_settle(d) or_return
 	if d.reactions == js.UNDEFINED {
 		return true
 	}

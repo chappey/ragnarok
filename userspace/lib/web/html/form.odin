@@ -36,7 +36,17 @@ control_of :: proc "contextless" (d: ^Document, id: Id) -> Control {
 	case .Textarea: return .Area
 	case .Select:   return .Select
 	case .Button: // https://html.spec.whatwg.org/multipage/form-elements.html#attr-button-type
-		return .Reset if same(type, "reset") else .Button if same(type, "button") else .Submit
+		if same(type, "reset") {
+			return .Reset
+		}
+		if !same(type, "submit") { // one with a command for another element sends nothing unless it says so
+			_, commands := attr(d, id, "command")
+			_, aims := attr(d, id, "commandfor")
+			if commands || aims || same(type, "button") {
+				return .Button
+			}
+		}
+		return .Submit
 	case .Input: // https://html.spec.whatwg.org/multipage/input.html#attr-input-type. Unknown ones are text
 		switch {
 		case same(type, "password"): return .Password

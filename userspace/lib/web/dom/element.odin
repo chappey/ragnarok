@@ -97,6 +97,12 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 	if len(name) > 2 && name[:2] == "on" {
 		handler_forget(d, id, name[2:])
 	}
+	if d.popover_count > 0 && name == "popover" {
+		popover_note(d, id, before, had)
+	}
+	if d.aimed != js.UNDEFINED && (tag == .Button || tag == .Input) {
+		aim_note(d, id, name)
+	}
 	if tag == .Img || tag == .Source || tag == .Link {
 		picture_note(d, id, name)
 	} else if tag == .Canvas {
@@ -397,7 +403,8 @@ REFLECTS := [?]Reflect {
 	{on = .Area, name = "shape", attr = "shape"}, {on = .Area, name = "target", attr = "target"},
 	{on = .Base, name = "href", attr = "href", kind = .Url}, {on = .Base, name = "target", attr = "target"},
 	{on = .Button, name = "name", attr = "name"}, {on = .Button, name = "value", attr = "value"}, {on = .Button, name = "disabled", attr = "disabled", kind = .Flag},
-	{on = .Button, name = "type", attr = "type", kind = .Word, words = "submit reset button"},
+	{on = .Button, name = "popoverTargetAction", attr = "popovertargetaction", kind = .Word, words = "toggle show hide"},
+	{on = .Input, name = "popoverTargetAction", attr = "popovertargetaction", kind = .Word, words = "toggle show hide"},
 	{on = .Button, name = "formAction", attr = "formaction", kind = .Url_Or_Page}, {on = .Button, name = "formTarget", attr = "formtarget"},
 	{on = .Button, name = "formEnctype", attr = "formenctype", kind = .Word, words = " " + ENCTYPES, other = "application/x-www-form-urlencoded"},
 	{on = .Button, name = "formMethod", attr = "formmethod", kind = .Word, words = " get post dialog", other = "get"},

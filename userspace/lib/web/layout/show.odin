@@ -13,12 +13,16 @@ Of what is in the flow, the backgrounds of all blocks go behind all text and pic
 on others, so the list has the order of the page unless there is such a place.
 */
 
+TOPS_MOST :: 64 // our choice: what is in the top layer at once
+
 @(private)
 Shower :: struct {
 	owner:  u32, // the style whose background is that of the page
 	later:  [1024]Late, // our choice: floats and positioned boxes, of all contexts that are not done yet
 	count:  int,
 	back:   int, // how many were drawn after the box itself of the last context
+	tops:   [TOPS_MOST]Late, // those of Layout.tops that were found, each at its place there
+	waits:  [TOPS_MOST]bool, // which of them are not shown yet
 }
 
 @(private)
@@ -157,6 +161,32 @@ page_show :: proc "contextless" (l: ^Layout, root, owner: u32) {
 	sh := Shower{owner = owner}
 	l.group = {}
 	context_show(l, &sh, {box = root})
+	for { // one can have others in it
+		at := 0
+		for at < len(l.tops) && !sh.waits[at] {
+			at += 1
+		}
+		if at == len(l.tops) {
+			break
+		}
+		sh.waits[at] = false
+		context_show(l, &sh, sh.tops[at])
+	}
+}
+
+// Where a box is in the top layer, or -1. https://drafts.csswg.org/css-position-4/#top-layer
+// (Limit: what is transformed or see-through around it still changes it, and it has no ::backdrop.)
+@(private = "file")
+top_at :: proc "contextless" (l: ^Layout, box: u32) -> int {
+	if len(l.tops) > 0 && l.boxes[box].node != 0 {
+		ref := html.ref_of(l.d, l.boxes[box].node)
+		for top, i in l.tops {
+			if top == ref {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // Shows a box and then those in it that had to wait. Those of a box that is no context wait for the one around it.
@@ -743,6 +773,10 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 				}
 			} else if b.floats {
 				place.frame = float_frame(l, place.box, place.y, place.frame)
+			}
+			if top := top_at(l, place.box) if is_out else -1; top >= 0 {
+				sh.tops[top], sh.waits[top] = place^, true
+				return
 			}
 			place.order = FLOAT
 			place.under = !is_late && css.rare_of(l.c, s).shape.count > 0

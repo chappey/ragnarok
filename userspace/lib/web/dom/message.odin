@@ -35,12 +35,12 @@ later_by :: proc "contextless" (d: ^Dom, wait: f64, native: js.Native_Proc, args
 // The timer that `later_once` has made for this element, or nil, and whether there is room for another one. Half of the places
 // are left for the timers of scripts.
 @(private)
-later_find :: proc "contextless" (d: ^Dom, id: Id) -> (at: ^Timer, has_room: bool) {
+later_find :: proc "contextless" (d: ^Dom, id: Id, topic := Topic.Any) -> (at: ^Timer, has_room: bool) {
 	ref := html.ref_of(doc(d), id)
 	spend(d, TIMERS_MOST / 8)
 	free := 0
 	for &t in d.timers {
-		if t.id != 0 && t.about == ref {
+		if t.id != 0 && t.about == ref && t.topic == topic {
 			at = &t
 		}
 		free += int(t.id == 0)
@@ -51,8 +51,8 @@ later_find :: proc "contextless" (d: ^Dom, id: Id) -> (at: ^Timer, has_room: boo
 // The same as `later` for an event of an element, whose wrapper is the first argument. In place of one that is still on its way,
 // and not at all if there are too many: that is no fault of the script, which may not even know of it.
 @(private)
-later_once :: proc "contextless" (d: ^Dom, id: Id, native: js.Native_Proc, args: ..Value) -> bool {
-	at, has_room := later_find(d, id)
+later_once :: proc "contextless" (d: ^Dom, id: Id, native: js.Native_Proc, args: ..Value, topic := Topic.Any) -> bool {
+	at, has_room := later_find(d, id, topic)
 	if !has_room {
 		return true
 	}
@@ -65,7 +65,7 @@ later_once :: proc "contextless" (d: ^Dom, id: Id, native: js.Native_Proc, args:
 	serial, ok := later(d, native, ..values[:count])
 	for &t in d.timers {
 		if ok && t.id == serial {
-			t.about = html.ref_of(doc(d), id)
+			t.about, t.topic = html.ref_of(doc(d), id), topic
 		}
 	}
 	return ok

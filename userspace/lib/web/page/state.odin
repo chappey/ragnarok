@@ -81,6 +81,13 @@ is_state :: proc "contextless" (user_ptr: rawptr, id: Id, state: css.State) -> b
 			can_write = has && !html.same(edits, "false")
 		}
 		return can_write == (state == .Read_Write)
+	case .Popover_Open:
+		ref := html.ref_of(&p.d, id)
+		for top in p.tops[:p.top_count] {
+			if top == ref {
+				return true
+			}
+		}
 	case .Custom: // see has_state
 	}
 	return false
@@ -91,6 +98,8 @@ has_state :: proc "contextless" (user_ptr: rawptr, id: Id, name: string) -> bool
 	p := (^Page)(user_ptr)
 	return p.has_state != nil && p.has_state(p.defined_user_ptr, id, name)
 }
+
+TOPS_MOST :: layout.TOPS_MOST
 
 CHAIN_MOST :: 2 * html.DEPTH_MOST
 
@@ -138,6 +147,13 @@ defined_changed :: proc "contextless" (p: ^Page, id: Id) -> bool {
 validity_changed :: proc "contextless" (p: ^Page, id: Id) -> bool {
 	ids := [1]Id{id}
 	return css.states_changed(&p.c, ids[:], {.Valid, .Invalid})
+}
+
+// An element came to the top layer, or left it. `restyle` has something to do then.
+top_changed :: proc "contextless" (p: ^Page, id: Id) {
+	ids := [1]Id{id}
+	css.states_changed(&p.c, ids[:], {.Popover_Open})
+	p.places_due = true // it can be shown all the time, and is above others only now
 }
 
 // It gave the element another state, or took one away.

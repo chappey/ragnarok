@@ -51,6 +51,7 @@ Part_Kind :: enum u8 {
 Part :: struct {
 	kind:   Part_Kind,
 	folds:  bool, // the value of an attribute in any case
+	only_html: bool, // an attribute only counts at an element of HTML
 	tag:    html.Tag,
 	name:   Span,
 	value:  Span,
@@ -75,6 +76,7 @@ State :: enum u8 {
 	Optional,
 	Read_Write, // https://www.w3.org/TR/selectors-4/#rw-pseudos
 	Read_Only,
+	Popover_Open, // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-popover-open
 	Custom, // :state(), with the name in the value. https://html.spec.whatwg.org/multipage/semantics-other.html#selector-custom
 }
 
@@ -324,6 +326,7 @@ attr_read :: proc "contextless" (r: ^Reader) -> (p: Part, ok: bool) {
 	}
 	t = next_solid(r)
 	if t.kind == .Close {
+		p.only_html = r.c.origin == .Browser // `hidden` and `popover` mean nothing to an <svg>, but <math> has a `dir`
 		return p, true
 	}
 	if t.kind != .Delim {
@@ -484,7 +487,8 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 			p.offset = 1
 		case html.same(name, "target"),
 		     html.same(name, "indeterminate"), html.same(name, "autofill"),
-		     html.same(name, "fullscreen"), html.same(name, "modal"), html.same(name, "popover-open"): p.kind = .Never
+		     html.same(name, "fullscreen"), html.same(name, "modal"): p.kind = .Never
+		case html.same(name, "popover-open"): p.kind, p.state = .State, .Popover_Open
 		case html.same(name, "scope"): p.kind = .Scope if c.scope != 0 else .Root
 		case html.same(name, "valid"):      p.kind, p.state = .State, .Valid
 		case html.same(name, "invalid"):    p.kind, p.state = .State, .Invalid
@@ -963,7 +967,7 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 		return ok && value == text_of(c, p.name)
 	case .Attr, .Attr_Is, .Attr_Word, .Attr_Dash, .Attr_Starts, .Attr_Ends, .Attr_Has:
 		have, ok := attr_of(c, id, text_of(c, p.name))
-		if !ok {
+		if !ok || p.only_html && n.space != .None {
 			return false
 		}
 		want := text_of(c, p.value)

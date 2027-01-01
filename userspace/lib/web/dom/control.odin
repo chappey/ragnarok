@@ -1104,6 +1104,7 @@ click :: proc "contextless" (d: ^Dom, target: ^js.Host, id: Id, e: ^js.Host) -> 
 	if which == 0 {
 		return is_fine, true
 	}
+	from, _ := node_in(d, js.object_value(target))
 	if !is_fine {
 		if has_state {
 			check_set(d, which, was) or_return
@@ -1118,14 +1119,18 @@ click :: proc "contextless" (d: ^Dom, target: ^js.Host, id: Id, e: ^js.Host) -> 
 	case .Submit, .Image, .Reset:
 		spend(d, doc.node_count)
 		form := html.form_of(doc, which)
-		if form == 0 || html.is_disabled(doc, which) {
+		if html.is_disabled(doc, which) {
 			return true, true
+		}
+		if form == 0 {
+			return true, button_act(d, which, from)
 		}
 		return true, form_ask_reset(d, form) if now == .Reset else form_ask_send(d, form, which)
 	case .Checkbox, .Radio:
 		if now != kind {
 			return true, true
 		}
+	case .Button: return true, button_act(d, which, from)
 	case:
 		act(d, which, {act = .Press})
 		return true, true

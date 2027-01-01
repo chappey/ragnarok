@@ -46,6 +46,7 @@ Field :: struct {
 		Number,
 		Finite,
 		Flag,
+		Element, // or null
 	},
 }
 
@@ -81,7 +82,8 @@ FIELDS := [?]Field {
 	{.Animation_Event, "animationName", .Text}, {.Animation_Event, "elapsedTime", .Finite}, {.Animation_Event, "pseudoElement", .Text},
 	{.Transition_Event, "propertyName", .Text}, {.Transition_Event, "elapsedTime", .Finite}, {.Transition_Event, "pseudoElement", .Text}, {.Transition_Event, "animation", .Any},
 	{.Playback_Event, "currentTime", .Any}, {.Playback_Event, "timelineTime", .Any},
-	{.Toggle_Event, "oldState", .Text}, {.Toggle_Event, "newState", .Text},
+	{.Toggle_Event, "oldState", .Text}, {.Toggle_Event, "newState", .Text}, {.Toggle_Event, "source", .Element},
+	{.Command_Event, "command", .Text}, {.Command_Event, "source", .Element},
 	{.Form_Data_Event, "formData", .Any}, {.Clipboard_Event, "clipboardData", .Any}, {.Drag_Event, "dataTransfer", .Any},
 }
 
@@ -172,6 +174,11 @@ event_make :: proc "contextless" (d: ^Dom, which: Interface, type: Value, flags:
 				number := finite_in(vm, v) or_return if has else 0
 				v = js.number_value(number)
 			case .Flag: v = js.bool_value(js.to_boolean(v))
+			case .Element:
+				v = js.NULL if js.is_nullish(v) else v
+				if id, _ := node_in(d, v); v != js.NULL && (id == 0 || doc(d).nodes[id].kind != .Element) {
+					return nil, js.throw_type(vm, "The source of an event has to be an Element")
+				}
 			}
 			values[count] = js.keep(vm, v)
 			count += 1
@@ -667,12 +674,15 @@ dispatch :: proc "contextless" (d: ^Dom, target: ^js.Host, e: ^js.Host) -> (is_f
 	} else if what_of(target) == .Base_Transaction {
 		js.array_push(vm, path, slot(target, T_LINK)^) or_return
 	}
+	if parts {
+		seen_settle(d, &seen, path) or_return
+	}
 	bubbles := .Bubbles in flags_of(e)
 	last := int(path.count) - 1
 	temps := vm.temps_count
 	for i := last; i >= 0; i -= 1 {
 		vm.temps_count = temps
-		if parts && !(seen_set(d, e, &seen, path.items[i]) or_return) {
+		if parts && !(seen_set(d, e, &seen, path.items[i], i) or_return) {
 			continue
 		}
 		slot(e, E_PHASE)^ = js.int_value(2 if i == 0 || slot(e, E_TARGET)^ == path.items[i] else 1)
@@ -680,7 +690,7 @@ dispatch :: proc "contextless" (d: ^Dom, target: ^js.Host, e: ^js.Host) -> (is_f
 	}
 	for i in 0 ..= (last if bubbles || parts else 0) {
 		vm.temps_count = temps
-		if parts && !(seen_set(d, e, &seen, path.items[i]) or_return) {
+		if parts && !(seen_set(d, e, &seen, path.items[i], i) or_return) {
 			continue
 		}
 		is_target := i == 0 || slot(e, E_TARGET)^ == path.items[i]
@@ -935,7 +945,7 @@ handler_get :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> Value {
 
 @(private, rodata)
 HANDLERS := [?]string {
-	"onabort", "onauxclick", "onbeforeinput", "onblur", "oncancel", "oncanplay", "oncanplaythrough", "onchange", "onclick", "onclose", "oncontextmenu", "oncopy", "oncut", "ondblclick",
+	"onabort", "onauxclick", "onbeforeinput", "onbeforetoggle", "onblur", "oncancel", "oncanplay", "oncanplaythrough", "onchange", "onclick", "onclose", "oncommand", "oncontextmenu", "oncopy", "oncut", "ondblclick",
 	"ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop", "ondurationchange", "onemptied", "onended", "onerror", "onfocus", "onformdata", "oninput",
 	"oninvalid", "onkeydown", "onkeypress", "onkeyup", "onload", "onloadeddata", "onloadedmetadata", "onloadstart", "onmousedown", "onmouseenter", "onmouseleave", "onmousemove",
 	"onmouseout", "onmouseover", "onmouseup", "onpaste", "onpause", "onplay", "onplaying", "onpointerdown", "onpointerenter", "onpointerleave", "onpointermove",

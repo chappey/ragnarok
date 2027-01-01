@@ -227,6 +227,9 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 		slots_look(d, id, up)
 	}
 	lives_removing(d, id)
+	if d.popover_count > 0 {
+		popovers_leave(d, id)
+	}
 	was_elsewhere := !was_there && customs_roam(d) && is_connected(d, up)
 	owner_set(d, id, html.ROOT if was_there else owner_of(d, up))
 	player_child_leaves(d, id, up)

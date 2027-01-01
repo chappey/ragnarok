@@ -49,6 +49,8 @@ Page :: struct {
 	has_flaw:   proc "contextless" (user_ptr: rawptr, id: Id) -> bool, // whether a script says that something is wrong with what it holds
 	defined_user_ptr: rawptr, // for all three
 	trees:    Trees, // for the program to set after `load`
+	tops:     [TOPS_MOST]html.Ref, // the top layer: what a script shows above all else, the last one in front
+	top_count: int,
 	user_ptr: rawptr,
 	using pointed: Pointed,
 	caret:    int, // where one types in what it holds
@@ -175,7 +177,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 
 // With `scripts` it is `read_on` that reads.
 load :: proc "contextless" (p: ^Page, data: []u8, said := charset.Encoding.Unknown, scripts := false) {
-	p.mark_count, p.pointed = 0, {}
+	p.mark_count, p.pointed, p.top_count = 0, {}, 0
 	p.l.out_count, p.l.kept_count = 0, 0
 	p.scrolls = {}
 	p.places_due, p.colors_due = false, false
@@ -231,6 +233,7 @@ lay_again :: proc "contextless" (p: ^Page, top := Id(0)) {
 		html.compact(&p.d, ([^]u8)(&p.group)[:size_of(p.group)], nil if p.parser.over else &p.parser)
 	}
 	p.shape_count = 0
+	p.l.tops = p.tops[:p.top_count]
 	layout.page_lay(&p.l, top)
 	p.places_due = false
 	if p.parser.over { // or it can still name some

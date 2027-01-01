@@ -659,11 +659,20 @@ control_press :: proc "contextless" (node: html.Id) {
 	case .Select, .File:
 		focus_set(node)
 		options_open(node)
-	case .Submit, .Image: form_send(html.form_of(d, node), node)
+	case .Submit, .Image:
+		if form := html.form_of(d, node); form != 0 {
+			form_send(form, node)
+		} else {
+			told_button(node)
+		}
 	case .Reset:
 		focus_set(0)
 		form := html.form_of(d, node)
-		if g_scripts.state != .On || g_scripts.dom == nil || form == 0 {
+		if form == 0 {
+			told_button(node)
+			return
+		}
+		if g_scripts.state != .On || g_scripts.dom == nil {
 			form_reset(form)
 			return
 		}
@@ -675,7 +684,9 @@ control_press :: proc "contextless" (node: html.Id) {
 		}
 	case .Button:
 		#partial switch g_scripts.state {
-		case .On:  focus_set(node) // and all else is up to the page
+		case .On:
+			focus_set(node)
+			told_button(node) // and all else is up to the page
 		case .Off: note_set("That button needs scripts, which J turns on for this site")
 		case:      note_set("That button needs scripts, which do not run here")
 		}

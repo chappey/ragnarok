@@ -392,7 +392,7 @@ seen_from :: proc "contextless" (d: ^Dom, id, root: Id) -> Id {
 }
 
 // https://dom.spec.whatwg.org/#retarget
-@(private = "file")
+@(private)
 retarget :: proc "contextless" (d: ^Dom, v, to: Value) -> (seen: Value, ok: bool) {
 	id, is_node := node_in(d, v)
 	if !is_node {
@@ -444,7 +444,7 @@ event_above :: proc "contextless" (d: ^Dom, at, first_root: Id, composed: bool) 
 @(private = "file")
 related_slot :: proc "contextless" (e: ^js.Host) -> int {
 	for f, i in FIELDS {
-		if f.name == "relatedTarget" {
+		if f.name == "relatedTarget" || f.kind == .Element {
 			for which := &classes[event_kind(e)]; which != nil; which = which.parent {
 				if which == &classes[f.of] {
 					return int(field_slots[i])
@@ -460,6 +460,8 @@ related_slot :: proc "contextless" (e: ^js.Host) -> int {
 Seen :: struct {
 	target, related: Value,
 	related_at: int, // which slot of the event has it, or 0
+	is_source: bool, // the other one is where it comes from, which can still be asked for when all have heard of it
+	others: ^js.Array, // what the other one is for each on the way, and then for the page, or nil as long as that is not known
 }
 
 @(private)
@@ -467,18 +469,40 @@ seen_open :: proc "contextless" (e: ^js.Host, target: Value) -> (s: Seen) {
 	s = {target = target, related = js.NULL, related_at = related_slot(e)}
 	if s.related_at != 0 {
 		s.related = slot(e, s.related_at)^
+		kind := event_kind(e)
+		s.is_source = kind == .Toggle_Event || kind == .Command_Event
 	}
 	return
 }
 
+// The first listener can take the other node to another place, which changes nothing for the rest of them.
+// https://dom.spec.whatwg.org/#concept-event-path-append
+@(private)
+seen_settle :: proc "contextless" (d: ^Dom, s: ^Seen, path: ^js.Array) -> bool {
+	if s.related_at == 0 || s.related == js.NULL {
+		return true
+	}
+	others := js.array_new(&d.vm)
+	(others != nil) or_return
+	js.keep(&d.vm, js.object_value(others))
+	for i in 0 ..= int(path.count) {
+		temps := d.vm.temps_count
+		v := retarget(d, s.related, path.items[i] if i < int(path.count) else js.NULL) or_return
+		js.array_push(&d.vm, others, v) or_return
+		d.vm.temps_count = temps
+	}
+	s.others = others
+	return true
+}
+
 // False for one that would hear that something came from itself to itself, inside of it.
 @(private)
-seen_set :: proc "contextless" (d: ^Dom, e: ^js.Host, s: ^Seen, current: Value) -> (concerns, ok: bool) {
+seen_set :: proc "contextless" (d: ^Dom, e: ^js.Host, s: ^Seen, current: Value, at := -1) -> (concerns, ok: bool) {
 	concerns = true
 	target := retarget(d, s.target, current) or_return
 	slot(e, E_TARGET)^ = target
 	if s.related_at != 0 && s.related != js.NULL {
-		related := retarget(d, s.related, current) or_return
+		related := s.others.items[at] if at >= 0 && s.others != nil else retarget(d, s.related, current) or_return
 		slot(e, s.related_at)^ = related
 		concerns = related != target || s.target == s.related
 	}
@@ -503,12 +527,15 @@ seen_end :: proc "contextless" (d: ^Dom, e: ^js.Host, s: ^Seen, by: Id) -> bool 
 	seen_set(d, e, s, wrap(d, by) or_return) or_return
 	hides := html.host_of(doc(d), top_of(d, by)) != 0
 	if s.related_at != 0 {
+		if s.is_source && s.others != nil {
+			slot(e, s.related_at)^ = s.others.items[s.others.count - 1]
+		}
 		id, is_node := node_in(d, slot(e, s.related_at)^)
 		hides ||= is_node && html.host_of(doc(d), top_of(d, id)) != 0
 	}
 	if hides {
 		slot(e, E_TARGET)^ = js.NULL
-		if s.related_at != 0 {
+		if s.related_at != 0 && !s.is_source {
 			slot(e, s.related_at)^ = js.NULL
 		}
 	}

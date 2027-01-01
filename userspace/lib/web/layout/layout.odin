@@ -269,6 +269,7 @@ Layout :: struct {
 	picture_edges: Picture_Edges,
 	values:   html.Value, // what the controls hold, or nil
 	user_ptr: rawptr,
+	tops:     []html.Ref, // what is shown above all else, the last one in front. At most TOPS_MOST
 	boxes:    []Box,
 	items:    []Item,
 	frags:    []Frag,

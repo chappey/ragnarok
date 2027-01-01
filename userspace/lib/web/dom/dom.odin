@@ -151,6 +151,15 @@ Timer :: struct {
 	depth:  u32, // how many timers led to it
 	frame:  bool, // of requestAnimationFrame
 	about:  html.Ref, // the element that it tells of something of which once is enough, or {}
+	topic:  Topic,
+}
+
+// Of an element, one of each of these can be on its way at a time.
+@(private)
+Topic :: enum u8 {
+	Any,
+	Details, // `toggle`, and the same of a popover
+	Popover,
 }
 
 // Objects that are the same one each time while a script has them, such as `classList`
@@ -322,6 +331,14 @@ Dom :: struct {
 	selection:   ^js.Host, // or nil
 	editing:     Editing, // see edit.odin
 	slots_due, slots_run: Value, // slots that show others now, or UNDEFINED, and the native that tells them
+	popovers:  [POPOVERS_MOST]Popover, // those that are shown. See popover.odin
+	popover_count: int,
+	popover_hides: int, // how many of them are about to go
+	popover_shows: bool, // one is about to come
+	popovers_due:  bool, // the attribute of one has changed, which takes it away
+	popover_pressed: html.Ref, // around which the mouse went down
+	clicked:   html.Ref, // what the user clicked last
+	aimed:     Value, // the name that what a button is for has at its object, or UNDEFINED
 	trees_due: bool, // some shadow tree is new or has other sheets, so page.trees_give has to run
 	reactions: Value, // a list with REACTION_VALUES for each, or UNDEFINED
 	awaited_names: Value, // names and promises of whenDefined, or UNDEFINED
@@ -424,6 +441,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	shadows_open(d)
 	d.live_count, d.selection = 0, nil
 	editing_open(d)
+	popovers_open(d)
 	if d.has_documents {
 		intrinsics.mem_zero(&d.owners, size_of(d.owners))
 	}

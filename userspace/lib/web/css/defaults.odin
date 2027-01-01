@@ -8,6 +8,10 @@ package css
 DEFAULTS :: `
 area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, script, style, template, title, dialog,
 source, track, audio, [hidden], input[type=hidden i] { display: none }
+[popover]:not(:popover-open):not(dialog[open]) { display: none }
+dialog:popover-open { display: block }
+[popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em;
+overflow: auto; color: CanvasText; background-color: Canvas }
 html, body, address, blockquote, center, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p,
 plaintext, pre, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, search, dir, dd, dl, dt, menu, ol, ul,
 details, summary, fieldset, optgroup, frameset, frame { display: block }
