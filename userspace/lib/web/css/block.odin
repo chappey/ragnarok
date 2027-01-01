@@ -1091,7 +1091,7 @@ out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
 		case .Ident:
 			word := text_of(c, t.text)
 			_, is_color := color_named(word)
-			is_ours := e.short == .None && int(e.property) < P_OTHERS || word_find(word) != .None_Such || is_color || html.same(word, "currentcolor")
+			is_ours := e.short == .None && (int(e.property) < P_OTHERS || e.property == of_other(.Clip_Path) || e.property == of_other(.Border_Shape)) || word_find(word) != .None_Such || is_color || html.same(word, "currentcolor")
 			if (is_ours || e.raw) && !is_dashed(word) {
 				out_lower(b, source)
 			} else {

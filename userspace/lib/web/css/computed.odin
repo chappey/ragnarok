@@ -628,8 +628,14 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Mix_Blend_Mode:    span_put(c, t, rare.blend, "normal")
 	case .Will_Change:       span_put(c, t, rare.will_change, "auto")
 	case .View_Transition_Name: span_put(c, t, rare.view_name, "none")
-	case .Shape_Outside:     span_put(c, t, rare.shape, "none")
-	case .Clip_Path:         span_put(c, t, rare.clip, "none")
+	case .Shape_Outside, .Clip_Path:
+		into: [VALUE_BYTES]u8
+		text := rare.shape if p == of_other(.Shape_Outside) else rare.clip
+		if inset := inset_text(c, s, p, text, into[:]); inset != "" {
+			put(t, inset)
+		} else {
+			span_put(c, t, text, "none")
+		}
 	case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left: span_put(c, t, rare.corners[at - int(of_other(.Corner_Top_Left))], "round")
 	case .Border_Shape:      span_put(c, t, rare.border_shape, "none")
 	case .Shape_Margin:      length_put(t, rare.shape_margin)

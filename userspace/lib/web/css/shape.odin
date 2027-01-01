@@ -56,6 +56,7 @@ Edges :: struct {
 	count:     int,
 	cut:       bool, // there was no room for all of them
 	is_even:   bool, // what two lines go around is outside again. https://www.w3.org/TR/SVG2/painting.html#FillRuleProperty
+	has_both:  bool, // ellipse() needs both of its radii, or none
 	at:        [2]f32, // where the box begins that the coordinates are of
 	low, high: [2]f32, // the box around them
 }
@@ -117,7 +118,8 @@ shape_read :: proc "contextless" (c: ^Sheets, from, to: int, is_clip := false) -
 				block_skip(&r)
 				shape.kind, shape.basic = .Basic, span(int(t.at), r.at)
 				sizes := Sizes{font = 16, root = 16, line = 18}
-				basic_read(c, shape.basic, &sizes, {100, 100}, &Edges{}) or_return
+				// https://www.w3.org/TR/css-shapes-1/#funcdef-basic-shape-ellipse: only a clip has the newer one with a single radius
+				basic_read(c, shape.basic, &sizes, {100, 100}, &Edges{has_both = !is_clip}) or_return
 				continue
 			}
 			if has_box {
@@ -541,6 +543,9 @@ circle_read :: proc "contextless" (r: ^Reader, is_circle: bool, sizes: ^Sizes, b
 	}
 	is_single := count == 1
 	if !is_circle && is_single { // https://drafts.csswg.org/css-images-3/#typedef-radial-size
+		if e.has_both {
+			return false
+		}
 		radii[1] = radii[0]
 	}
 	near := [2]f32{min(abs(center.x), abs(box.x - center.x)), min(abs(center.y), abs(box.y - center.y))}

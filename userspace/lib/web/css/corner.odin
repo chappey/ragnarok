@@ -92,7 +92,8 @@ corner_curve :: proc "contextless" (c: ^Sheets, s: ^Style, i: int) -> f32 {
 	return curve_read(c, text) or_else 1 if text.count > 0 else 1
 }
 
-// One shape whose line the border follows, or two that it lies between. None: 0. https://drafts.csswg.org/css-borders-4/#border-shape
+// One shape whose line the border follows, or two that it lies between. None: 0. Each is a function, with its box behind it.
+// https://drafts.csswg.org/css-borders-4/#border-shape
 @(private)
 border_shapes_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (shapes: [2]Shape, count: int, ok: bool) {
 	r := Reader{c, from, to}
@@ -123,6 +124,9 @@ border_shapes_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (shapes:
 			has_basic = true
 			block_skip(&r)
 		} else if t.kind == .Ident {
+			if !has_basic && !html.same(text_of(c, t.text), "none") {
+				return
+			}
 			has_box = true
 		}
 	}

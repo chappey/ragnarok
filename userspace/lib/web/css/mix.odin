@@ -284,6 +284,12 @@ Weights :: [2]f64
 @(private = "file")
 SUM :: Weights{1, 1}
 
+// A curve comes a little too near or far, which is not to be seen in a number that is in the middle of two others
+@(private = "file")
+near :: proc "contextless" (a, b: f64, by: Weights, rest: f64) -> f64 {
+	return math.floor((a * by[0] + b * by[1] + rest * (1 - by[0] - by[1])) * 1e4 + 0.5) / 1e4
+}
+
 @(private = "file")
 amounts_put :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Amount, by: Weights, limits: Limits) -> bool {
 	a, b := a, b
@@ -294,10 +300,6 @@ amounts_put :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Amount, by: Wei
 	}
 	if a.kind != b.kind || a.kind == .Other && !html.same(text_of(c, a.unit), text_of(c, b.unit)) {
 		return false
-	}
-	// A curve comes a little too near or far, which is not to be seen in a number that is in the middle of two others
-	near :: proc "contextless" (a, b: f64, by: Weights, rest: f64) -> f64 {
-		return math.floor((a * by[0] + b * by[1] + rest * (1 - by[0] - by[1])) * 1e4 + 0.5) / 1e4
 	}
 	px := near(a.px, b.px, by, limits.rest if a.kind == .Number else 0)
 	percent := near(a.percent, b.percent, by, limits.rest * 100)
@@ -397,6 +399,11 @@ values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, par
 				}
 			}
 			write(&w, ")")
+		}
+	case .Shape_Outside, .Clip_Path:
+		if !texts_mix(c, &w, a, b, {1 - part, part}, limits) {
+			w.count = 0
+			insets_mix(c, &w, a, b, {1 - part, part}) or_return
 		}
 	case: texts_mix(c, &w, a, b, {1 - part, part}, limits) or_return
 	}
@@ -498,6 +505,7 @@ paths_mix :: proc "contextless" (w: ^Writer, from, to: string, by: Weights) -> b
 			if a != to[q.at] {
 				return false
 			}
+			write(w, " " if command != 0 else "")
 			write(w, from[r.at:][:1])
 			r.at += 1
 			q.at += 1
@@ -516,6 +524,186 @@ paths_mix :: proc "contextless" (w: ^Writer, from, to: string, by: Weights) -> b
 		write(w, " ")
 		write_number(w, v)
 	}
+}
+
+// -- Rectangles --
+
+// What inset(), xywh() and rect() all are in the end. https://drafts.csswg.org/css-shapes-1/#basic-shape-computed-values
+@(private = "file")
+Inset :: struct {
+	sides: [4]Amount, // from the top one on
+	radii: [2][4]Amount, // across and down, from the upper left one on
+	box:   Span, // the word beside it, if there is one
+}
+
+// Reads a value in the form of plain_put. Not ok if it is no such function.
+@(private = "file")
+inset_read :: proc "contextless" (c: ^Sheets, text: Span) -> (inset: Inset, ok: bool) {
+	r := Reader{c, int(text.at), int(text.at + text.count)}
+	for {
+		t := next_solid(&r)
+		#partial switch t.kind {
+		case .End: return inset, ok
+		case .Ident:
+			if inset.box.count > 0 {
+				return {}, false
+			}
+			inset.box = t.text
+		case .Function:
+			if ok {
+				return {}, false
+			}
+			inset_inside(&r, text_of(c, t.text), &inset) or_return
+			ok = true
+		case: return {}, false
+		}
+	}
+}
+
+// Behind its ( and up to its )
+@(private = "file")
+inset_inside :: proc "contextless" (r: ^Reader, name: string, inset: ^Inset) -> bool {
+	is_rect, is_inset := html.same(name, "rect"), html.same(name, "inset")
+	if !is_rect && !is_inset && !html.same(name, "xywh") {
+		return false
+	}
+	lists := [3][]Amount{inset.sides[:], inset.radii[0][:], inset.radii[1][:]}
+	counts: [3]int
+	list := 0
+	for {
+		t := next_solid(r)
+		if t.kind == .Close || t.kind == .End {
+			break
+		}
+		word := text_of(r.c, t.text) if t.kind == .Ident else ""
+		if list == 0 && html.same(word, "round") || list == 1 && t.kind == .Delim && t.char == '/' {
+			list += 1
+			continue
+		}
+		at := counts[list]
+		if at == 4 {
+			return false
+		}
+		a := amount_read(r, &t)
+		if is_rect && list == 0 && html.same(word, "auto") {
+			a = {kind = .Length, percent = 100 if at == 1 || at == 2 else 0, has_percent = true}
+		} else if a.kind == .Number && a.px == 0 {
+			a.kind = .Length
+		}
+		if a.kind != .Length {
+			return false
+		}
+		lists[list][at] = a
+		counts[list] += 1
+	}
+	if counts[0] == 0 || !is_inset && counts[0] != 4 {
+		return false
+	}
+	for count, i in counts {
+		if i == 2 && count == 0 {
+			inset.radii[1] = inset.radii[0]
+			break
+		}
+		for k in count ..< 4 {
+			lists[i][k] = lists[i][k - 2] if k >= 2 else lists[i][0]
+			lists[i][k].kind = .Length
+		}
+	}
+	from_end :: proc "contextless" (a: Amount) -> Amount {
+		return {kind = .Length, px = -a.px, percent = 100 - a.percent, has_percent = true}
+	}
+	v := inset.sides
+	switch {
+	case is_inset:
+	case is_rect: inset.sides = {v[0], from_end(v[1]), from_end(v[2]), v[3]}
+	case:
+		right, bottom := from_end(v[2]), from_end(v[3])
+		inset.sides = {v[1], {.Length, true, right.px - v[0].px, right.percent - v[0].percent, {}}, {.Length, true, bottom.px - v[1].px, bottom.percent - v[1].percent, {}}, v[0]}
+	}
+	return true
+}
+
+// As short as it can be. https://www.w3.org/TR/css-shapes-1/#basic-shape-serialization
+@(private = "file")
+inset_put :: proc "contextless" (c: ^Sheets, w: ^Writer, inset: ^Inset) {
+	four_put :: proc "contextless" (w: ^Writer, v: ^[4]Amount) {
+		count := 4 if v[3] != v[1] else 3 if v[2] != v[0] else 2 if v[1] != v[0] else 1
+		for one, i in v[:count] {
+			write(w, " " if i > 0 else "")
+			length_put(w, one)
+		}
+	}
+	is_round := false
+	for &side in inset.radii {
+		for one in side {
+			is_round ||= one.px != 0 || one.percent != 0
+		}
+	}
+	write(w, "inset(")
+	four_put(w, &inset.sides)
+	if is_round {
+		write(w, " round ")
+		four_put(w, &inset.radii[0])
+		if inset.radii[1] != inset.radii[0] {
+			write(w, " / ")
+			four_put(w, &inset.radii[1])
+		}
+	}
+	write(w, ")")
+	if inset.box.count > 0 {
+		write(w, " ")
+		write(w, text_of(c, inset.box))
+	}
+}
+
+@(private = "file")
+insets_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, by: Weights) -> bool {
+	between :: proc "contextless" (x, y: Amount, by: Weights) -> Amount {
+		return {kind = .Length, px = near(x.px, y.px, by, 0), percent = near(x.percent, y.percent, by, 0), has_percent = x.has_percent || y.has_percent}
+	}
+	from, to := inset_read(c, a) or_return, inset_read(c, b) or_return
+	if !html.same(text_of(c, from.box), text_of(c, to.box)) {
+		return false
+	}
+	for &one, i in from.sides {
+		one = between(one, to.sides[i], by)
+	}
+	for &side, k in from.radii {
+		for &one, i in side {
+			one = between(one, to.radii[k][i], by)
+			if !one.has_percent || one.px == 0 { // as in amounts_put
+				one.px, one.percent = max(one.px, 0), max(one.percent, 0)
+			}
+		}
+	}
+	inset_put(c, w, &from)
+	return true
+}
+
+// The computed value of a shape that is a rectangle, or nothing if it is another one.
+@(private)
+inset_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, text: Span, into: []u8) -> string {
+	if text.count == 0 {
+		return ""
+	}
+	used, cut := c.used, c.cut
+	defer c.used, c.cut = used, cut
+	plain := Writer{into = into}
+	plain_put(c, s, &plain, p, text)
+	kept := keep(c, written(&plain))
+	if plain.full || c.cut {
+		return ""
+	}
+	inset, ok := inset_read(c, kept)
+	if !ok {
+		return ""
+	}
+	for &one in inset.sides { // percentages are less exact than what they are taken from
+		one.px, one.percent = near(one.px, 0, {1, 0}, 0), near(one.percent, 0, {1, 0}, 0)
+	}
+	w := Writer{into = into}
+	inset_put(c, &w, &inset)
+	return written(&w) if !w.full else ""
 }
 
 // Two perspective(), behind their names. Not the distance is what goes on evenly, but its part in the matrix, and `none` has a 0 there.
