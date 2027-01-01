@@ -2,6 +2,7 @@
 package dom
 
 import "lib:encoding/charset"
+import "lib:encoding/hex"
 import "lib:net/url"
 import "lib:strings"
 import "lib:web/html"
@@ -19,7 +20,10 @@ site is read like a page, and its scripts run once all of it was read, one after
 what follows them, and `document.write` has nowhere to write to.
 */
 
-FRAMES_MOST :: 64 // our choice. An <iframe> beyond that has no document
+FRAMES_MOST :: 256 // our choice. An <iframe> beyond that has no document
+
+@(private = "file")
+SCRIPT_SCHEME :: "javascript:"
 
 Frame :: struct {
 	element, root: html.Ref, // `element.id` is 0 if this place is free, and `root.id` if its document is of another site
@@ -28,6 +32,7 @@ Frame :: struct {
 	runs:     bool, // scripts may run in it
 	is_first: bool, // there is only the empty document in it that it began with
 	is_sent:  bool, // somewhere, and `frame_arrive` will see to that
+	begins:   bool, // that is where its attributes sent it when it came into the document
 	delays:   bool, // the page waits with its `load` for where this went last
 	by_form:  bool, // that is the answer to a form
 	is_held:  bool, // an empty file came for it, and it is seen to after the `load` of the page: frames_settle
@@ -405,7 +410,9 @@ frame_open :: proc "contextless" (d: ^Dom, element: Id) -> bool {
 		return vm.error == .None
 	}
 	referrer := referrer_make(d, owner_of(d, element), policy_of_element(d, element), wanted) or_return
-	return frame_go(d, &d.frames[at], wanted, referrer, !is_lazy(d, element))
+	frame_go(d, &d.frames[at], wanted, referrer, !is_lazy(d, element)) or_return
+	d.frames[at].begins = true
+	return true
 }
 
 @(private)
@@ -468,7 +475,7 @@ root_for_new :: proc "contextless" (vm: ^VM) -> Id {
 frame_go :: proc "contextless" (d: ^Dom, f: ^Frame, address: Value, referrer: ^js.String, delays: bool) -> bool {
 	d.frame_serial += 1
 	f.referrer = referrer
-	f.serial, f.asked, f.waits, f.delays, f.by_form, f.is_held = d.frame_serial, {}, {}, delays, false, false
+	f.serial, f.asked, f.waits, f.delays, f.by_form, f.is_held, f.begins = d.frame_serial, {}, {}, delays, false, false, false
 	_ = later(d, frame_arrive, slot(f.window, W_ELEMENT)^, js.int_value(i32(f.serial)), address) or_return
 	f.is_sent = true
 	return true
@@ -537,6 +544,17 @@ frame_arrive :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 		return js.UNDEFINED, true
 	}
 	f.is_sent = false
+	if args[2] != js.NULL && strings.starts_fold(js.string_text(js.as_string(args[2]), nil), SCRIPT_SCHEME) {
+		return js.UNDEFINED, frame_script(d, f, element, args[2])
+	}
+	if !f.begins && f.root.id != 0 {
+		// Nobody is asked whether to stay. https://html.spec.whatwg.org/multipage/browsing-the-web.html#checking-if-unloading-is-canceled
+		own, serial := f.element, f.serial
+		sent(d, {window = f.window, which = .Event, type = "beforeunload", flags = {.Cancelable}})
+		if f = frame_find(d, html.find(doc(d), own)); f == nil || f.serial != serial || vm.error != .None {
+			return js.UNDEFINED, vm.error == .None
+		}
+	}
 	if !frame_is_fetched(d, element, args[2]) {
 		return js.UNDEFINED, frame_show(d, f, element, args[2], nil)
 	}
@@ -559,8 +577,49 @@ frame_arrive :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	return js.UNDEFINED, true
 }
 
-// Whether the program is to be asked for the page at an address: one of this site that the frame is not in already, which would
-// have no end. https://html.spec.whatwg.org/multipage/iframe-embed-object.html#shared-attribute-processing-steps-for-iframe-and-frame-elements
+/*
+Runs what stands behind `javascript:` in the address that a frame was sent to, as a script of the page in it. A text that comes
+out of that becomes its page, at the same address. With anything else the frame stays as it is, and hears `load` only if it begins so.
+https://html.spec.whatwg.org/multipage/browsing-the-web.html#the-javascript:-url-special-case
+*/
+@(private = "file")
+frame_script :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value) -> bool {
+	vm, f := &d.vm, f
+	own, serial, begins := f.element, f.serial, f.begins
+	result := js.array_of(vm, js.UNDEFINED)
+	(result != nil) or_return
+	js.keep(vm, js.object_value(result))
+	if f.runs && f.root.id != 0 {
+		frame_script_run(d, f, element, js.string_text(js.as_string(wanted), nil), result) or_return // which is ASCII
+		js.vm_checkpoint(vm) or_return
+	}
+	f = frame_find(d, html.find(doc(d), own))
+	if f == nil || f.serial != serial { // the script has sent it elsewhere, or taken it away
+		return true
+	}
+	if page := result.items[0]; js.is_string(page) && f.root.id != 0 {
+		address := text_value(vm, document_address(d, f.root.id)) or_return
+		js.keep(vm, address)
+		return frame_show(d, f, element, address, js.as_string(page))
+	}
+	if begins {
+		event_send(d, element, "load", {})
+	}
+	return vm.error == .None
+}
+
+// By itself, so that the buffer is off the stack when the new page runs its scripts
+@(private = "file")
+frame_script_run :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, address: string, result: ^js.Array) -> bool {
+	buffer: [url.BYTES_MOST]u8
+	text := address[len(SCRIPT_SCHEME):]
+	if len(text) > len(buffer) || !policy_allows(d, .Link, element, address) {
+		return true
+	}
+	return script_do(d, 0, hex.percent_decode(buffer[:], text), document_address(d, f.root.id), scope = f.scope, result = result)
+}
+
+// Whether the program is to be asked for the page at an address: one of this site that the frame is not in already
 @(private)
 frame_is_fetched :: proc "contextless" (d: ^Dom, element: Id, wanted: Value) -> bool {
 	if wanted == js.NULL || d.hooks.fetch == nil {
@@ -572,15 +631,22 @@ frame_is_fetched :: proc "contextless" (d: ^Dom, element: Id, wanted: Value) -> 
 	if may, _ := frame_may(d, element); !may || !is_web || origin_write(address, theirs[:]) != origin_write(d.address, ours[:]) {
 		return false
 	}
+	return !frame_repeats(d, element, address)
+}
+
+// Whether a frame stands in the page at that address, also by way of other frames, which would have no end
+// https://html.spec.whatwg.org/multipage/iframe-embed-object.html#shared-attribute-processing-steps-for-iframe-and-frame-elements
+@(private = "file")
+frame_repeats :: proc "contextless" (d: ^Dom, element: Id, address: string) -> bool {
 	for at := element; at != 0; {
 		root := owner_of(d, at)
 		if without_fragment(document_address(d, root)) == without_fragment(address) {
-			return false
+			return true
 		}
 		f := frame_with(d, root)
 		at = html.find(doc(d), f.element) if f != nil else 0
 	}
-	return true
+	return false
 }
 
 @(private)
@@ -660,7 +726,7 @@ frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 	jobs_run(d)
 }
 
-// Whether a file is called what servers send as HTML, such as one that begins with a letter or with <?xml
+// Whether a file is called what servers send as HTML, such as one that is empty, or that begins with a letter or with <?xml
 @(private)
 is_page_name :: proc "contextless" (name: string) -> bool {
 	path := name
@@ -948,9 +1014,8 @@ frame_fill :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value
 	} else {
 		address = js.string_text(js.as_string(wanted), nil) // which is ASCII
 		switch {
-		case page != nil: base = address
-		case is_blank(address):
-		case strings.starts_fold(address, "javascript:"): return 0, true // no script runs in it, so it is as it was
+		case page != nil && !strings.starts_fold(address, "about:"): base = address
+		case page != nil, is_blank(address):
 		case strings.starts_fold(address, BLOB_SCHEME):
 			text = blob_page(d, js.as_string(wanted)) or_return
 			is_there, base = text != nil, address
@@ -1007,6 +1072,9 @@ frame_attr_note :: proc "contextless" (d: ^Dom, element: Id) {
 		is_empty: bool
 		if address, ok := frame_wants(d, element, &is_empty); ok {
 			js.keep(&d.vm, address)
+			if address != js.NULL && !is_empty && frame_repeats(d, element, js.string_text(js.as_string(address), nil)) {
+				return
+			}
 			if referrer, made := referrer_make(d, owner_of(d, element), policy_of_element(d, element), address); made {
 				frame_go(d, f, address, referrer, !is_lazy(d, element))
 			}
@@ -1067,7 +1135,7 @@ form_into_frame :: proc "contextless" (d: ^Dom, form, by: Id) -> (took: bool, ok
 		return text
 	}
 	method := said(d, form, by, "method", "formmethod")
-	if html.same(method, "post") || html.same(method, "dialog") {
+	if html.same(method, "dialog") {
 		return false, true
 	}
 	buffer: [url.BYTES_MOST]u8
@@ -1079,7 +1147,13 @@ form_into_frame :: proc "contextless" (d: ^Dom, form, by: Id) -> (took: bool, ok
 			return true, true // it leads nowhere
 		}
 	}
-	if scheme := url.split(address).scheme; scheme != "http" && scheme != "https" {
+	if strings.starts_fold(address, SCRIPT_SCHEME) { // as it is, whatever the form holds
+		there := text_value(&d.vm, address) or_return
+		js.keep(&d.vm, there)
+		referrer := referrer_make(d, root, policy_of_element(d, form), there) or_return
+		return true, frame_go(d, f, there, referrer, delays = false)
+	}
+	if scheme := url.split(address).scheme; html.same(method, "post") || scheme != "http" && scheme != "https" {
 		return false, true
 	}
 	count := 0
@@ -1157,7 +1231,7 @@ link_into_frame :: proc "contextless" (d: ^Dom, link: Id) -> (took: bool, ok: bo
 	if !fine {
 		return true, true // it leads nowhere
 	}
-	if scheme := url.split(whole).scheme; scheme != "http" && scheme != "https" && !is_blank(whole) && !strings.starts_fold(whole, BLOB_SCHEME) {
+	if scheme := url.split(whole).scheme; scheme != "http" && scheme != "https" && !is_blank(whole) && !strings.starts_fold(whole, BLOB_SCHEME) && !strings.starts_fold(whole, SCRIPT_SCHEME) {
 		return false, true
 	}
 	// Many sites have a link to "#" that sends a form when it is clicked. Then the form counts, as in other browsers.
@@ -1290,6 +1364,14 @@ frame_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 		return js.NULL, true
 	}
 	return slot(f.window, W_DOCUMENT)^ if what == 0 else js.object_value(f.window), true
+}
+
+// The document of a frame if that is a drawing, which none is here
+// https://html.spec.whatwg.org/multipage/iframe-embed-object.html#dom-media-getsvgdocument
+@(private)
+frame_get_drawing :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	this_element(vm, this) or_return
+	return js.NULL, true
 }
 
 // -- The window of a frame --

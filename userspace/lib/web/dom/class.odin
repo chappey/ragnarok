@@ -352,7 +352,7 @@ classes_fill :: proc "contextless" () {
 		case .Label:    of(which, {}, LABEL_ROWS[:])
 		case .Button:   of(which, CHECK_METHODS[:], BUTTON_ROWS[:])
 		case .Fieldset: of(which, CHECK_METHODS[:], FIELDSET_ROWS[:])
-		case .Object:   of(which, CHECK_METHODS[:], OWNED_ROWS[:1])
+		case .Object:   of(which, OBJECT_METHODS[:], OBJECT_ROWS[:])
 		case .Select:   of(which, SELECT_METHODS[:], SELECT_ROWS[:])
 		case .Datalist: of(which, {}, DATALIST_ROWS[:])
 		case .Table:    of(which, {}, TABLE_ROWS[:])
@@ -367,7 +367,9 @@ classes_fill :: proc "contextless" () {
 		case .Video:    of(which, {}, VIDEO_ROWS[:])
 		case .Track:    of(which, {}, TRACK_ELEMENT_ROWS[:])
 		case .Canvas:   of(which, CANVAS_METHODS[:], {})
-		case .Iframe, .Frame: of(which, {}, FRAME_ROWS[:])
+		case .Iframe:   of(which, DRAWING_METHODS[:], FRAME_ROWS[:])
+		case .Frame:    of(which, {}, FRAME_ROWS[:2])
+		case .Embed:    of(which, DRAWING_METHODS[:], {})
 		case .Output:   of(which, CHECK_METHODS[:], OUTPUT_ROWS[:])
 		case: of(which, {}, {})
 		}
@@ -929,7 +931,20 @@ SECTION_ROWS := [?]js.Accessor_Row{{"rows", node_get_list, nil, i32(List.Rows)}}
 @(private)
 ROW_ROWS := [?]js.Accessor_Row{{"cells", node_get_list, nil, i32(List.Cells)}}
 @(private)
-FRAME_ROWS := [?]js.Accessor_Row{{"contentDocument", frame_get, nil, 0}, {"contentWindow", frame_get, nil, 1}}
+FRAME_ROWS := [?]js.Accessor_Row {
+	{"contentDocument", frame_get, nil, 0}, {"contentWindow", frame_get, nil, 1}, {"sandbox", element_get_tokens, element_set_tokens, 3},
+}
+@(private)
+DRAWING_METHODS := [?]js.Method{{"getSVGDocument", frame_get_drawing, 0}}
+@(private)
+OBJECT_ROWS := [?]js.Accessor_Row {
+	{"form", control_get, nil, i32(Control_Get.Form)}, {"contentDocument", frame_get, nil, 0}, {"contentWindow", frame_get, nil, 1},
+}
+@(private)
+OBJECT_METHODS := [?]js.Method {
+	{"checkValidity", control_check_native, 0}, {"reportValidity", control_report_native, 0}, {"setCustomValidity", control_set_custom, 1},
+	{"getSVGDocument", frame_get_drawing, 0},
+}
 @(private)
 TEMPLATE_ROWS := [?]js.Accessor_Row{{"content", template_content, nil, 0}}
 

@@ -75,7 +75,7 @@ style_module_came :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 }
 
 // `is_allowed`, or what the page itself says in a <meta> if the program has no say in it
-@(private = "file")
+@(private)
 policy_allows :: proc "contextless" (d: ^Dom, kind: csp.Kind, id: Id, text: string) -> bool {
 	if d.hooks.allows != nil {
 		return is_allowed(d, kind, id, text)

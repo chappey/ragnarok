@@ -907,9 +907,9 @@ script_base :: proc "contextless" (d: ^Dom, id: Id, name: string) -> (base: Valu
 }
 
 // `text` is copied before any of it runs. False if the script has to end. One that is in no element belongs to the page if `scope`
-// is nil, and has the `base` and the `owner` of js.vm_eval.
+// is nil, and has the `base` and the `owner` of js.vm_eval. What comes out of it is put into the first place of `result`.
 @(private)
-script_do :: proc "contextless" (d: ^Dom, id: Id, text, name: string, scope: ^js.Scope = nil, base := js.UNDEFINED, owner: u32 = 0) -> bool {
+script_do :: proc "contextless" (d: ^Dom, id: Id, text, name: string, scope: ^js.Scope = nil, base := js.UNDEFINED, owner: u32 = 0, result: ^js.Array = nil) -> bool {
 	if d.ended != .None {
 		return false
 	}
@@ -933,16 +933,20 @@ script_do :: proc "contextless" (d: ^Dom, id: Id, text, name: string, scope: ^js
 		base:       Value,
 		owner:      u32,
 		scope:      ^js.Scope,
+		result:     ^js.Array,
 	}
 	eval :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 		s := (^Source_Text)(data)
 		if s.id != 0 {
 			s.base = script_base(d, s.id, s.name) or_return
 		}
-		_, error := js.vm_eval(&d.vm, s.text, s.name, owner = s.owner, scope = s.scope, base = s.base)
+		v, error := js.vm_eval(&d.vm, s.text, s.name, owner = s.owner, scope = s.scope, base = s.base)
+		if s.result != nil && error == .None {
+			s.result.items[0] = v
+		}
 		return error == .None
 	}
-	source := Source_Text{id, text, name, base, u32(nonce_of(d, id)) if id != 0 else owner, scope}
+	source := Source_Text{id, text, name, base, u32(nonce_of(d, id)) if id != 0 else owner, scope, result}
 	entry := d.entry
 	defer d.entry = entry
 	d.entry = vm.frame_count
@@ -1021,7 +1025,7 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string, is_html := false, said := charset.Encoding.Unknown) {
 	id := html.find(doc(d), script)
 	if id != 0 && is_frame(&doc(d).nodes[id]) {
-		frame_came(d, {script, text, name, said, is_html || is_markup(text) || text != "" && is_page_name(name), text == ""})
+		frame_came(d, {script, text, name, said, is_html || is_markup(text) || is_page_name(name), text == ""})
 		return
 	}
 	if id != 0 && track_answered(d, id, text, true) {
