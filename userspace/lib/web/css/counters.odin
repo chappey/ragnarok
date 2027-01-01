@@ -4,7 +4,7 @@ package css
 import "lib:web/html"
 
 // Counters. https://www.w3.org/TR/css-lists-3/#auto-numbering
-// Left out: reversed(), @counter-style, and numbers in other scripts.
+// Left out: reversed(), @counter-style and symbols().
 
 COUNTERS_MOST :: 128 // our choice: at one place of a page
 
@@ -173,19 +173,26 @@ counter_show :: proc "contextless" (c: ^Sheets, all: ^Counters, r: ^Reader, seve
 		t = next_solid(&inner)
 	}
 	type := Word.Decimal
+	style: ^Counter_Style
 	if t.kind == .Comma {
 		t = next_solid(&inner)
-		type = word_find(text_of(c, t.text)) if t.kind == .Ident else .Decimal
+		if t.kind == .Ident {
+			type = word_find(text_of(c, t.text))
+			style = counter_style_find(text_of(c, t.text)) if type == .None_Such else nil
+		}
 		if !word_fits(.List_Style_Type, type) {
 			type = .Decimal
 		}
 	}
+	write :: proc "contextless" (type: Word, style: ^Counter_Style, number: int, into: []u8) -> int {
+		return styled_write(style, number, into) if style != nil else number_write(type, number, into)
+	}
 	last := counter_find(c, all, text_of(c, name.text))
 	if last < 0 { // it is made here, with a 0
-		return number_write(type, 0, into)
+		return write(type, style, 0, into)
 	}
 	if !several {
-		return number_write(type, int(all.list[last].value), into)
+		return write(type, style, int(all.list[last].value), into)
 	}
 	for one in all.list[:last + 1] {
 		if text_of(c, one.name) != text_of(c, name.text) {
@@ -194,13 +201,209 @@ counter_show :: proc "contextless" (c: ^Sheets, all: ^Counters, r: ^Reader, seve
 		if count > 0 {
 			count += copy(into[count:], between)
 		}
-		count += number_write(type, int(one.value), into[count:])
+		count += write(type, style, int(one.value), into[count:])
 	}
+	return
+}
+
+// https://www.w3.org/TR/css-counter-styles-3/#counter-style-system
+@(private)
+Counter_System :: enum u8 {
+	Cyclic,
+	Fixed,
+	Symbolic,
+	Alphabetic,
+	Numeric,
+	Additive,
+}
+
+// How numbers are written, as an @counter-style says it
+@(private)
+Counter_Style :: struct {
+	name:      string, // in small letters
+	system:    Counter_System,
+	from_zero: bool, // Fixed: the first symbol is for 0 instead of 1
+	symbols:   string, // with a space between two. Additive: each behind its weight, the largest one first
+	prefix, suffix: string, // around it in a marker
+	negative:  string, // in front of a number below 0, or "" for a minus
+	range:     [2]i32, // the first and the last number that it has, or {} for all that its system can write
+	fallback:  string, // the style for all others, or "" for decimal
+}
+
+// The style of a name that is no Word, or nil. https://www.w3.org/TR/css-counter-styles-3/#typedef-counter-style-name
+@(private)
+counter_style_find :: proc "contextless" (name: string) -> ^Counter_Style {
+	for &style in counter_styles {
+		if html.same(style.name, name) {
+			return &style
+		}
+	}
+	return nil
+}
+
+// The next symbol of a list, and what is behind it
+@(private = "file")
+symbol_next :: proc "contextless" (symbols: string) -> (symbol, rest: string) {
+	for i in 0 ..< len(symbols) {
+		if symbols[i] == ' ' {
+			return symbols[:i], symbols[i + 1:]
+		}
+	}
+	return symbols, ""
+}
+
+@(private = "file")
+symbol_at :: proc "contextless" (symbols: string, at: int) -> (symbol: string) {
+	rest := symbols
+	for _ in 0 ..= at {
+		symbol, rest = symbol_next(rest)
+	}
+	return
+}
+
+@(private = "file")
+Number_Text :: struct {
+	into:  []u8,
+	count: int,
+	full:  bool, // something did not fit, and was left out
+}
+
+@(private = "file")
+number_put :: proc "contextless" (t: ^Number_Text, text: string) {
+	if t.count + len(text) > len(t.into) {
+		t.full = true
+		return
+	}
+	t.count += copy(t.into[t.count:], text)
+}
+
+// https://www.w3.org/TR/css-counter-styles-3/#generate-a-counter. One that is too long for `into` is written as the
+// fallback says, as if it was out of range.
+@(private = "file")
+styled_write :: proc "contextless" (style: ^Counter_Style, number: int, into: []u8) -> int {
+	t := Number_Text{into = into}
+	if symbols_write(&t, style, number) && !t.full {
+		return t.count
+	}
+	if other := counter_style_find(style.fallback); other != nil {
+		return styled_write(other, number, into)
+	}
+	return number_write(.Decimal, number, into)
+}
+
+// False if the style cannot write that number
+@(private = "file")
+symbols_write :: proc "contextless" (t: ^Number_Text, style: ^Counter_Style, number: int) -> bool {
+	if style.range != {} && (number < int(style.range[0]) || number > int(style.range[1])) {
+		return false
+	}
+	count := 0
+	for rest := style.symbols; rest != ""; count += 1 {
+		_, rest = symbol_next(rest)
+	}
+	n := number
+	#partial switch style.system {
+	case .Cyclic:
+		number_put(t, symbol_at(style.symbols, (n - 1) %% count))
+		return true
+	case .Fixed:
+		at := n if style.from_zero else n - 1
+		if at < 0 || at >= count {
+			return false
+		}
+		number_put(t, symbol_at(style.symbols, at))
+		return true
+	case .Symbolic, .Alphabetic:
+		if n < 1 {
+			return false
+		}
+	case .Additive:
+		if n < 0 && style.range == {} {
+			return false
+		}
+	}
+	if n < 0 {
+		number_put(t, style.negative if style.negative != "" else "-")
+		n = -n
+	}
+	#partial switch style.system {
+	case .Symbolic:
+		symbol := symbol_at(style.symbols, (n - 1) % count)
+		for _ in 0 ..< (n + count - 1) / count {
+			number_put(t, symbol)
+			if t.full {
+				return false
+			}
+		}
+	case .Alphabetic, .Numeric:
+		digits: [64]u8 // the last one first
+		used := 0
+		for used == 0 || n > 0 {
+			n -= 1 if style.system == .Alphabetic else 0
+			digits[used] = u8(n % count)
+			used += 1
+			n /= count
+		}
+		#reverse for digit in digits[:used] {
+			number_put(t, symbol_at(style.symbols, int(digit)))
+		}
+	case .Additive:
+		is_zero := n == 0
+		for rest := style.symbols; rest != ""; {
+			weight, symbol: string
+			weight, rest = symbol_next(rest)
+			symbol, rest = symbol_next(rest)
+			value := 0
+			for c in transmute([]u8)weight {
+				value = value * 10 + int(c - '0')
+			}
+			if is_zero && value == 0 {
+				number_put(t, symbol)
+				return true
+			}
+			for value > 0 && n >= value {
+				number_put(t, symbol)
+				if t.full {
+					return false
+				}
+				n -= value
+			}
+		}
+		return n == 0 && !is_zero
+	}
+	return true
+}
+
+MARKER_MOST :: 256 // our choice: bytes of a marker
+
+// The text of the marker of a list item, with what stands around the number.
+// https://www.w3.org/TR/css-lists-3/#content-property and https://www.w3.org/TR/css-counter-styles-3/#counter-style-suffix
+marker_write :: proc "contextless" (c: ^Sheets, s: ^Style, number: int, into: []u8) -> (count: int) {
+	suffix := ". "
+	#partial switch type := s.word[.List_Style_Type]; type {
+	case .None: return 0
+	case .Counter_Text: return copy(into, text_of(c, s.list_mark))
+	case .Counter_Style:
+		style := counter_style_find(text_of(c, s.list_mark))
+		if style == nil {
+			return 0
+		}
+		count = copy(into, style.prefix)
+		count += styled_write(style, number, into[count:])
+		suffix = style.suffix
+	case:
+		if type == .Disc || type == .Circle || type == .Square || type == .Disclosure_Closed || type == .Disclosure_Open {
+			suffix = " "
+		}
+		count = number_write(type, number, into)
+	}
+	count += copy(into[count:], suffix)
 	return
 }
 
 // Writes a number as lists have it. Those that a style has no letters for are written with digits.
 // https://www.w3.org/TR/css-counter-styles-3/#predefined-counters
+@(private)
 number_write :: proc "contextless" (type: Word, number: int, into: []u8) -> int {
 	text: [40]u8
 	at := len(text)

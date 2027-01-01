@@ -1074,18 +1074,14 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 	turned := from_right(s) // then it stands at the right
 	out := Out{kind = .Marker, frame = frame, style = number, node = b.node, y = y + baseline - ascent, h = ascent + descent, baseline = ascent}
 	if type != .Disc && type != .Circle && type != .Square {
-		value := item_number(l.d, b.node)
+		text: [css.MARKER_MOST]u8
+		count := css.marker_write(l.c, s, item_number(l.d, b.node), text[:])
+		if count == 0 { // list-style-type: ""
+			return
+		}
 		start := l.text_used
-		count := 0
-		if turned { // as it is seen
-			count = copy(l.texts[start:], " " if is_disclosure(type) else " .")
-		}
-		count += css.number_write(type, value, l.texts[start + count:])
-		if !turned {
-			count += copy(l.texts[start + count:], " " if is_disclosure(type) else ". ")
-		}
-		l.text_used += count
-		out.text = string(l.texts[start:][:count])
+		l.text_used += text_order(string(text[:count]), turned, l.texts[start:])
+		out.text = string(l.texts[start:l.text_used])
 		out.w = l.measure(l.user_ptr, own, out.text)
 		out.x = x - out.w if !turned else x + b.w
 	} else {
@@ -1108,12 +1104,12 @@ item_number :: proc "contextless" (d: ^html.Document, id: Id) -> int {
 			continue
 		}
 		if value, ok := html.attr(d, at, "value"); ok {
-			return html_number(value, 1) + back
+			return integer_of(value, 1) + back
 		}
 		back += 1
 	}
 	if value, ok := html.attr(d, d.nodes[id].parent, "start"); ok {
-		number = html_number(value, 1)
+		number = integer_of(value, 1)
 	}
 	return number + back - 1
 }

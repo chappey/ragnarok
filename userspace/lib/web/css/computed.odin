@@ -436,6 +436,16 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	}
 	if at < P_COLORS {
 		word := s.word[Words(at - P_WORDS)]
+		#partial switch word {
+		case .Counter_Style:
+			if style := counter_style_find(text_of(c, s.list_mark)); style != nil { // in small letters
+				put(t, style.name)
+			}
+			return
+		case .Counter_Text:
+			string_put(t, text_of(c, s.list_mark))
+			return
+		}
 		put(t, word_names[word] if word != .None_Such else "none")
 		return
 	}

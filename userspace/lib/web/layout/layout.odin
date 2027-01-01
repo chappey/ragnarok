@@ -1179,6 +1179,21 @@ html_number :: proc "contextless" (text: string, other: int) -> int {
 	return value if digits > 0 else other
 }
 
+// The same for one that can be below 0. https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-integers
+@(private)
+integer_of :: proc "contextless" (text: string, other: int) -> int {
+	for c, i in transmute([]u8)text {
+		if html.is_space(c) {
+			continue
+		}
+		if c == '-' && i + 1 < len(text) && text[i + 1] >= '0' && text[i + 1] <= '9' {
+			return -html_number(text[i + 1:], other)
+		}
+		break
+	}
+	return html_number(text, other)
+}
+
 // Without borders. The sizes are our choice, near those of others.
 @(private)
 control_measure :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32) {
