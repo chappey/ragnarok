@@ -95,6 +95,9 @@ Node_Flag :: enum u8 {
 	Tail, // a Call whose result the function returns as it is
 	Deferred, // an Import_Call or Module_Request with `defer`
 	Source_Phase, // the same with `source`
+	Css_Type, // a Module_Request whose `type` is that
+	Text_Type,
+	Other_Type,
 }
 
 Node :: struct {
@@ -2812,7 +2815,49 @@ import_phase :: proc "contextless" (flags: bit_set[Node_Flag; u32]) -> Import_Ph
 	return .Defer if .Deferred in flags else .Source if .Source_Phase in flags else .Evaluation
 }
 
-// Which of the others `from "..."` means. The same text always means the same one, but each phase of it is a request of its own.
+// What a request with these flags wants its module to be
+@(private)
+import_type :: proc "contextless" (flags: bit_set[Node_Flag; u32]) -> Module_Type {
+	return .Css if .Css_Type in flags else .Text if .Text_Type in flags else .Other if .Other_Type in flags else .Script
+}
+
+// What is in the braces behind `with`. Only `type` is known, so nothing can be there twice.
+// https://262.ecma-international.org/16.0/#prod-WithClause
+@(private="file")
+attributes_parse :: proc "contextless" (p: ^Parser) -> (flags: bit_set[Node_Flag; u32]) {
+	expect(p, .Open_Brace)
+	for p.token != .Close_Brace && !p.failed {
+		buffer: [8]u8
+		name := module_name_parse(p)
+		if p.failed {
+			break
+		}
+		if flags != {} || !is_string(name) || as_string(name).length != 4 || key_text(name, buffer[:]) != "type" {
+			lexer_fail(p, "This import attribute is not supported")
+		}
+		expect(p, .Colon)
+		if p.token != .String {
+			unexpected(p)
+			break
+		}
+		if p.escaped {
+			octal_fail(p)
+		}
+		type, ok := module_type_of(as_string(p.value))
+		if !ok {
+			lexer_fail(p, "This type of a module is not supported")
+		}
+		flags = {.Css_Type} if type == .Css else {.Text_Type} if type == .Text else {.Other_Type}
+		next(p)
+		if !take(p, .Comma) {
+			break
+		}
+	}
+	expect(p, .Close_Brace)
+	return
+}
+
+// Which of the others `from "..."` means. The same text always means the same one, but each phase and type of it is a request of its own.
 // https://262.ecma-international.org/16.0/#sec-static-semantics-modulerequests
 @(private="file")
 request_parse :: proc "contextless" (p: ^Parser, flags: bit_set[Node_Flag; u32] = {}) -> (index: uint) {
@@ -2831,15 +2876,11 @@ request_parse :: proc "contextless" (p: ^Parser, flags: bit_set[Node_Flag; u32] 
 	}
 	node.value, node.flags = string_value(s), flags
 	next(p)
-	if take(p, .With) { // https://262.ecma-international.org/16.0/#prod-WithClause
-		expect(p, .Open_Brace)
-		if p.token != .Close_Brace && !p.failed { // our choice, as for import()
-			lexer_fail(p, "Import attributes are not supported")
-		}
-		expect(p, .Close_Brace)
+	if take(p, .With) {
+		node.flags += attributes_parse(p)
 	}
 	for r := p.requests.first; r != nil; r = r.next {
-		if r.value == node.value && r.flags == flags {
+		if r.value == node.value && r.flags == node.flags {
 			return
 		}
 		index += 1
@@ -3121,7 +3162,7 @@ module_finish :: #force_no_inline proc "contextless" (p: ^Parser, program: ^Node
 	}
 	p.names = names[:imports]
 	for n := p.requests.first; n != nil; n = n.next {
-		m.requests[m.request_count] = {specifier = n.value, at = n.from, phase = import_phase(n.flags)}
+		m.requests[m.request_count] = {specifier = n.value, at = n.from, phase = import_phase(n.flags), type = import_type(n.flags)}
 		m.request_count += 1
 		m.has_deferred ||= .Deferred in n.flags
 	}

@@ -72,6 +72,7 @@ Run :: struct {
 @(private = "file")
 Module_Part :: struct {
 	module:    int, // of lib:web/dom, or 0 if this one is free
+	type:      js.Module_Type,
 	owner:     int, // see owner_of
 	is_first:  bool, // the one that a worker begins with, which is there
 	key:       Key,
@@ -750,8 +751,9 @@ is_ready :: proc "contextless" (r: ^Run) -> bool {
 module_ask :: proc "contextless" (user_ptr: rawptr, module: int, address, nonce: string, by_parser, shares: bool) -> dom.Module_Answer {
 	is_data := url.is_data(address)
 	owner := owner_of(user_ptr)
-	is_first := worker_begins_with(owner, address)
-	if !is_first && (!is_data && (len(address) > url.BYTES_MOST || !is_web(address)) || !owner_allows(owner, {kind = .Address, address = address, nonce = nonce, by_parser = by_parser})) {
+	type := dom.module_type(owner_dom(owner), module)
+	is_first := type == .Script && worker_begins_with(owner, address)
+	if !is_first && (!is_data && (len(address) > url.BYTES_MOST || !is_web(address)) || !module_allowed(owner, type, {address = address, nonce = nonce, by_parser = by_parser})) {
 		module_missing(address, "the site does not allow it")
 		return .Refused
 	}
@@ -766,16 +768,31 @@ module_ask :: proc "contextless" (user_ptr: rawptr, module: int, address, nonce:
 		}
 		key: Key
 		if !is_first {
-			key = part_ask(without_fragment(address), .Script, .Credentials if shares else .Anonymous)
+			key = part_ask(without_fragment(address), .Css if type == .Css else .Script, .Credentials if shares else .Anonymous)
 			if key == {} {
 				break
 			}
 		}
-		m = {module = module, owner = owner, is_first = is_first, key = key, by_parser = by_parser}
+		m = {module = module, type = type, owner = owner, is_first = is_first, key = key, by_parser = by_parser}
 		m.nonce_count = copy(m.nonce[:], nonce)
 		return .Asked
 	}
 	return .Later if busy > 0 else .Refused
+}
+
+// Whether the policy of the page lets it have that. It says nothing of sheets here, and a text is like what a script asks for.
+// https://fetch.spec.whatwg.org/#concept-request-destination
+@(private = "file")
+module_allowed :: proc "contextless" (owner: int, type: js.Module_Type, ask: csp.Ask) -> bool {
+	ask := ask
+	ask.kind = .Connect if type == .Text else .Address
+	return type == .Css || owner_allows(owner, ask)
+}
+
+// Whether a server has sent what a module of that type can be
+@(private = "file")
+module_fits :: proc "contextless" (type: js.Module_Type, part: ^Resource) -> bool {
+	return type == .Text || part.type == (.Css if type == .Css else .Script)
 }
 
 // Gives one of the texts that came to lib:web/dom.
@@ -795,15 +812,15 @@ modules_take :: proc "contextless" (d: ^dom.Dom, owner: int) -> bool {
 		}
 		one := m
 		m = {}
-		if part == nil || part.state != .Done || part.type != .Script || part.status >= 400 {
+		if part == nil || part.state != .Done || !module_fits(one.type, part) || part.status >= 400 {
 			module_missing(address_text(&part.asked) if part != nil else "",
 				"it is not there any more" if part == nil else string(part.wrong[:part.wrong_count]) if part.state != .Done else
-				"its server says that there is an error" if part.status >= 400 else "it is not sent as a script")
+				"its server says that there is an error" if part.status >= 400 else "it is not sent as what it should be")
 			dom.module_came(d, one.module, "", "", false)
 			return true
 		}
 		asked, came := address_text(&part.asked), address_text(&part.url)
-		is_fine := owner_allows(owner, {kind = .Address, address = came, nonce = string(one.nonce[:one.nonce_count]), by_parser = one.by_parser, moved = asked != came})
+		is_fine := module_allowed(owner, one.type, {address = came, nonce = string(one.nonce[:one.nonce_count]), by_parser = one.by_parser, moved = asked != came})
 		data := resource_bytes(part)
 		_, skip := charset.bom_read(data)
 		text, fits := script_text(part, data, skip, .Utf8) // whatever its server says
@@ -849,7 +866,7 @@ scripts_may_move :: proc "contextless" (k: Key, address: string) -> bool {
 		}
 	}
 	for &m in g_module_parts {
-		if m.module != 0 && m.key == k && owner_allows(m.owner, {kind = .Address, address = address, nonce = string(m.nonce[:m.nonce_count]), by_parser = m.by_parser, moved = true}) {
+		if m.module != 0 && m.key == k && module_allowed(m.owner, m.type, {address = address, nonce = string(m.nonce[:m.nonce_count]), by_parser = m.by_parser, moved = true}) {
 			return true
 		}
 	}

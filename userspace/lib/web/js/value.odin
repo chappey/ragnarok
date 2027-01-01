@@ -452,6 +452,7 @@ Promise :: struct {
 	is_handled:   bool, // something waited for it
 	is_reported:  bool, // the host was told that nothing did
 	phase:        Import_Phase, // of `import()`, for `vm_import_run`
+	type:         Module_Type, // the same, for the host
 	value:        Value,
 	reactions:    ^Array,
 }

@@ -28,6 +28,10 @@ same one is asked for in both ways, these are two requests with the same text.
 `import source x` and `import.source()` ask for an object that stands for the text of a module, which neither links nor runs it:
 https://tc39.es/proposal-source-phase-imports/. No script has one, and there are no other modules here, so both give a SyntaxError.
 
+`with {type: "css"}` and `with {type: "text"}` ask for something else than a script, and `Module_Request.type` and `vm_import_type` say so. The
+host makes what it is, and `vm_module_value` a module around that. The same text asked for as two types is two requests. (Limit: `json` is
+refused, as one that is no script was.)
+
 Nothing here follows the modules by calling itself, as there can be thousands in a row: each has fields that lead the way back.
 */
 
@@ -50,6 +54,18 @@ Import_Phase :: enum u8 {
 	Defer,
 	Source,
 }
+
+// What a module is, by its import attribute `type`. https://html.spec.whatwg.org/multipage/webappapis.html#module-type-from-module-request
+Module_Type :: enum u8 {
+	Script,
+	Css,
+	Text,
+	Other, // nobody knows it, so nothing can be imported as one
+}
+
+// What a module of a value has as its text
+@(private="file")
+VALUE_SOURCE :: "export default import.meta.value"
 
 // https://262.ecma-international.org/16.0/#sec-source-text-module-records. It is its namespace object as well: `import * as` gives it.
 // Its properties are there once somebody needs them, and are Accessors for whoever does not ask the kind, though each is a Cell.
@@ -108,6 +124,7 @@ Requested :: struct {
 	module:    ^Module, // or nil until the host says which
 	at:        u32, // in the source
 	phase:     Import_Phase,
+	type:      Module_Type,
 }
 
 @(private)
@@ -142,20 +159,61 @@ Reads the text of a module, which runs nothing. The error is a SyntaxError in `V
 vm_module_read :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1, owner: u32 = 0) -> (module: Module_Id, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
-	if m := object_new(vm, Module, .Module, nil); m != nil {
-		if m.function = function_from_source(vm, source, name, line, .Module, module = m, owner = owner); m.function != nil {
-			id, _ := handle_add(vm, &vm.modules, object_value(m), int(vm.modules_most), "Too many modules")
-			module = Module_Id(id)
+	module, _ = module_make(vm, source, name, line, owner)
+	_, error = leave(vm, temps)
+	return module if error == .None else 0, error
+}
+
+@(private="file")
+module_make :: proc "contextless" (vm: ^VM, source, name: string, line, owner: u32) -> (module: Module_Id, ok: bool) {
+	m := object_new(vm, Module, .Module, nil)
+	(m != nil) or_return
+	m.function = function_from_source(vm, source, name, line, .Module, module = m, owner = owner)
+	(m.function != nil) or_return
+	id := handle_add(vm, &vm.modules, object_value(m), int(vm.modules_most), "Too many modules") or_return
+	return Module_Id(id), true
+}
+
+// A module that exports a value as `default`, and nothing else. Only its own text can see its `import.meta`, where that waits until it runs.
+// https://262.ecma-international.org/16.0/#sec-create-default-export-synthetic-module
+vm_module_value :: proc "contextless" (vm: ^VM, value: Value, name := "") -> (module: Module_Id, error: Error) {
+	enter(vm)
+	temps := vm.temps_count
+	keep(vm, value)
+	if meta := object_new(vm, Object, .Object, nil); meta != nil && entry_add(vm, meta, vm.names[.Value], value, PLAIN) != nil {
+		if id, ok := module_make(vm, VALUE_SOURCE, name, 1, 0); ok {
+			module, module_at(vm, id).meta = id, meta
 		}
 	}
 	_, error = leave(vm, temps)
 	return module if error == .None else 0, error
 }
 
-// One of the others that a module asks for. Each is there once for each phase that it is asked for in, in the order of the text.
+// What an `import()` wants its module to be
+vm_import_type :: proc "contextless" (promise: Value) -> Module_Type {
+	return (^Promise)(as_object(promise)).type
+}
+
+// The type that a name stands for, and false if it is one that is refused like an attribute that nobody knows.
+@(private)
+module_type_of :: proc "contextless" (name: ^String) -> (type: Module_Type, ok: bool) {
+	buffer: [32]u8
+	if name.length > 8 {
+		return .Other, true
+	}
+	switch string_text(name, buffer[:]) {
+	case "css":  return .Css, true
+	case "text": return .Text, true
+	case "json": return .Other, false
+	}
+	return .Other, true
+}
+
+// One of the others that a module asks for. Each is there once for each phase and type that it is asked for in, in the order of the text.
 Module_Request :: struct {
 	specifier:    Value, // a string
 	line, column: u32,
+	type:         Module_Type,
 }
 
 vm_module_request_count :: proc "contextless" (vm: ^VM, module: Module_Id) -> int {
@@ -166,7 +224,7 @@ vm_module_request_count :: proc "contextless" (vm: ^VM, module: Module_Id) -> in
 vm_module_request :: proc "contextless" (vm: ^VM, module: Module_Id, #any_int index: int) -> (request: Module_Request) {
 	if m := module_at(vm, module); m != nil && index >= 0 && index < int(m.request_count) {
 		r := m.requests[index]
-		request.specifier = r.specifier
+		request.specifier, request.type = r.specifier, r.type
 		request.line, request.column = place_find(vm, {m.source, r.at})
 	}
 	return
@@ -338,10 +396,7 @@ import_begin :: proc "contextless" (vm: ^VM, source: ^Source, specifier, options
 				if !is_object(with) {
 					return throw_type(vm, "The 'with' of import() must be an object")
 				}
-				keys := own_keys(vm, as_object(with), .Strings) or_return
-				if keys.count > 0 { // our choice: no module here is anything but a script
-					return throw_type(vm, "Import attributes are not supported")
-				}
+				p.type = attributes_read(vm, with) or_return
 			}
 		}
 		if vm.on_import == nil {
@@ -356,6 +411,29 @@ import_begin :: proc "contextless" (vm: ^VM, source: ^Source, specifier, options
 		}
 	}
 	return p
+}
+
+// What the object in `with` of an `import()` says. https://262.ecma-international.org/16.0/#sec-evaluate-import-call step 11
+@(private="file")
+attributes_read :: proc "contextless" (vm: ^VM, with: Value) -> (type: Module_Type, ok: bool) {
+	keys := own_keys(vm, as_object(with), .Strings) or_return
+	keep(vm, object_value(keys))
+	name := key_of(vm, "type") or_return
+	is_known := true
+	for key in keys.items[:keys.count] {
+		value := get(vm, with, key) or_return
+		if !is_string(value) {
+			return .Other, throw_type(vm, "The value of an import attribute must be a string")
+		}
+		if key != name {
+			is_known = false
+			continue
+		}
+		may_be: bool
+		type, may_be = module_type_of(as_string(value))
+		is_known &&= may_be && type != .Other
+	}
+	return type, is_known || throw_type(vm, "These import attributes are not supported")
 }
 
 // https://262.ecma-international.org/16.0/#sec-meta-properties-runtime-semantics-evaluation, with

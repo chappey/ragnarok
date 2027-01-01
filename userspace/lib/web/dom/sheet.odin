@@ -327,13 +327,16 @@ sheet_of :: proc "contextless" (d: ^Dom, id: Id) -> (v: Value, ok: bool) {
 
 // All rules of a text at the end of a list
 @(private = "file")
-rules_read :: proc "contextless" (vm: ^VM, list: ^js.Array, source: string) -> bool {
+rules_read :: proc "contextless" (vm: ^VM, list: ^js.Array, source: string, imports := true) -> bool {
 	js.burn(vm, len(source) >> 4) or_return
 	temps := vm.temps_count
 	for rest := source; rest != ""; {
 		r, more := css.rule_next(&rest)
 		if !more {
 			break
+		}
+		if !imports && rule_kind(&r, .Other) == .Import {
+			continue
 		}
 		vm.temps_count = temps
 		v := text_join(vm, r.all) or_return
@@ -600,6 +603,17 @@ sheet_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	return js.object_value(h), true
 }
 
+// The sheet that a CSS module is. It is like one that a script has made.
+@(private)
+sheet_from :: proc "contextless" (d: ^Dom, text: string) -> (v: Value, ok: bool) {
+	vm := &d.vm
+	h := sheet_new(d, js.NULL, vm.names[.Empty], js.NULL) or_return
+	kids := js.array_new(vm)
+	(kids != nil) or_return
+	slot(h, K_KIDS)^, slot(h, K_CHANGED)^ = js.object_value(kids), js.TRUE
+	return js.object_value(h), rules_read(vm, kids, text, imports = false)
+}
+
 @(private)
 Sheet_Get :: enum i32 {Rules, Owner, Parent, Href, Title, Type, Media, Disabled}
 
@@ -753,7 +767,7 @@ replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 	kids := js.array_new(vm)
 	(kids != nil) or_return
 	js.keep(vm, js.object_value(kids))
-	rules_read(vm, kids, text) or_return
+	rules_read(vm, kids, text, imports = false) or_return
 	slot(h, K_KIDS)^, slot(h, K_LIST)^ = js.object_value(kids), js.UNDEFINED
 	d.sheets_due = true
 	return this, true

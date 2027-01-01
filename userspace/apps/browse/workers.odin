@@ -76,6 +76,10 @@ owner_of :: proc "contextless" (user_ptr: rawptr) -> int {
 	return 0
 }
 
+owner_dom :: proc "contextless" (owner: int) -> ^dom.Dom {
+	return g_scripts.dom if owner == 0 else g_workers[owner - 1].dom
+}
+
 // Whether it may ask servers at all
 owner_has_site :: proc "contextless" (owner: int) -> bool {
 	return owner == 0 || !g_workers[owner - 1].is_opaque

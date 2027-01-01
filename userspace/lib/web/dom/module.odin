@@ -10,7 +10,9 @@ Scripts that are modules, `import()` and import maps: which module a name means,
 it is there. The program only fetches texts: Hooks.module asks for one, and `module_came` brings it.
 https://html.spec.whatwg.org/multipage/webappapis.html#integration-with-the-javascript-module-system
 
-A module is kept by its address, and is there once in a page. Those that somebody waits for are roots: a <script>, which the
+`with {type: "css"}` gives a sheet, and `with {type: "text"}` only the text.
+
+A module is kept by its address and type, and is there once in a page. Those that somebody waits for are roots: a <script>, which the
 program runs when it is its turn, or an `import()`, which runs here.
 */
 
@@ -43,6 +45,7 @@ Module :: struct {
 	nonce:      u16, // of the <script> that it is for: nonce_of
 	stamp:      u32, // `module_stamp` when it was seen last
 	state:      Module_State,
+	type:       js.Module_Type,
 	by_parser:  bool,
 	shares:     bool, // cookies also go to other sites
 }
@@ -298,9 +301,9 @@ address_like :: proc "contextless" (d: ^Dom, name, base: string, buffer: []u8) -
 
 // -- Modules --
 
-// The module at an address, which is asked for if nobody has yet. 0 if there are too many.
+// The module of that type at an address, which is asked for if nobody has yet. 0 if there are too many.
 @(private)
-module_want :: proc "contextless" (d: ^Dom, address: string, from: Module) -> (at: u16) {
+module_want :: proc "contextless" (d: ^Dom, address: string, from: Module, type := js.Module_Type.Script) -> (at: u16) {
 	hash := checksum.fnv64a(address)
 	names := list_at(&d.vm, &d.module_names)
 	if names == nil {
@@ -309,11 +312,11 @@ module_want :: proc "contextless" (d: ^Dom, address: string, from: Module) -> (a
 	room: [url.BYTES_MOST]u8
 	spend(d, d.module_count >> 3)
 	for i in 1 ..< d.module_count {
-		if d.modules[i].hash == hash && js.string_text(js.as_string(names.items[i]), room[:]) == address {
+		if d.modules[i].hash == hash && d.modules[i].type == type && js.string_text(js.as_string(names.items[i]), room[:]) == address {
 			return u16(i)
 		}
 	}
-	return module_add(d, address, {hash = hash, nonce = from.nonce, by_parser = from.by_parser, shares = from.shares})
+	return module_add(d, address, {hash = hash, nonce = from.nonce, by_parser = from.by_parser, shares = from.shares, type = type})
 }
 
 @(private)
@@ -343,6 +346,10 @@ module_add :: proc "contextless" (d: ^Dom, address: string, m: Module) -> (at: u
 @(private)
 module_read :: proc "contextless" (d: ^Dom, at: int, text, base: string) {
 	vm, m := &d.vm, &d.modules[at]
+	if m.type != .Script {
+		module_take(d, at, text, base)
+		return
+	}
 	js.burn(vm, len(text) / 64)
 	id, error := js.vm_module_read(vm, text, base, owner = u32(m.nonce))
 	if error != .None {
@@ -363,10 +370,15 @@ module_read :: proc "contextless" (d: ^Dom, at: int, text, base: string) {
 			return
 		}
 		to := u16(0)
-		specifier := js.as_string(js.vm_module_request(vm, id, i).specifier)
+		request := js.vm_module_request(vm, id, i)
+		if request.type == .Other {
+			m.state, m.error = .Wrong, type_refused(d)
+			return
+		}
+		specifier := js.as_string(request.specifier)
 		if name, has_room := js.string_utf8(vm, specifier); has_room && name_fits(name) {
 			if address, is_known := module_resolve(d, name, base, room[:]); is_known {
-				to = module_want(d, address, m^)
+				to = module_want(d, address, m^, request.type)
 			} else {
 				name_complain(d, name)
 			}
@@ -378,12 +390,70 @@ module_read :: proc "contextless" (d: ^Dom, at: int, text, base: string) {
 			js.vm_module_set_request(vm, id, i, d.modules[to].id)
 		}
 	}
-	for l in d.links[:d.link_count] { // those that wait for this one
+	module_link(d, at)
+	ended_note(d)
+}
+
+// Tells it to those that wait for it.
+@(private = "file")
+module_link :: proc "contextless" (d: ^Dom, at: int) {
+	for l in d.links[:d.link_count] {
 		if int(l.to) == at {
-			js.vm_module_set_request(vm, d.modules[l.from].id, l.request, id)
+			js.vm_module_set_request(&d.vm, d.modules[l.from].id, l.request, d.modules[at].id)
 		}
 	}
+}
+
+// Makes a module out of a text that is no script.
+// https://html.spec.whatwg.org/multipage/webappapis.html#creating-a-css-module-script
+@(private = "file")
+module_take :: proc "contextless" (d: ^Dom, at: int, text, base: string) {
+	Given :: struct {
+		at:         int,
+		text, base: string,
+	}
+	work :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
+		g, vm := (^Given)(data), &d.vm
+		m := &d.modules[g.at]
+		text := g.text
+		if has_prefix(text, "\xEF\xBB\xBF") {
+			text = text[3:]
+		}
+		js.burn(vm, len(text) / 64) or_return
+		v: Value
+		if m.type == .Css {
+			v = sheet_from(d, text) or_return
+		} else {
+			v = text_value(vm, text) or_return
+		}
+		js.keep(vm, v)
+		id, error := js.vm_module_value(vm, v, g.base)
+		(error == .None) or_return
+		m.id, m.state = id, .Read
+		return true
+	}
+	given := Given{at, text, base}
+	d.modules[at].state = .Failed // unless there is room for it
+	if as_native(d, work, rawptr(&given)) {
+		module_link(d, at)
+	}
 	ended_note(d)
+}
+
+// The error for a type that no module has, as `Module.error`
+// https://html.spec.whatwg.org/multipage/webappapis.html#creating-a-javascript-module-script
+@(private = "file")
+type_refused :: proc "contextless" (d: ^Dom) -> (error: u32) {
+	caught, threw, _ := guarded(d, proc "contextless" (d: ^Dom, data: rawptr) -> bool {
+		return js.throw_type(&d.vm, "No module has this type")
+	}, nil)
+	return js.vm_retain(&d.vm, caught.value) if threw else 0
+}
+
+// Of what type the module is that `Hooks.module` was asked for. Its text is only taken if the server says that it is that, but anything
+// can be a `Text`.
+module_type :: proc "contextless" (d: ^Dom, module: int) -> js.Module_Type {
+	return d.modules[module].type
 }
 
 // All but data URLs are for `url.resolve`.
@@ -429,7 +499,7 @@ module_unpack :: proc "contextless" (d: ^Dom, module: int, address: string) {
 		}
 	}
 	type, _ := word_next(&words)
-	if !is_data || !is_script_name(type) {
+	if !is_data || m.type == .Script && !is_script_name(type) || m.type == .Css && !html.same(type, "text/css") {
 		return
 	}
 	js.burn(&d.vm, len(address) / 16)
@@ -638,7 +708,7 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 				at = base_of(d, page[:]) // what `eval` runs, for one
 			}
 			if address, is_known := module_resolve(d, name, at, room[:]); is_known {
-				r.module = module_want(d, address, {nonce = nonce})
+				r.module = module_want(d, address, {nonce = nonce}, js.vm_import_type(promise))
 			} else {
 				name_complain(d, name)
 			}
@@ -654,7 +724,7 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 		m := &d.modules[i]
 		answer := Module_Answer.Refused
 		address, has_room := js.string_utf8(vm, js.as_string(names.items[i]))
-		if d.hooks.module != nil && has_room {
+		if d.hooks.module != nil && has_room && (m.type != .Css || d.view != nil) { // a worker has no sheets
 			room: [NONCE_BYTES_MOST]u8
 			nonce := ""
 			if m.nonce != 0 {
