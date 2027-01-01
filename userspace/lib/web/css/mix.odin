@@ -331,7 +331,7 @@ limits_of :: proc "contextless" (p: Property) -> (limits: Limits) {
 	case .Scale: limits.rest = 1
 	case .Order, .Z_Index: limits.whole = true
 	case .Orphans, .Widows, .Columns_Count, .Max_Lines, .Flex_Line_Count, .Font_Weight: limits.above_zero, limits.whole = true, true
-	case .Font_Size, .Line_Height, .Flex_Grow, .Flex_Shrink, .Opacity, .Outline_Width, .Rule_Width, .Row_Rule_Width, .Columns_Width, .Columns_Height,
+	case .Font_Size, .Font_Size_Adjust, .Line_Height, .Flex_Grow, .Flex_Shrink, .Opacity, .Outline_Width, .Rule_Width, .Row_Rule_Width, .Columns_Width, .Columns_Height,
 	     .Background_Size, .Mask_Size, .Shape_Margin, .Shape_Threshold, .Perspective, .Stroke_Width, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows,
 	     .Intrinsic_Width, .Intrinsic_Height, .Aspect_Ratio, .Filter, .Backdrop_Filter: limits.above_zero = true
 	}

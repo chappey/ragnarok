@@ -61,6 +61,12 @@ is_strong :: proc "contextless" (s: ^css.Style) -> bool {
 	return s.weight >= 600
 }
 
+// Whether a font that is not strong is made so
+@(private)
+is_made_strong :: proc "contextless" (s: ^css.Style) -> bool {
+	return is_strong(s) && s.word[.Synthesis_Weight] != .None
+}
+
 // Letters are only drawn in whole sizes.
 @(private)
 face_size :: #force_inline proc "contextless" (size: f32) -> i32 {
@@ -90,10 +96,12 @@ reach_of :: proc "contextless" (f: ^font.Font, size: i32, said: Reach_Said) -> (
 	return
 }
 
+// Ours are as strong as 400 and 700, of which the latter is nearer to all above 500.
+// https://www.w3.org/TR/css-fonts-4/#font-style-matching
 @(private)
 face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
 	size := css.letters_size(s)
-	strong := s.own.look == .Bold || s.own.look == .Any && is_strong(s)
+	strong := s.own.look == .Bold || s.own.look == .Any && s.weight > 500 || s.own.look == .Alone && is_made_strong(s)
 	return face_at(t, s.family, face_size(size), strong && s.family in t.has_bold, reach_said(&s.own, size))
 }
 
@@ -136,7 +144,8 @@ face_at :: proc "contextless" (t: ^Type, family: css.Family, size: i32, strong: 
 is_doubled :: proc "contextless" (f: ^Face, s: ^css.Style) -> bool {
 	switch s.own.look {
 	case .Any:
-	case .Regular:  return is_strong(s) && s.word[.Synthesis_Weight] != .None
+	case .Alone:    return is_made_strong(s) && !f.strong
+	case .Regular:  return is_made_strong(s)
 	case .As_It_Is: return false
 	case .Bold:     return !f.strong
 	}
@@ -171,8 +180,16 @@ Writing :: struct {
 Letter :: struct {
 	face:  ^Face,
 	char:  rune, // what stands for it
-	times: int, // so often
-	wide:  int, // all of it, with what comes behind
+	more:  [2]rune, // and behind that, if it takes several
+	count: int, // of all those
+	gap:   int, // what comes behind each of them
+	wide:  int, // all of it, with that
+}
+
+// One of those that stand for it
+@(private)
+letter_part :: #force_inline proc "contextless" (l: ^Letter, i: int) -> rune {
+	return l.char if i == 0 else l.more[i - 1]
 }
 
 @(private)
@@ -188,20 +205,23 @@ writing_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> (w: Writing) {
 
 @(private)
 letter_of :: #force_inline proc "contextless" (t: ^Type, w: ^Writing, c: rune) -> (l: Letter) {
-	l = {w.face, c, 1, w.space if is_gap(c) else w.letter}
+	l = {face = w.face, char = c, count = 1, gap = w.space if is_gap(c) else w.letter}
 	if w.capital != nil {
 		letter_small(w, &l)
 	}
-	l.wide = (l.wide + char_width(t, l.face, l.char)) * l.times
+	l.wide = l.gap + char_width(t, l.face, l.char)
+	for i in 1 ..< l.count {
+		l.wide += l.gap + char_width(t, l.face, letter_part(&l, i))
+	}
 	return
 }
 
 // Makes a small capital of a letter that is to be one.
 @(private = "file")
 letter_small :: proc "contextless" (w: ^Writing, l: ^Letter) {
-	SHARP_S :: 'ß' // which has no capital of its own but two of another letter
 	upper := unicode.upper_of(l.char)
-	is_small := l.char == SHARP_S || upper != l.char
+	several := capitals_of(l.char)
+	is_small := several != {} || upper != l.char
 	if w.caps == .Unicase {
 		is_small = !is_small && unicode.lower_of(l.char) != l.char
 	} else if w.caps == .All_Small_Caps || w.caps == .All_Petite_Caps {
@@ -210,10 +230,26 @@ letter_small :: proc "contextless" (w: ^Writing, l: ^Letter) {
 	if !is_small {
 		return
 	}
-	l.face, l.char, l.wide = w.capital, upper, w.capital_gap
-	if upper == SHARP_S {
-		l.char, l.times = 'S', 2
+	l.face, l.char, l.gap = w.capital, upper, w.capital_gap
+	if several != {} {
+		l.char, l.more = several[0], {several[1], several[2]}
+		l.count = 3 if several[2] != 0 else 2
 	}
+}
+
+// The capitals of a letter of Latin that has none of its own, but several of others. https://www.unicode.org/Public/UCD/latest/ucd/SpecialCasing.txt
+@(private = "file")
+capitals_of :: proc "contextless" (c: rune) -> [3]rune {
+	switch c {
+	case 'ß':            return {'S', 'S', 0}
+	case 0xFB00:         return {'F', 'F', 0}
+	case 0xFB01:         return {'F', 'I', 0}
+	case 0xFB02:         return {'F', 'L', 0}
+	case 0xFB03:         return {'F', 'F', 'I'}
+	case 0xFB04:         return {'F', 'F', 'L'}
+	case 0xFB05, 0xFB06: return {'S', 'T', 0}
+	}
+	return {}
 }
 
 @(private)
@@ -422,8 +458,9 @@ letters_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, w
 		f := l.face
 		c = l.char
 		if (c > ' ' || is_control(c)) && c != 0xA0 && !(c >= 0xE000 && c <= 0xF8FF) { // those are only in fonts of the page
-			for _ in 0 ..< l.times {
-				defer place += l.wide / l.times
+			for i in 0 ..< l.count {
+				c = letter_part(&l, l.count - 1 - i if turned else i)
+				defer place += l.gap + char_width(t, f, c)
 				left := place >> 6
 				if left > to.clip.x + to.clip.w {
 					return false

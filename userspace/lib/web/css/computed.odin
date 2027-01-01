@@ -474,6 +474,16 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Font_Ligatures:
 		into: [LIGATURES_BYTES]u8
 		put(t, ligatures_text(s.ligatures, &into))
+	case .Font_Size_Adjust:
+		if !s.adjust.is_on {
+			put(t, "none")
+			return
+		}
+		if s.adjust.by != .Ex_Height { // that is what it is without a name
+			put(t, adjust_names[s.adjust.by])
+			put(t, " ")
+		}
+		number_put(t, s.adjust.number)
 	case .Skip_Ink: put(t, "all" if .Ideographs in s.skips else "auto" if .Ink in s.skips else "none")
 	case .Skip_Spaces:
 		switch {

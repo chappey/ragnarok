@@ -292,7 +292,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
 	s.own = from.own
 	s.quotes, s.under, s.skips, s.root_size, s.text_shadow = from.quotes, from.under, from.skips, from.root_size, from.text_shadow
-	s.ligatures = from.ligatures
+	s.ligatures, s.adjust = from.ligatures, from.adjust
 	s.near = from.near
 	if r := rare_of(c, from); from.rare != 0 && r.contains != .None {
 		s.near[0] = r.container
@@ -617,11 +617,16 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	size_at := int(of_other(.Font_Size))
 	family_at := int(of_other(.Font_Family))
 	weight_at := int(of_other(.Font_Weight))
+	adjust_at := int(of_other(.Font_Size_Adjust))
 	line_at := int(of_other(.Line_Height))
 	color_at := int(of_color(.Color))
 	apply(c, s, from, size_at, &sizes)
 	apply(c, s, from, family_at, &sizes)
 	apply(c, s, from, weight_at, &sizes)
+	apply(c, s, from, adjust_at, &sizes)
+	for p in ([2]Words{.Font_Style, .Synthesis_Style}) { // which font it is goes by these as well
+		apply(c, s, from, int(of_word(p)), &sizes)
+	}
 	own_font_put(c, s)
 	sizes.font, sizes.family, sizes.own = s.size, s.family, s.own
 	if is_root {
@@ -638,7 +643,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		s.color[p] = s.color[.Color]
 	}
 	for i in 0 ..< PROPERTIES {
-		if c.winners[i] != nil && i != size_at && i != family_at && i != weight_at && i != line_at && i != color_at && i != zoom_at && !animation_is(Property(i)) && !transition_is(Property(i)) {
+		if c.winners[i] != nil && i != size_at && i != family_at && i != weight_at && i != adjust_at && i != line_at && i != color_at && i != zoom_at && !animation_is(Property(i)) && !transition_is(Property(i)) {
 			apply(c, s, from, i, &sizes)
 		}
 	}
@@ -765,7 +770,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 	case at < P_OTHERS: inherited = Colors(at - P_COLORS) == .Color
 	case:
 		#partial switch Others(at - P_OTHERS) {
-		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Skip_Ink, .Skip_Spaces, .Text_Shadow, .Orphans, .Widows, .Font_Ligatures: inherited = true
+		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Skip_Ink, .Skip_Spaces, .Text_Shadow, .Orphans, .Widows, .Font_Ligatures, .Font_Size_Adjust: inherited = true
 		}
 	}
 	if kind == .Unset {
@@ -1068,6 +1073,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Skip_Spaces: s.skips = (s.skips & SKIPS_INK) + (from.skips - SKIPS_INK)
 	case .Text_Shadow: s.text_shadow = from.text_shadow
 	case .Font_Ligatures: s.ligatures = from.ligatures
+	case .Font_Size_Adjust: s.adjust = from.adjust
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
 	case .Quotes:      s.quotes = from.quotes
@@ -1160,7 +1166,9 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		} else {
 			s.weight = u16(d.number)
 		}
-	case .Font_Family: s.family, s.own = Family(clamp(int(d.number), 0, len(Family) - 1)), {rule = u8(d.color)}
+	case .Font_Family:
+		s.family = from.family if d.number == FAMILY_AROUND else Family(clamp(int(d.number), 0, len(Family) - 1))
+		s.own = {rule = u8(d.color)}
 	case .Line_Height:
 		s.line, s.line_factor = 0, 0
 		#partial switch d.kind {
@@ -1187,6 +1195,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Background_Image: s.picture = d.span
 	case .Text_Shadow: s.text_shadow = d.span
 	case .Font_Ligatures: s.ligatures = transmute(Ligatures)u8(d.number)
+	case .Font_Size_Adjust: s.adjust = adjust_of(d)
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color: outline_put(c, s, p, d, sizes)
 	case .Rule_Style, .Rule_Width, .Rule_Color, .Row_Rule_Style, .Row_Rule_Width, .Row_Rule_Color,
 	     .Column_Inset_Cap_Start, .Column_Inset_Cap_End, .Column_Inset_Junction_Start, .Column_Inset_Junction_End,
@@ -1507,6 +1516,7 @@ style_letter :: proc "contextless" (c: ^Sheets, owner, within: u32) -> u32 {
 	if from.family == above.family && from.own.rule == above.own.rule {
 		to.family, to.own = near.family, near.own
 	}
+	to.adjust = near.adjust if from.adjust == above.adjust else from.adjust
 	own_font_put(c, to)
 	if from.word[.Float] == .None {
 		lines_take(c, to, within)

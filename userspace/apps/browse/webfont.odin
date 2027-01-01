@@ -198,7 +198,7 @@ font_take :: proc "contextless" (s: ^Slot, r: ^Resource, near: int) {
 	}
 	s.font, s.name = f, s.wanted
 	fonts_put(near)
-	page_due(.Places)
+	page_due(.Styles) // some lengths go by it
 }
 
 // Puts the fonts that there are in their place, or those of the system.

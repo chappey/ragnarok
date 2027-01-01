@@ -101,14 +101,15 @@ lines_paint :: proc "contextless" (p: ^Page, to: draw.Surface, w: ^Written, whic
 		base_y := math.floor((o.y + o.baseline + above_by(o, s, own)) * 64 + 0.5) / 64
 		base := at_pixel(base_y, w.from.y, w.corner.y) + by.y
 		size := look.size if own.word[.Display] == .Inline else s.root_size
-		usual := max(int(size / 14), 1)
+		letters := size * own.own.size if .Size in own.own.has else size // what the page does not say goes by these
+		usual := max(int(letters / 14), 1)
 		thick := usual if .Thick in look.is_auto else max(int(look.thick), 1) // which goes down to a whole pixel
 		scroll := w.from.x - w.corner.x - by.x // so that the pieces of a pattern under one text and the next go on
 		for line in look.lines & which {
 			y: int
 			switch line {
-			case .Underline: y = base + (max(int(size / 10), 1) if .Offset in look.is_auto else int(math.floor(look.offset + 0.5)))
-			case .Through:   y = base - int(size * 0.28) - (0 if .Thick in look.is_auto else thick / 2)
+			case .Underline: y = base + (max(int(letters / 10), 1) if .Offset in look.is_auto else int(math.floor(look.offset + 0.5)))
+			case .Through:   y = base - int(letters * 0.28) - (0 if .Thick in look.is_auto else thick / 2)
 			case .Overline: // it grows away from the text
 				y = base - ascent_of(p, own, size) - max(thick - usual, 0)
 				y -= 2 * thick if look.style == .Wavy else 0
@@ -217,23 +218,28 @@ holes_find :: proc "contextless" (p: ^Page, w: ^Written, s: ^css.Style, line: cs
 		if !by_ink || c < ' ' || c >= 0xE000 && c <= 0xF8FF || is_ideograph(c) && .Ideographs not_in s.skips {
 			continue
 		}
-		g := glyph_get(t, shown.face, shown.char)
-		if g == nil || g.width == 0 {
-			continue
-		}
-		left, right := max(int), min(int)
-		top := w.baseline + int(g.top)
-		for row in max(band[0] - top, 0) ..< min(band[1] - top, int(g.height)) {
-			lean := (w.baseline - top - row) / 5 if leans else 0
-			for cover, column in t.ink[int(g.at) + row * int(g.width):][:g.width] {
-				if cover >= SKIP_INK {
-					left, right = min(left, column + lean), max(right, column + lean + (2 if strong else 1))
+		for i in 0 ..< shown.count {
+			char := letter_part(&shown, shown.count - 1 - i if turned else i)
+			x := (place + 32) >> 6
+			place += shown.gap + char_width(t, shown.face, char)
+			g := glyph_get(t, shown.face, char)
+			if g == nil || g.width == 0 {
+				continue
+			}
+			left, right := max(int), min(int)
+			top := w.baseline + int(g.top)
+			for row in max(band[0] - top, 0) ..< min(band[1] - top, int(g.height)) {
+				lean := (w.baseline - top - row) / 5 if leans else 0
+				for cover, column in t.ink[int(g.at) + row * int(g.width):][:g.width] {
+					if cover >= SKIP_INK {
+						left, right = min(left, column + lean), max(right, column + lean + (2 if strong else 1))
+					}
 				}
 			}
-		}
-		for i in 0 ..< (shown.times if left < right else 0) {
-			x := ((place + i * wide / shown.times + 32) >> 6) + int(g.left)
-			hole_add(holes, x + left - room, x + right + room)
+			if left < right {
+				x += int(g.left)
+				hole_add(holes, x + left - room, x + right + room)
+			}
 		}
 	}
 }

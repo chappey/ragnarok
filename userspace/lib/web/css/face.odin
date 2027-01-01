@@ -9,33 +9,44 @@ import "lib:web/html"
 /*
 @font-face: names that a page gives to fonts, and how large they are to count. https://www.w3.org/TR/css-fonts-4/#font-face-rule
 
-A local() that comes near one of our fonts is that one. A font from the network is not known here: what comes near its name stands
-for it, with the measures that the page gives it, so that a text keeps its place once the font is there. If there is only a local()
-that we do not have, the name is passed over.
+A local() that comes near one of our fonts is that one. A font from the network is not known here: what comes near its name, or else
+near the names behind it, stands for it, with the measures that the page gives it, so that a text keeps its place once the font is
+there. If there is only a local() that we do not have, the name is passed over.
 
 Limits: a rule only knows the names that came before it, and there is one font for all letters of a text. So one that has no small
-letters of Latin, or that leans, does not count.
+letters of Latin does not count.
 */
 
 @(private)
 FONT_FACES_MOST :: 128 // our choice. Those beyond do not count
 #assert(FONT_FACES_MOST <= int(max(u8)))
 
+@(private = "file")
+STRONG_FROM :: 600 // a font is bold from here on
+
 @(private)
 Font_Face :: struct {
 	name:        u64, // by name_hash_add
 	family:      Family,
 	is_usable:   bool, // there is a font for it
+	has_family:  bool, // else its name comes near none of ours, and another one in font-family says which
 	least, most: u16, // how strong it is
+	slant:       Slant,
 	own:         Own_Font,
 }
 
-// What a page says of the font of an element, if that is one of its own
+@(private = "file")
+Slant :: enum u8 {
+	Normal, Italic, Oblique,
+}
+
+// What a page says of the font of an element, if that is one of its own, or if it wants its letters in another size
 Own_Font :: struct {
 	rule: u8, // the first Font_Face with its name that is usable, from 1 on, or 0 if it is none of the page
 	look: Own_Look,
+	is_far: bool, // from the network
 	has:  bit_set[Own_Measure; u8], // which of these it says
-	size, ascent, descent, gap: f32, // size-adjust, and the others for a font that is 1 large
+	size, ascent, descent, gap: f32, // size-adjust or what font-size-adjust makes of it, and the others for a font that is 1 large
 }
 
 Own_Measure :: enum u8 {
@@ -45,6 +56,7 @@ Own_Measure :: enum u8 {
 // A page can name a single font of a family.
 Own_Look :: enum u8 {
 	Any, // all of them are there
+	Alone, // one from the network that is not bold. Ours that is stands for what is made of it
 	Regular,
 	As_It_Is, // the regular one, which the page calls a bold one
 	Bold,
@@ -82,9 +94,8 @@ font_face_read :: proc "contextless" (c: ^Sheets, from, to: int) {
 		case html.same(d.name, "src"):         source, has_source = font_source(c, d.value), true
 		case html.same(d.name, "font-weight"): one.least, one.most, has_weight = weights_read(c, d.value)
 		case html.same(d.name, "font-style"):
-			if !is_normal && !html.same(text_of(c, d.first.text), "auto") {
-				return
-			}
+			word := text_of(c, d.first.text)
+			one.slant = .Italic if html.same(word, "italic") else .Oblique if html.same(word, "oblique") else .Normal
 		case html.same(d.name, "unicode-range"):
 			if !range_has(text_of(c, d.value), 'a') {
 				return
@@ -100,14 +111,15 @@ font_face_read :: proc "contextless" (c: ^Sheets, from, to: int) {
 	}
 	one.name = name_hash_add(checksum.FNV64, name)
 	if source.is_here {
-		one.family, one.own.look, one.is_usable = source.family, source.look, true
+		one.family, one.own.look, one.is_usable, one.has_family = source.family, source.look, true, true
 		if source.look == .Bold && !has_weight {
 			one.least, one.most = 700, 700
 		} else if source.look == .Regular && one.most >= 600 {
 			one.own.look = .As_It_Is
 		}
 	} else if source.is_far {
-		one.family, one.is_usable = family_named(name)
+		one.family, one.has_family = family_named(name)
+		one.is_usable, one.own.is_far = true, true
 	}
 	c.font_faces[c.font_face_count] = one
 	c.font_face_count += 1
@@ -275,24 +287,56 @@ is_font_keyword :: proc "contextless" (name: string) -> bool {
 	return strings.starts_fold(name, "ui-")
 }
 
-// Of all fonts with the name that an element asks for, takes the one that is as strong as its text. Call it once both are known.
+// Of all fonts with the name that an element asks for, takes the one that leans and is as strong as its text, and finds how large its
+// letters are. Call it once all of that is known.
 @(private)
 own_font_put :: proc "contextless" (c: ^Sheets, s: ^Style) {
 	first := int(s.own.rule)
-	if first == 0 || first > c.font_face_count {
-		return
-	}
-	best := &c.font_faces[first - 1]
-	for &one in c.font_faces[first:c.font_face_count] {
-		if one.is_usable && one.name == best.name && weight_away(&one, s.weight) <= weight_away(best, s.weight) { // the last one of equals
-			best = &one
+	s.own = {}
+	if first > 0 && first <= c.font_face_count {
+		best := &c.font_faces[first - 1]
+		has_lighter := best.most < STRONG_FROM
+		for &one in c.font_faces[first:c.font_face_count] {
+			if !one.is_usable || one.name != best.name {
+				continue
+			}
+			has_lighter ||= one.most < STRONG_FROM
+			if face_away(&one, s) <= face_away(best, s) { // the last one of equals
+				best = &one
+			}
+		}
+		s.family, s.own = best.family if best.has_family else s.family, best.own
+		s.own.rule = u8(first)
+		if best.own.is_far && best.most < STRONG_FROM {
+			s.own.look = .Alone
+		} else if best.own.is_far && best.least >= STRONG_FROM && has_lighter {
+			s.own.look = .Bold
 		}
 	}
-	s.family, s.own = best.family, best.own
-	s.own.rule = u8(first)
+	if s.adjust.is_on {
+		adjust_put(c, s)
+	}
 }
 
-// How far a font is from what is asked for, with those last that are only taken if there is no other.
+// How far a font is from what is asked for. How it leans counts more than how strong it is, and one that is oblique is no italic one.
+// https://www.w3.org/TR/css-fonts-4/#font-style-matching https://github.com/w3c/csswg-drafts/issues/9389
+@(private = "file")
+face_away :: proc "contextless" (one: ^Font_Face, s: ^Style) -> int {
+	FAR :: 10_000 // more than any weight_away
+	order: [Slant]int
+	#partial switch s.word[.Font_Style] {
+	case .Italic:
+		order = {.Italic = 0, .Oblique = 1, .Normal = 2}
+		if s.word[.Synthesis_Style] == .Oblique_Only {
+			order = {.Italic = 0, .Normal = 1, .Oblique = 2}
+		}
+	case .Oblique: order = {.Oblique = 0, .Normal = 1, .Italic = 2}
+	case:          order = {.Normal = 0, .Oblique = 1, .Italic = 2}
+	}
+	return order[one.slant] * FAR + weight_away(one, s.weight)
+}
+
+// The same for how strong it is alone, with those last that are only taken if there is no other.
 // https://www.w3.org/TR/css-fonts-4/#font-style-matching
 @(private = "file")
 weight_away :: proc "contextless" (one: ^Font_Face, weight: u16) -> int {
@@ -305,4 +349,88 @@ weight_away :: proc "contextless" (one: ^Font_Face, weight: u16) -> int {
 	case under > 0: return LATER + under
 	}
 	return over if one.least <= 500 else 2 * LATER + over
+}
+
+// -- font-size-adjust: https://www.w3.org/TR/css-fonts-4/#font-size-adjust-prop --
+
+// How large a part of a letter is to be for the size of its font, whichever font that is
+Size_Adjust :: struct {
+	is_on:     bool, // else it is `none`
+	from_font: bool, // as the font of the element has it. Only until that is known
+	by:        Adjust_By,
+	number:    f32,
+}
+
+Adjust_By :: enum u8 {
+	Ex_Height, Cap_Height, Ch_Width, Ic_Width, Ic_Height,
+}
+
+@(private, rodata)
+adjust_names := [Adjust_By]string {
+	.Ex_Height = "ex-height", .Cap_Height = "cap-height", .Ch_Width = "ch-width", .Ic_Width = "ic-width", .Ic_Height = "ic-height",
+}
+
+@(private = "file")
+ADJUST_FROM_FONT :: 0x100 // in Decl.color, beside the Adjust_By
+
+// none | <name>? [ from-font | <number> ]
+@(private)
+adjust_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (d: Decl, ok: bool) {
+	if len(pieces) == 0 || len(pieces) > 2 {
+		return
+	}
+	for piece in pieces {
+		if piece.comma || piece.slash {
+			return
+		}
+	}
+	d = pieces[len(pieces) - 1].d
+	if len(pieces) == 1 && d.kind == .Word && d.word == .None {
+		return d, true
+	}
+	by := Adjust_By.Ex_Height
+	if len(pieces) == 2 {
+		is_known := false
+		for name, one in adjust_names {
+			if html.same(text_of(c, pieces[0].name), name) {
+				by, is_known = one, true
+			}
+		}
+		if !is_known {
+			return
+		}
+	}
+	if html.same(text_of(c, pieces[len(pieces) - 1].name), "from-font") {
+		return {kind = .Number, color = u32(by) | ADJUST_FROM_FONT}, true
+	}
+	d.color = u32(by)
+	return d, d.kind == .Number && (d.number >= 0 || d.computed)
+}
+
+@(private)
+adjust_of :: proc "contextless" (d: ^Decl) -> (a: Size_Adjust) {
+	if d.kind != .Number {
+		return
+	}
+	return {true, d.color & ADJUST_FROM_FONT != 0, Adjust_By(d.color & 0xFF), max(d.number, 0)}
+}
+
+// It counts in place of size-adjust.
+@(private = "file")
+adjust_put :: proc "contextless" (c: ^Sheets, s: ^Style) {
+	SIZE :: 200 // our choice: large enough that the whole pixels of a letter say how wide it is
+	s.own.has -= {.Size}
+	unit: Unit
+	switch s.adjust.by {
+	case .Ex_Height:  unit = .Ex
+	case .Cap_Height: unit = .Cap
+	case .Ch_Width:   unit = .Ch
+	case .Ic_Width, .Ic_Height: unit = .Ic // no font here has a height of its own for those
+	}
+	part := letter_size(c, unit, s.family, s.own, SIZE) / SIZE
+	if s.adjust.from_font {
+		s.adjust.from_font, s.adjust.number = false, part
+	}
+	s.own.size = s.adjust.number / part if part > 0 else 1
+	s.own.has += {.Size}
 }

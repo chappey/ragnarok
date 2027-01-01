@@ -1022,7 +1022,14 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 		}
 		return
 	}
-	out_tokens(b, e, int(e.value.at), int(e.value.at + e.value.count), 0)
+	from, to := int(e.value.at), int(e.value.at + e.value.count)
+	if e.short == .None && e.property == of_other(.Font_Size_Adjust) { // the first name is what it is without one
+		r := Reader{c, from, to}
+		if t := next_solid(&r); t.kind == .Ident && html.same(text_of(c, t.text), adjust_names[.Ex_Height]) {
+			from = r.at
+		}
+	}
+	out_tokens(b, e, from, to, 0)
 }
 
 // A part of it, in so many brackets

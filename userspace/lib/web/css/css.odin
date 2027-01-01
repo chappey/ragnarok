@@ -23,7 +23,7 @@ Anchor Positioning 1, without position-area and @position-try   https://drafts.c
 Multi-column Layout 1, Fragmentation 3        https://www.w3.org/TR/css-multicol-1/ https://www.w3.org/TR/css-break-3/
 Shapes 1, for shape-outside        https://www.w3.org/TR/css-shapes-1/
 Viewport 1, for zoom               https://drafts.csswg.org/css-viewport/
-Fonts 4, without font-size-adjust and what a font has to have itself, as its small capitals and ligatures. For @font-face see face.odin   https://www.w3.org/TR/css-fonts-4/
+Fonts 4, without what a font has to have itself, as its small capitals and ligatures. For @font-face see face.odin   https://www.w3.org/TR/css-fonts-4/
 
 The parts that pages made of text need. Left out: how an animation moves, fonts from the network,
 @scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
@@ -145,6 +145,7 @@ Others :: enum u8 {
 	Shape_Outside, Shape_Margin, Shape_Threshold, // see shape.odin
 	Zoom, // worked out before all others
 	Font_Ligatures, // font-variant-ligatures
+	Font_Size_Adjust, // see face.odin
 	Transition_Property, Transition_Duration, Transition_Delay, Transition_Timing, Transition_Behavior, // see transition.odin
 }
 
@@ -242,6 +243,7 @@ Style :: struct {
 	weight:      u16,
 	family:      Family,
 	own:         Own_Font, // what the page says of it. See letters_size for how large its letters are
+	adjust:      Size_Adjust,
 	decoration:  bit_set[Decoration; u8], // the lines at its texts, whichever element they are from
 	look:        Line_Look, // of those that it brings itself
 	lined:       u32, // the style of the next element around it that brings some to its texts, or 0. That one has more of them
@@ -508,15 +510,16 @@ Sheets :: struct {
 Is_State :: #type proc "contextless" (user_ptr: rawptr, id: Id, state: State) -> bool
 Letters :: #type proc "contextless" (user_ptr: rawptr, family: Family, own: Own_Font, size: f32) -> Letter_Sizes
 
-// What the units ex, cap, ch and lh are for a font, in pixels. https://www.w3.org/TR/css-values-4/#font-relative-lengths
+// What the units ex, cap, ch, ic and lh are for a font, in pixels. https://www.w3.org/TR/css-values-4/#font-relative-lengths
 Letter_Sizes :: struct {
 	high:    f32, // of an x
 	capital: f32, // how high a capital letter is
 	wide:    f32, // of a 0
+	full:    f32, // how wide a sign of East Asia is
 	line:    f32, // how high a line is that is as the font wants it
 }
 
-// The font of the root element, for the units rem, rex, rcap, rch and rlh
+// The font of the root element, for the units rem, rex, rcap, rch, ric and rlh
 @(private)
 Root_Font :: struct {
 	size:   f32,

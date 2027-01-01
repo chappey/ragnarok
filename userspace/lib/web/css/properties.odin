@@ -214,6 +214,7 @@ KNOWN := [?]Known {
 	{"font-family", Property(P_OTHERS + int(Others.Font_Family)), .None},
 	{"font-kerning", Property(P_WORDS + int(Words.Font_Kerning)), .None},
 	{"font-size", Property(P_OTHERS + int(Others.Font_Size)), .None},
+	{"font-size-adjust", Property(P_OTHERS + int(Others.Font_Size_Adjust)), .None},
 	{"font-style", Property(P_WORDS + int(Words.Font_Style)), .None},
 	{"font-synthesis", 0, .Font_Synthesis},
 	{"font-synthesis-position", Property(P_WORDS + int(Words.Synthesis_Position)), .None},
