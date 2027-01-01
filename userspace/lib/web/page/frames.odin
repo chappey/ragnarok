@@ -176,8 +176,9 @@ painted_space :: proc "contextless" (p: ^Page, space: u16) -> css.Matrix {
 	return css.matrix_join(css.matrix_join(css.matrix_shift(-own.x, -own.y), f.m), css.matrix_shift(by.x + around.x, by.y + around.y))
 }
 
-// Where a point of the page is in the coordinates of what has that frame. Not ok if that is cut off there.
-local :: proc "contextless" (p: ^Page, frame: u16, at: [2]f32) -> (where_: [2]f32, ok: bool) {
+// Where a point of the page is in the coordinates of what has that frame. Not ok if that is cut off there. With `backs` it does not
+// matter whether the back of something is hidden.
+local :: proc "contextless" (p: ^Page, frame: u16, at: [2]f32, backs := false) -> (where_: [2]f32, ok: bool) {
 	chain: [16]u16 // spaces in spaces; what is deeper cannot be reached
 	count := 0
 	for space := p.seen[frame].space; space != 0; space = p.seen[p.frames[space].outer].space {
@@ -187,22 +188,34 @@ local :: proc "contextless" (p: ^Page, frame: u16, at: [2]f32) -> (where_: [2]f3
 		chain[count] = space
 		count += 1
 	}
-	inside :: #force_inline proc "contextless" (r: layout.Rect, at: [2]f32) -> bool {
-		return at.x >= r.x && at.x < r.x + r.w && at.y >= r.y && at.y < r.y + r.h
+	is_seen :: proc "contextless" (p: ^Page, frame: u16, at: [2]f32) -> bool {
+		inside :: #force_inline proc "contextless" (r: layout.Rect, at: [2]f32) -> bool {
+			return at.x >= r.x && at.x < r.x + r.w && at.y >= r.y && at.y < r.y + r.h
+		}
+		space := p.seen[frame].space
+		if space == 0 || !p.frames[space].is_away {
+			return inside(p.seen[frame].clip, at)
+		}
+		for f := frame; f != space; f = p.frames[f].outer { // nothing is left of its clip, see look
+			if kind := p.frames[f].kind; (kind == .Cut || kind == .Scroll) && !inside(shifted(p.frames[f].rect, p.seen[p.frames[f].outer].shift), at) {
+				return false
+			}
+		}
+		return true
 	}
 	at := at
 	for i := count - 1; i >= 0; i -= 1 {
-		if !inside(p.seen[p.frames[chain[i]].outer].clip, at) {
+		if !is_seen(p, p.frames[chain[i]].outer, at) {
 			return
 		}
-		if p.frames[chain[i]].is_away {
+		if p.frames[chain[i]].is_away && !backs {
 			return
 		}
 		inner := css.flat_point(css.flat_back(out_of_space(p, chain[i])) or_return, {f64(at.x), f64(at.y)}) or_return
 		at = {f32(inner.x), f32(inner.y)}
 	}
 	s := &p.seen[frame]
-	return at - s.shift, inside(s.clip, at)
+	return at - s.shift, is_seen(p, frame, at)
 }
 
 // Where something in a frame is on the page

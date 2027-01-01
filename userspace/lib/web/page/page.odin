@@ -300,16 +300,16 @@ picture_size :: proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, l
 // -- What is where --
 
 // The last thing drawn at a place of the page that does not let the pointer through
-// https://www.w3.org/TR/css-ui-4/#pointer-events-control
-out_at :: proc "contextless" (p: ^Page, x, y: f32) -> (out: int, ok: bool) {
+// https://www.w3.org/TR/css-ui-4/#pointer-events-control. With `backs` also what is not drawn because it hides its back.
+out_at :: proc "contextless" (p: ^Page, x, y: f32, backs := false) -> (out: int, ok: bool) {
 	list := outs(p)
 	frame := u16(0)
-	at, there := local(p, 0, {x, y})
+	at, there := local(p, 0, {x, y}, backs)
 	for i := len(list) - 1; i >= 0; i -= 1 {
 		o := &list[i]
 		if o.frame != frame {
 			frame = o.frame
-			at, there = local(p, frame, {x, y})
+			at, there = local(p, frame, {x, y}, backs)
 		}
 		if there && at.x >= o.x && at.x < o.x + o.w && at.y >= o.y && at.y < o.y + o.h {
 			if (o.node != 0 || o.kind == .Text) && o.kind != .Bars && p.styles[o.style].word[.Pointer_Events] != .None && !is_inert(p, o.node) {
