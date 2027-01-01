@@ -688,7 +688,8 @@ property_note :: proc "contextless" (c: ^Sheets, id: Id, pseudo: int, before, af
 	}
 	from_room, to_room, between: [VALUE_BYTES]u8
 	to := value_text(c, after, p, to_room[:])
-	if runs && is_named && to == end { // it goes on as it is
+	word: [64]u8
+	if runs && is_named && (to == end || end != "" && size_word_open(p, to, "0px", word[:]) == end) { // it goes on as it is
 		return
 	}
 	from: string
@@ -701,6 +702,10 @@ property_note :: proc "contextless" (c: ^Sheets, id: Id, pseudo: int, before, af
 		from = value_text(c, before, p, from_room[:])
 	}
 	starts := rule != nil && from != to && from != "" && to != "" && !follows(c, before, after, p)
+	words: [2][64]u8
+	if starts && after.word[.Interpolate_Size] == .Allow_Keywords {
+		from, to = size_word_open(p, from, to, words[0][:]), size_word_open(p, to, from, words[1][:])
+	}
 	if starts && !rule.discrete {
 		_, starts = values_mix(c, p, from, to, 0.5, between[:])
 	}

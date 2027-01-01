@@ -365,6 +365,10 @@ values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, par
 		write(&w, from if part <= 0 else to if part >= 1 else "visible")
 		return written(&w), true
 	}
+	if is_sizing(p) && (has_fold(from, "calc-size(") || has_fold(to, "calc-size(")) {
+		calcs_mix(c, &w, p, a, b, {1 - part, part}) or_return
+		return written(&w), true
+	}
 	#partial switch Others(max(int(p) - P_OTHERS, 0)) if int(p) >= P_OTHERS else .Quotes {
 	case .Box_Shadow, .Text_Shadow: shadows_mix(c, &w, p == of_other(.Text_Shadow), a, b, part) or_return
 	case .Transform, .Translate, .Rotate, .Scale, .Filter, .Backdrop_Filter:
@@ -772,6 +776,9 @@ value_blend :: proc "contextless" (c: ^Sheets, p: Property, under, value: string
 		limits.above_zero, limits.whole = false, false // only what comes out in the end has those
 		if p == of_other(.Scale) && how == .Add {
 			return written(&w) if !c.cut && scales_multiply(c, &w, a, b) else value
+		}
+		if is_sizing(p) && (has_fold(under, "calc-size(") || has_fold(value, "calc-size(")) {
+			return written(&w) if !c.cut && calcs_mix(c, &w, p, a, b, SUM) else value
 		}
 		if !c.cut && texts_mix(c, &w, a, b, SUM, limits) && !w.full {
 			return written(&w)

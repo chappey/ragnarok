@@ -30,6 +30,33 @@ is_of_content :: #force_inline proc "contextless" (kind: css.Len_Kind) -> bool {
 	return false
 }
 
+// What a size becomes if it is in a calc-size(). It is that of the border box, of which `pad` is not what is inside.
+// `around` is what a percentage is of, or -1. https://drafts.csswg.org/css-values-5/#resolving-calc-size
+@(private)
+calced :: proc "contextless" (l: ^Layout, box: u32, v: css.Len, size, around, pad: f32) -> f32 {
+	if v.calc != .Text {
+		return size
+	}
+	s := style(l, box)
+	if s.word[.Box_Sizing] == .Border_Box {
+		return max(css.calc_size(l.c, s, v, size, around), pad)
+	}
+	return css.calc_size(l.c, s, v, max(size - pad, 0), around) + pad
+}
+
+// The height of a box that has the one of what is in it, unless it is in a calc-size()
+@(private)
+height_own :: proc "contextless" (l: ^Layout, box: u32, h, around: f32) -> f32 {
+	return calced(l, box, style(l, box).length[.Height], h, around, upright(l.boxes[box].pad))
+}
+
+// The same for a width that nobody asked for
+@(private)
+width_own :: proc "contextless" (l: ^Layout, box: u32, w, around: f32) -> f32 {
+	v := style(l, box).length[.Width]
+	return calced(l, box, v, w, around, across(l.boxes[box].pad)) if v.kind == .Auto else w
+}
+
 // How narrow and how wide a box is by what is in it, with the padding that it has right now
 @(private)
 content_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) {
@@ -64,7 +91,7 @@ content_width :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, aroun
 	if p == .Width && b.inside >= 0 && s.length[.Min_Width].kind == .Auto && !scrolls(s.word[.Overflow_X]) && ratio_of(l, box) > 0 {
 		w = max(w, b.packed + across(b.pad) - b.pad_zero)
 	}
-	return w, true
+	return calced(l, box, v, w, around, across(b.pad)), true
 }
 
 // The least and the greatest width that a property asks for, whatever is around the box. For widths_find.
@@ -73,9 +100,14 @@ width_said :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths) -> (leas
 	b := &l.boxes[box]
 	v := style(l, box).length[p]
 	#partial switch v.kind {
-	case .Min_Content: return b.inner, b.inner, true
-	case .Max_Content: return b.widest, b.widest, true
-	case .Fit_Content: return b.inner, b.widest, true
+	case .Min_Content: least, most, ok = b.inner, b.inner, true
+	case .Max_Content: least, most, ok = b.widest, b.widest, true
+	case .Fit_Content: least, most, ok = b.inner, b.widest, true
+	case .Auto:
+		least, most, ok = b.inner, b.widest, v.calc == .Text
+		if p == .Min_Width {
+			least, most = across(b.pad), across(b.pad)
+		}
 	case .Length, .Stretch_To, .Fit_To:
 		if v.part != 0 {
 			if v.kind != .Fit_To {
@@ -85,6 +117,9 @@ width_said :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths) -> (leas
 		}
 		w, _ := width_from(l, box, p, 0)
 		return w, w, true
+	}
+	if ok {
+		least, most = calced(l, box, v, least, 0, across(b.pad)), calced(l, box, v, most, 0, across(b.pad))
 	}
 	return
 }

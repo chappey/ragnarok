@@ -622,7 +622,7 @@ seen_of :: proc "contextless" (d: ^Dom, h: ^js.Host) -> (seen, part: Value) {
 		easing, _ := js.string_utf8(&d.vm, js.as_string(slot(f, F_FIRST_EASING)^))
 		at = css.eased(&d.view.c, easing, at, before = is_before(f, round, time))
 	}
-	if !is_plain || at != 0 && at != 1 {
+	if !is_plain || at != 0 && at != 1 || css.has_size_word(bytes_in(f, F_FIRST)) || css.has_size_word(bytes_in(f, F_LAST)) {
 		part = js.number_value(at)
 	}
 	return slot(f, F_LAST if at >= 0.5 else F_FIRST)^, part

@@ -48,6 +48,9 @@ Sizes :: struct {
 	own:    Own_Font,
 	anchors: ^Anchors, // if the value can speak of them
 	turns:  bool, // an angle is a part of a whole turn, as a percentage is: in a conic-gradient()
+	size:   ^Sum, // what `size` is, inside of a calc-size()
+	whole:  f32, // what a percentage is of, if `has_whole`
+	has_whole: bool,
 	bare:   bool, // there is nothing that a percentage could be of
 }
 
@@ -481,6 +484,12 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		return animation_read(c, property, short, from, to)
 	}
 	if short == .None && (property <= of_length(.Max_Height) || property == of_length(.Flex_Basis)) {
+		if fits, is_one := calc_check(c, Lengths(property), from, to, s); is_one {
+			if fits {
+				put(c, property, {kind = .Calc_Size, span = span(from, to)})
+			}
+			return fits
+		}
 		if d, is_function := size_read(c, Lengths(property), from, to, s); is_function {
 			if d.kind != .Nothing {
 				put(c, property, d)

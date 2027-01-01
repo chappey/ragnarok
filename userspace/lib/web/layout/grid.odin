@@ -1706,7 +1706,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 			turn_under(&l.boxes[item], b.pad[.Top], inside)
 		}
 	}
-	b.h = known if is_known else bottom + upright(b.pad)
+	b.h = known if is_known else height_own(l, box, bottom + upright(b.pad), height_around)
 	if gives {
 		b.h = max(b.h, (tracks_sum(rows, rows.tracks[:rows.count]) if !contained else natural) + upright(b.pad))
 	}
@@ -1928,7 +1928,10 @@ grid_item_lay :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32, high: f32)
 		}
 		if !ok {
 			if fills {
-				w = room - across(k.margin)
+				w = width_own(l, item, room - across(k.margin), room)
+			} else if ks.length[.Width].calc == .Text {
+				w = shrink(l, item, room - across(k.margin))
+				edges_make(l, item, room)
 			} else {
 				least, most, _ := item_widths(l, item)
 				w = min(max(least, room - across(k.margin)), most)

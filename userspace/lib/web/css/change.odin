@@ -552,7 +552,8 @@ styles_update :: proc "contextless" (c: ^Sheets) -> (changed: Changed) {
 		return count > most - most / 8
 	}
 	if c.cut || c.marks.all || is_full(c.style_count, len(c.styles)) || is_full(c.rare_count, len(c.rares)) || is_full(c.scope_count, len(c.scopes)) ||
-	   is_full(c.custom_count, len(c.customs)) || is_full(c.used, len(c.bytes)) || c.quotes_count > QUOTES_MOST / 2 {
+	   is_full(c.custom_count, len(c.customs)) || is_full(c.used, len(c.bytes)) ||
+	   is_full(c.calcs_count, len(c.calcs)) || is_full(c.calcs_used, len(c.calcs_bytes)) || c.quotes_count > QUOTES_MOST / 2 {
 		styles_make(c)
 		return .Places
 	}

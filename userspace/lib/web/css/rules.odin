@@ -832,6 +832,7 @@ Value_Kind :: enum u8 {
 	Word,
 	Length,
 	Percent,
+	Calc_Size, // one whose text is `span`. See calc_size.odin
 	Anchored, // a function with anchor() or anchor-size() in it, whose text is `span`
 	Number,
 	Color,

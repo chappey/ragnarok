@@ -109,6 +109,8 @@ Memory :: struct {
 	styles:    [STYLES_MOST]css.Style,
 	rares:     [RARES_MOST]css.Rare,
 	tints:     [4096]css.Tint,
+	calcs:     [8192]css.Calc_Text,
+	calcs_bytes: [512 << 10]u8,
 	scopes:    [4096]css.Scope,
 	customs:   [8192]css.Custom,
 	transitions: [css.TRANSITIONS_MOST]css.Transitions,
@@ -166,6 +168,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 		css.sift_open(c, p.names[:])
 	}
 	c.styles, c.rares, c.tints, c.scopes, c.customs = p.styles[:], p.rares[:], p.tints[:], p.scopes[:], p.customs[:]
+	c.calcs, c.calcs_bytes = p.calcs[:], p.calcs_bytes[:]
 	c.transitions, c.starts, c.starts_bytes = p.transitions[:], p.starts[:], p.starts_bytes[:]
 	l := &p.l
 	l.d, l.c, l.user_ptr = &p.d, &p.c, p

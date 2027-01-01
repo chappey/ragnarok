@@ -462,6 +462,8 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 			put(t, "normal")
 		} else if Lengths(at) == .Fit_Tolerance && v.kind == .None {
 			put(t, "infinite")
+		} else if v.calc != .No {
+			t.count += len(calc_text(c, v, t.zoom, t.into[t.count:]))
 		} else {
 			length_put(t, v)
 			if in_four(.Radius_Top_Left, p) {
@@ -809,6 +811,9 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 			write(&w, " ")
 			length(&w, s.length[.Spacing_Y], zoom)
 			return written(&w)
+		}
+		if l.calc != .No {
+			return calc_text(c, l, zoom, into)
 		}
 		if l.kind == .Length {
 			length(&w, l, zoom)

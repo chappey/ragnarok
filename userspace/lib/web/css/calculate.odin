@@ -301,7 +301,7 @@ rounded :: proc "contextless" (a, b: f64, rounding: Rounding) -> f64 {
 	return a
 }
 
-@(private = "file")
+@(private)
 sum_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum, end: Token) {
 	sum, end = product_read(r, s, depth)
 	for sum.ok && end.kind == .Delim && (end.char == '+' || end.char == '-') {
@@ -349,7 +349,11 @@ term_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum
 	t := next_solid(r)
 	#partial switch t.kind {
 	case .Number:  return {t.number, 0, .Number, true}
-	case .Percent: return {0, t.number, .Length, !s.bare}
+	case .Percent:
+		if s.has_whole {
+			return {t.number * s.whole / 100, 0, .Length, true}
+		}
+		return {0, t.number, .Length, !s.bare}
 	case .Dimension:
 		name := text_of(r.c, t.text)
 		if unit, ok := unit_find(name); ok {
@@ -373,6 +377,9 @@ term_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum
 			if part := origin_part(s.origin, word); part >= 0 {
 				return {s.origin.parts[part], 0, .Number, true}
 			}
+		}
+		if s.size != nil && html.same(word, "size") {
+			return s.size^
 		}
 		switch {
 		case html.same(word, "e"):         return {math.E, 0, .Number, true}

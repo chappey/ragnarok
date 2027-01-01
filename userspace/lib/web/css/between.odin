@@ -256,15 +256,6 @@ between_find :: #force_no_inline proc "contextless" (c: ^Sheets, b: ^Between, p:
 	e := ends_find(c, b, p)
 	under_room, into: [VALUE_BYTES]u8
 	under := value_text(c, &c.styles[made], p, under_room[:])
-	if int(p) < P_WORDS && c.styles[made].word[.Interpolate_Size] == .Allow_Keywords {
-		lengths: [3]Len
-		for number, i in ([3]u32{made, sides[0], sides[1]}) {
-			lengths[i] = c.styles[number].length[Lengths(p)]
-		}
-		if what := size_between(&e, Lengths(p), lengths); what != .Mixed {
-			return keep(c, under if what == .Under else value_text(c, &c.styles[sides[int(what == .To)]], p, into[:]))
-		}
-	}
 	rooms, blended: [2][VALUE_BYTES]u8
 	texts := [2]string{under, under}
 	for d, i in e.decls {
@@ -275,60 +266,26 @@ between_find :: #force_no_inline proc "contextless" (c: ^Sheets, b: ^Between, p:
 		if texts[i] == "" {
 			return {}
 		}
-		if under != "" {
-			texts[i] = value_blend(c, p, under, texts[i], e.compose[i], blended[i][:])
+	}
+	opens := c.styles[made].word[.Interpolate_Size] == .Allow_Keywords
+	words: [2][64]u8
+	for d, i in e.decls {
+		if d != nil && under != "" {
+			below, above := under, texts[i]
+			if opens && e.compose[i] != .Replace {
+				below, above = size_word_open(p, under, texts[i], words[0][:]), size_word_open(p, texts[i], under, words[1][:])
+			}
+			blend := value_blend(c, p, below, above, e.compose[i], blended[i][:])
+			texts[i] = blend if blend != above else texts[i]
 		}
+	}
+	if opens {
+		texts = {size_word_open(p, texts[0], texts[1], words[0][:]), size_word_open(p, texts[1], texts[0], words[1][:])}
 	}
 	if texts[0] == "" || texts[1] == "" {
 		return {}
 	}
 	return keep(c, value_between(c, p, texts[0], texts[1], e.part, into[:]))
-}
-
-@(private = "file")
-Size_Between :: enum u8 {
-	Mixed, // as all other values
-	Under, // what is there without the animation
-	From, To, // one of its ends
-}
-
-/*
-Where a sheet wants a size to go on evenly between a length and what the box needs for what is in it, all that is not just one of
-them is a calc-size(). That is left out, so our choice is that the size stays as it is without the animation then. `all` has what is
-there without it, and both ends. https://drafts.csswg.org/css-values-5/#interpolate-size
-*/
-@(private = "file")
-size_between :: proc "contextless" (e: ^Ends, p: Lengths, all: [3]Len) -> Size_Between {
-	#partial switch p {
-	case .Width, .Height, .Min_Width, .Min_Height, .Max_Width, .Max_Height:
-	case: return .Mixed
-	}
-	is_known := true
-	for l in all {
-		#partial switch l.kind {
-		case .Length, .Auto, .Min_Content, .Max_Content, .Fit_Content, .Stretch:
-		case: is_known = false
-		}
-	}
-	if !is_known || all[1].kind == .Length && all[2].kind == .Length && (all[0].kind == .Length || e.compose == {}) {
-		return .Mixed
-	}
-	under := all[0].kind
-	kinds := [2]type_of(under){all[1].kind, all[2].kind}
-	is_sum: [2]bool // of a length and a keyword
-	for &kind, i in kinds {
-		if e.decls[i] != nil && e.compose[i] != .Replace && (kind == .Length) != (under == .Length) {
-			is_sum[i] = true
-			kind = under if kind == .Length else kind
-		}
-	}
-	near := int(e.part >= 0.5)
-	if kinds[0] != kinds[1] && kinds[0] != .Length && kinds[1] != .Length { // there is no way between two keywords
-	} else if kinds[0] == kinds[1] && is_sum == {} || e.part == 0 || e.part == 1 {
-	} else {
-		return .Under
-	}
-	return .Under if is_sum[near] else .To if near == 1 else .From
 }
 
 // Whether that is what a transition has put there, which is above all animations

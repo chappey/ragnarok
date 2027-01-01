@@ -105,6 +105,8 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 			w = around - across(b.margin)
 			if b.floats || b.out || b.line_wide || b.kind == .Table {
 				w = shrink(l, box, w)
+			} else {
+				w = width_own(l, box, w, around)
 			}
 		}
 		w = width_limit(l, box, ratio_limit(l, box, w, height_around), around)
@@ -193,7 +195,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	if contains(l, b) == .Both {
 		bottom, _ = inner_size(l, b, 1)
 	}
-	b.h = known if is_known else bottom + upright(b.pad)
+	b.h = known if is_known else height_own(l, box, bottom + upright(b.pad), height_around)
 	if gives {
 		b.h = max(b.h, bottom + upright(b.pad))
 	}
@@ -482,6 +484,8 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		if (b.kind == .Table || b.kind == .Picture || b.kind == .Control) && !fills {
 			w = shrink(l, box, w)
 			edges_make(l, box, around)
+		} else {
+			w = width_own(l, box, w, around)
 		}
 	}
 	if b.kind == .Picture || b.kind == .Control {
@@ -514,7 +518,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			}
 			wide := w
 			if !sized && b.kind == .Block {
-				wide = width_limit(l, box, room_now - (across(b.margin) if !narrow else 0), around)
+				wide = width_limit(l, box, width_own(l, box, room_now - (across(b.margin) if !narrow else 0), around), around)
 				if wide != w && !may_repeat(l) {
 					break
 				}
@@ -568,13 +572,17 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	}
 	b.natural = by_ratio if by_ratio >= 0 else b.natural // https://www.w3.org/TR/css-sizing-4/#aspect-ratio
 	least_height := height_limit(l, box, upright(b.pad), height_around)
+	is_calced := !is_known && s.length[.Height].calc == .Text // its lower side is not where what is in it ends
+	if is_calced {
+		least_height = height_limit(l, box, height_own(l, box, b.natural, height_around), height_around)
+	}
 	is_flat := is_known && height_limit(l, box, known, height_around) <= 0 && least_height <= 0 && !f.committed // margins go through it all the same
 	if is_known && !is_flat || b.pad[.Bottom] > 0 || f.holds {
 		commit(l, f)
 	} else if least_height > upright(b.pad) {
 		if !f.committed {
 			commit(l, f)
-		} else if f.y - f.at < least_height { // the last margin ends in the empty part of the box
+		} else if f.y - f.at < least_height || is_calced { // the last margin ends in the empty part of the box
 			f.more, f.less = 0, 0
 		}
 	}
@@ -591,7 +599,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		b.h = known
 		f.y = top + b.h
 	} else if f.committed {
-		b.h = height_limit(l, box, f.y + b.pad[.Bottom] - top, height_around)
+		b.h = height_limit(l, box, f.y + b.pad[.Bottom] - top, height_around) if !is_calced else least_height
 		f.y = top + b.h
 	} else {
 		b.h = 0
@@ -1034,12 +1042,12 @@ placing_try :: proc "contextless" (l: ^Layout, p: ^Placing, flipped: [2]bool) ->
 	if by_height {
 		b.tall = height_limit(l, box, tall, area.h)
 	} else if s.length[.Height].kind == .Auto && stretches[1] && ratio == 0 {
-		b.tall = height_limit(l, box, max(y1 - y0 - upright(b.margin), 0), area.h)
+		b.tall = height_limit(l, box, height_own(l, box, max(y1 - y0 - upright(b.margin), 0), area.h), area.h)
 	}
 	by_height &&= ratio > 0 // the width follows from it
 	if s.length[.Width].kind == .Auto && !brings && !by_height {
 		if stretches[0] {
-			size[0] = width_limit(l, box, ratio_limit(l, box, max(x1 - x0 - across(b.margin), 0), area.h), area.w)
+			size[0] = width_limit(l, box, ratio_limit(l, box, width_own(l, box, max(x1 - x0 - across(b.margin), 0), area.w), area.h), area.w)
 		} else {
 			room := x1 - x0
 			if is_auto(insets[0][0]) && is_auto(insets[0][1]) { // from where it stands to the edge
@@ -1053,7 +1061,7 @@ placing_try :: proc "contextless" (l: ^Layout, p: ^Placing, flipped: [2]bool) ->
 		}
 	}
 	if s.length[.Height].kind == .Auto && stretches[1] && (ratio == 0 || size[0] < 0 && s.length[.Width].kind == .Auto) {
-		size[1] = height_limit(l, box, max(y1 - y0 - upright(b.margin), 0), area.h)
+		size[1] = height_limit(l, box, height_own(l, box, max(y1 - y0 - upright(b.margin), 0), area.h), area.h)
 	}
 	lay_alone(l, box, area.w, size[0], size[1], area.h)
 	around := l.boxes[holder].parent if holder != 0 && l.boxes[holder].kind == .Lines else holder

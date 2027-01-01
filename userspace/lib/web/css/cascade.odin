@@ -131,6 +131,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 		}
 		c.tint_count = 0
 	}
+	calcs_clear(c)
 	c.root_font = root_font_first(c)
 	c.transitions_count = 1
 	c.has_letters, c.has_anchored, c.has_places, c.has_insets = false, false, false, false
@@ -600,7 +601,7 @@ zoom_put :: proc "contextless" (c: ^Sheets, s, from: ^Style) {
 
 @(private)
 len_grown :: #force_inline proc "contextless" (l: Len, by: f32) -> Len {
-	return {px = l.px * by, part = l.part, kind = l.kind} if l.kind != .Spaces else l
+	return {px = l.px * by, part = l.part, kind = l.kind, calc = l.calc} if l.kind != .Spaces && l.calc != .Text else l
 }
 
 @(private)
@@ -852,6 +853,8 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 			case .Normal:      l^ = {kind = .Normal}
 			case:              l^ = {kind = .Auto}
 			}
+		} else if d.kind == .Calc_Size {
+			calc_put(c, s, Lengths(at), d.span, sizes)
 		} else if d.kind == .Anchored {
 			anchored_put(c, s, Lengths(at), d.span, sizes)
 		} else if d.kind == .Number && Lengths(at) == .Tab_Size {
@@ -1383,7 +1386,7 @@ expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) 
 			}
 			keeps := false
 			for one in c.decls[c.expanded_at:][:c.expanded_count] {
-				keeps |= (one.kind == .Text || one.kind == .Anchored) && one.span.count > 0
+				keeps |= (one.kind == .Text || one.kind == .Anchored || one.kind == .Calc_Size) && one.span.count > 0
 			}
 			if !keeps {
 				c.used = at

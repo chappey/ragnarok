@@ -204,7 +204,7 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 		turn_over(&l.boxes[item], b.pad[.Left], f.room)
 	}
 
-	b.h = known if is_known else (f.cross if f.is_row else f.main) + pad
+	b.h = known if is_known else height_own(l, box, (f.cross if f.is_row else f.main) + pad, height_around)
 	if gives {
 		b.h = max(b.h, natural + pad)
 	}
@@ -320,7 +320,8 @@ stretches :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) -> bool {
 		return true
 	}
 	before, after := auto_margins(l, f, item, f.is_row)
-	return !before && !after && style(l, item).length[.Height if f.is_row else .Width].kind == .Auto
+	v := style(l, item).length[.Height if f.is_row else .Width]
+	return !before && !after && v.kind == .Auto && v.calc == .No // our choice: one in a calc-size() is not stretched
 }
 
 // How wide a picture is for its height, without borders, or 0 if there is no such rule
@@ -373,6 +374,10 @@ flex_begin :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 	} else {
 		k.base = most
 	}
+	if v := s.length[.Flex_Basis]; v.kind == .Auto || v.kind == .Max_Content {
+		k.base = width_own(l, item, k.base, f.room) if v.kind == .Auto && !is_specified else k.base
+		k.base = calced(l, item, v, k.base, f.room, across(k.pad))
+	}
 	if k.kind == .Picture {
 		content = by_height
 		if !has_ratio {
@@ -386,6 +391,7 @@ flex_begin :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 		if is_specified && k.kind != .Table {
 			k.floor = min(k.floor, specified)
 		}
+		k.floor = calced(l, item, s.length[.Min_Width], k.floor, f.room, across(k.pad))
 	}
 }
 
@@ -534,6 +540,10 @@ flex_begin_column :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 		}
 	}
 	k.base = base if is_known else content
+	if v := s.length[.Flex_Basis]; k.kind != .Table && v.kind != .Length && v.kind != .Stretch && v.kind != .Stretch_To {
+		k.base = height_own(l, item, k.base, f.inside) if v.kind == .Auto && !is_known else k.base
+		k.base = calced(l, item, v, k.base, f.inside, upright(k.pad))
+	}
 	k.floor = upright(k.pad)
 	if k.kind == .Table { // it is never smaller than its cells
 		k.base = max(k.base, content) if h >= 0 else own
@@ -542,7 +552,7 @@ flex_begin_column :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 	}
 	k.w = w
 	if least := s.length[.Min_Height].kind; least == .Auto && !scrolls(s.word[.Overflow_Y]) {
-		k.floor = min(content, specified) if is_specified else content
+		k.floor = calced(l, item, s.length[.Min_Height], min(content, specified) if is_specified else content, f.inside, upright(k.pad))
 	} else if is_of_content(least) {
 		k.floor = content
 	}

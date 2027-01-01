@@ -606,7 +606,7 @@ is_auto :: #force_inline proc "contextless" (v: css.Len) -> bool {
 // Whether a height is known: it has to be in pixels, or a part of something that is known.
 @(private)
 height_of :: proc "contextless" (v: css.Len, of: f32) -> (h: f32, ok: bool) {
-	if v.kind != .Length || (v.part != 0 && of < 0) {
+	if v.kind != .Length || of < 0 && (v.calc == .Percent || v.part != 0 && v.calc != .Any) {
 		return
 	}
 	return length(v, max(of, 0)), true
@@ -671,6 +671,7 @@ width_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around: 
 	#partial switch v.kind {
 	case .Min_Content, .Max_Content, .Fit_Content, .Fit_To: return content_width(l, box, p, around)
 	case .Length, .Stretch, .Stretch_To:
+	case .Auto: return calced(l, box, v, across(b.pad), around, across(b.pad)), p == .Min_Width && v.calc == .Text
 	case: return
 	}
 	room := l.room.w if v.kind == .Stretch && l.room.box == box && l.room.w >= 0 else around
@@ -678,7 +679,7 @@ width_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around: 
 		return
 	}
 	if v.kind != .Length { // https://drafts.csswg.org/css-sizing-4/#stretch-fit-sizing
-		return max(share_of(v, room) - across(b.margin), across(b.pad)), true
+		return calced(l, box, v, max((room if v.kind == .Stretch else share_of(v, room)) - across(b.margin), across(b.pad)), around, across(b.pad)), true
 	}
 	w = max(length(v, around), 0)
 	if s.word[.Box_Sizing] == .Border_Box {
@@ -783,18 +784,19 @@ height_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around:
 	#partial switch v.kind {
 	case .Length, .Stretch, .Stretch_To:
 	case .Min_Content, .Max_Content, .Fit_Content, .Fit_To: // https://www.w3.org/TR/css-sizing-3/#block-size
-		return b.natural, b.natural >= 0 && (p == .Min_Height || p == .Max_Height)
+		return calced(l, box, v, b.natural, around, upright(b.pad)), b.natural >= 0 && (p == .Min_Height || p == .Max_Height)
+	case .Auto: return calced(l, box, v, upright(b.pad), around, upright(b.pad)), p == .Min_Height && v.calc == .Text
 	case: return
 	}
-	if v.part != 0 {
+	if v.part != 0 || v.calc == .Percent {
 		l.vague += 1
-		if around < 0 && !(v.kind == .Stretch && l.room.box == box && l.room.h >= 0) {
+		if around < 0 && v.calc != .Any && !(v.kind == .Stretch && l.room.box == box && l.room.h >= 0) {
 			return
 		}
 	}
 	if v.kind == .Stretch {
 		room := l.room.h if l.room.box == box && l.room.h >= 0 else around
-		return max(room - stretch_margins(l, box), upright(b.pad)), true
+		return calced(l, box, v, max(room - stretch_margins(l, box), upright(b.pad)), around, upright(b.pad)), true
 	}
 	if v.kind == .Stretch_To {
 		return max(share_of(v, max(around, 0)) - upright(b.margin), upright(b.pad)), true
@@ -1000,6 +1002,9 @@ shrink :: proc "contextless" (l: ^Layout, box: u32, room: f32) -> f32 {
 	widths_find(l, box)
 	b := &l.boxes[box]
 	more := across(b.pad) - b.pad_zero // a part of the width around
+	if v := style(l, box).length[.Width]; v.kind == .Auto && v.calc == .Text {
+		return calced(l, box, v, min(max(b.inner + more, room), b.widest + more), room, across(b.pad))
+	}
 	return min(max(b.least + more, room), b.most + more)
 }
 
@@ -1095,11 +1100,11 @@ picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_arou
 	h = height_limit(l, box, h, height_around) if is_h else h
 	content := width_by(l, box, by, h) if is_h && ratio else own_w + pw // what the words for a width come to
 	if !is_w {
-		w = content
+		w = calced(l, box, s.length[.Width], content, around, pw) if !free else content
 	}
 	wide := picture_limit(l, box, w, around, content) if !free else w
 	if !is_h {
-		h = height_by(l, box, by, wide) if ratio else own_h + ph
+		h = height_own(l, box, height_by(l, box, by, wide) if ratio else own_h + ph, height_around)
 	}
 	w = wide
 	tall := height_limit(l, box, h, height_around)
@@ -1121,6 +1126,8 @@ picture_limit :: proc "contextless" (l: ^Layout, box: u32, w, around, content: f
 			limit, ok = width_from(l, box, p, around)
 		} else if kind == .Min_Content && p == .Min_Width && l.boxes[box].kind == .Control && (s.length[.Width].part != 0 || s.length[.Max_Width].part != 0) {
 			limit = 0 // https://www.w3.org/TR/css-sizing-3/#min-content-zero
+		} else {
+			limit = calced(l, box, s.length[p], content, around, across(l.boxes[box].pad))
 		}
 		if ok {
 			w = min(w, limit) if p == .Max_Width else max(w, limit)

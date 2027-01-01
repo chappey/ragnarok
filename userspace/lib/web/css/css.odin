@@ -44,6 +44,7 @@ Len :: struct {
 	px:   f32,
 	part: i16, // in 1/100 of a percent of something that only the layout knows
 	kind: Len_Kind,
+	calc: Calc, // whether it came from a calc-size(). See calc_size.odin
 }
 #assert(size_of(Len) == 8)
 
@@ -420,6 +421,9 @@ Sheets :: struct {
 	rare_count:   int,
 	tints:        []Tint, // from 1 on, each where its hash says. See tint_keep
 	tint_count:   int,
+	calcs:        []Calc_Text, // from 1 on, each where its hash says. See calc_size.odin
+	calcs_bytes:  []u8,
+	calcs_count, calcs_used: int,
 	scopes:       []Scope,
 	scope_count:  int,
 	customs:      []Custom,
