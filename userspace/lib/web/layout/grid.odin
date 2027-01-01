@@ -1709,7 +1709,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		}
 	}
 	if s.rare != 0 {
-		gaps_keep(l, &p, stack_at, stack_end, {fills(contents[0]), fills(contents[1])})
+		gaps_keep(l, &p, stack_at, stack_end, {p.lanes && fills(contents[0]), p.lanes && fills(contents[1])})
 	}
 	if css.holds_fixed(l.c, s) || s.word[.Position] != .Static {
 		if b.frag_count == 0 { // the first time, as nothing waits twice

@@ -14,12 +14,6 @@ In a gap, a joint is where others meet it, and a block is where an item goes acr
 and rule-break and rule-visibility-items say which stretches become one line.
 */
 
-// Whether a grid has lines if it has neither lanes nor the tracks of a grid around it. All here is ready for that, but it is off as
-// long as there is no forced colors mode: a test of that has blue lines, and wants black ones.
-// https://www.w3.org/TR/css-color-adjust-1/#forced
-@(private = "file")
-PLAIN_LINES :: false
-
 // What is kept of a grid that has lines
 Gaps :: struct {
 	first:  u32, // of its tracks, in Layout.spots: columns, then rows
@@ -56,6 +50,16 @@ Bit_Kind :: enum u32 {
 	High, // and one behind it
 }
 
+// What is beside a gap in a track
+@(private = "file")
+Beside :: enum u32 {
+	Low_Goes_On, // an item in front of the gap that is in the next track as well
+	High_Goes_On, // and one behind it
+	Low, // any item in front of the gap
+	High, // and behind it
+	Across, // it is the same one
+}
+
 // A part of a line
 @(private = "file")
 Bit :: struct {
@@ -63,6 +67,7 @@ Bit :: struct {
 	from, to: f32,
 	inner:    [2]f32, // Block: without the gaps before and after it
 	width:    f32, // Joint: of the widest line that crosses this one there
+	crossed:  bool, // Joint: and whether a line can be seen there. If not, a line that ends there has nothing to meet
 }
 
 @(private = "file")
@@ -73,12 +78,11 @@ Work :: struct {
 	place:   ^Late,
 	spots:   [2][]Spot,
 	low, high: [2]f32, // as those of Gaps, but no more than what is in the slice that is shown: see columns.odin
-	goes_on: [2]bool, // and there is more in the one before it, and in the one behind it
 	lists:   [2]css.Rule_Lists, // for the gaps between columns, and those between rows
 	shows:   [2]bool,
 	entries: []Entry, // of lanes
 	bits:    []Bit,
-	joined:  []u32, // for each track along a line: 1 and 2 if an item in front of the gap and one behind it go on in the next one
+	joined:  []bit_set[Beside; u32], // for each track along a line
 	bit_count: int,
 }
 
@@ -96,7 +100,7 @@ from the begin of the lanes; it becomes how far that is from the border of the i
 gaps_keep :: proc "contextless" (l: ^Layout, p: ^Plan, start, end: f32, whole: [2]bool) {
 	b := &l.boxes[p.box]
 	r := css.rare_of(l.c, style(l, p.box))
-	if !(p.lanes || p.axis[0].sub || p.axis[1].sub || PLAIN_LINES) || !css.rule_shows(r, 0) && !css.rule_shows(r, 1) {
+	if !css.rule_shows(r, 0) && !css.rule_shows(r, 1) {
 		return
 	}
 	g := Gaps{lanes = p.lanes, lane = p.lane, mirrored = columns_back(l, p.box)}
@@ -256,8 +260,11 @@ gaps_show :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, place: ^
 		spots_move(l, box, w.spots[1], moved)
 		v := &l.views[l.view]
 		w.spots[1] = moved
-		w.high[1] = min(g.high[1] + l.boxes[box].grown, v.bottom - place.y)
-		w.goes_on = {!v.is_first && g.low[1] < v.top - place.y - NEAR, g.high[1] + l.boxes[box].grown > v.bottom - place.y + NEAR}
+		high := g.high[1] + l.boxes[box].grown
+		for spot in moved { // the cuts can have taken gaps, and the box can have a height of its own
+			high = spot.at + spot.size if spot.size >= 0 && !g.lanes else high
+		}
+		w.high[1] = min(high, v.bottom - place.y)
 		w.low[1] = g.low[1] if v.is_first else max(g.low[1], v.top - place.y)
 	}
 	if g.lanes {
@@ -269,7 +276,7 @@ gaps_show :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, place: ^
 		l.cut = true
 		return
 	}
-	w.joined = ([^]u32)(raw_data(l.columns[l.column_count:]))[:joined]
+	w.joined = ([^]bit_set[Beside; u32])(raw_data(l.columns[l.column_count:]))[:joined]
 	l.column_count += joined
 	rest := l.columns[l.column_count:]
 	#assert(size_of(Bit) % size_of(f32) == 0)
@@ -379,10 +386,10 @@ stack_show :: proc "contextless" (w: ^Work) {
 		has: [2]bool
 		if before := spot_next(spots, lane, -1); before >= 0 {
 			from := spots[before].at + spots[before].size
-			ends[0], has[0] = {from = from, to = spot.at, width = width_at(w, g.lane, gap_index(w, g.lane, before))}, true
+			ends[0], has[0] = {crossed = true, from = from, to = spot.at, width = width_at(w, g.lane, gap_index(w, g.lane, before))}, true
 		}
 		if after := spot_next(spots, lane, 1); after >= 0 {
-			ends[1], has[1] = {from = spot.at + spot.size, to = spots[after].at, width = width_at(w, g.lane, gap_index(w, g.lane, lane))}, true
+			ends[1], has[1] = {crossed = true, from = spot.at + spot.size, to = spots[after].at, width = width_at(w, g.lane, gap_index(w, g.lane, lane))}, true
 		}
 		at := -e.at if g.turned[stack] else e.at
 		at -= 0 if g.turned[stack] else g.gap
@@ -443,7 +450,7 @@ bits_find :: proc "contextless" (w: ^Work, axis, before, after: int) {
 			if e.nth > 0 {
 				at := -e.at if g.turned[along] else e.at
 				from := at if g.turned[along] else at - g.gap
-				bit_add(w, along, {kind = .Joint, from = from, to = from + g.gap, width = width_at(w, along, int(e.nth) - 1, int(e.count))})
+				bit_add(w, along, {kind = .Joint, crossed = true, from = from, to = from + g.gap, width = width_at(w, along, int(e.nth) - 1, int(e.count))})
 			}
 			reach := [2]f32{k.x - k.margin[.Left], k.x + k.w + k.margin[.Right]} if along == 0 else {k.y - k.margin[.Top], k.y + k.h + k.margin[.Bottom]}
 			from, span := item_tracks(k, axis)
@@ -458,7 +465,7 @@ bits_find :: proc "contextless" (w: ^Work, axis, before, after: int) {
 		spots := w.spots[along]
 		joined := w.joined[:len(spots)]
 		for &j in joined {
-			j = 0
+			j = {}
 		}
 		for item := item_next(l, l.boxes[w.box].first); item != 0; item = item_next(l, l.boxes[item].next) {
 			k := &l.boxes[item]
@@ -476,24 +483,32 @@ bits_find :: proc "contextless" (w: ^Work, axis, before, after: int) {
 			reach := [2]f32{spots[first].at, spots[last].at + max(spots[last].size, 0)}
 			if from <= before && from + span > after {
 				bit := Bit{kind = .Block, from = reach[0], to = reach[1], inner = reach}
-				if i := spot_next(spots, first, -1); i >= 0 {
+				// what is left of a gap that a cut has taken is not before the item, but behind what was above it
+				if i := spot_next(spots, first, -1); i >= 0 && (along == 0 || is_whole(w, spots[i].at + spots[i].size, bit.from)) {
 					bit.from = spots[i].at + spots[i].size
 				}
 				if i := spot_next(spots, last, 1); i >= 0 {
 					bit.to = spots[i].at
 				}
 				bit_add(w, along, bit)
+				for &j in joined[first:last + 1] {
+					j += {.Low, .High, .Across}
+				}
 				continue
 			}
 			bit_add(w, along, {kind = .Low if from <= before else .High, from = reach[0], to = reach[1]})
-			for i in first ..< last {
-				joined[i] |= 1 if from <= before else 2
+			for &j, i in joined[first:last + 1] {
+				j += {.Low if from <= before else .High}
+				if i < last - first {
+					j += {.Low_Goes_On if from <= before else .High_Goes_On}
+				}
 			}
 		}
 		for i := spot_next(spots, -1, 1); i >= 0; {
 			next := spot_next(spots, i, 1)
-			if next >= 0 && joined[i] != 3 { // else no other gap comes here
-				bit_add(w, along, {kind = .Joint, from = spots[i].at + spots[i].size, to = spots[next].at, width = width_at(w, along, gap_index(w, along, i))})
+			if next >= 0 && !(joined[i] >= {.Low_Goes_On, .High_Goes_On}) { // else no other gap comes here
+				width := width_at(w, along, gap_index(w, along, i))
+				bit_add(w, along, {kind = .Joint, from = spots[i].at + spots[i].size, to = spots[next].at, width = width, crossed = is_crossed(w, axis, joined[i], joined[next], width > 0)})
 			}
 			i = next
 		}
@@ -509,6 +524,7 @@ bits_find :: proc "contextless" (w: ^Work, axis, before, after: int) {
 				last.to = max(last.to, bit.to)
 				last.inner = {min(last.inner[0], bit.inner[0]), max(last.inner[1], bit.inner[1])}
 				last.width = max(last.width, bit.width)
+				last.crossed ||= bit.crossed
 				continue
 			}
 		}
@@ -516,6 +532,34 @@ bits_find :: proc "contextless" (w: ^Work, axis, before, after: int) {
 		count += 1
 	}
 	w.bit_count = count
+}
+
+// Whether two lines meet where another gap comes to this one: its own ones in the tracks before and after the other, or one
+// of these and that in the other gap, on any side, if that has any. https://drafts.csswg.org/css-gaps-1/#inset
+@(private = "file")
+is_crossed :: proc "contextless" (w: ^Work, axis: int, before, after: bit_set[Beside; u32], has_other: bool) -> bool {
+	is_shown :: proc "contextless" (sees: css.Word, one, two: bool) -> bool {
+		#partial switch sees {
+		case .Around:  return one || two
+		case .Between: return one && two
+		}
+		return true
+	}
+	s := style(w.l, w.box)
+	own := s.word[.Column_Rule_Seen if axis_name(w.l, w.box, axis) == 0 else .Row_Rule_Seen]
+	if .Across not_in (before + after) && is_shown(own, .Low in before, .High in before) && is_shown(own, .Low in after, .High in after) {
+		return true
+	}
+	if !has_other {
+		return false
+	}
+	is_column := axis_name(w.l, w.box, 1 - axis) == 0
+	sees := s.word[.Column_Rule_Seen if is_column else .Row_Rule_Seen]
+	if s.word[.Column_Rule_Break if is_column else .Row_Rule_Break] == .None && sees != .Around && sees != .Between {
+		return true
+	}
+	return .Low_Goes_On not_in before && is_shown(sees, .Low in before, .Low in after) ||
+	       .High_Goes_On not_in before && is_shown(sees, .High in before, .High in after)
 }
 
 // Whether an item reaches into a track that it has a right to
@@ -558,6 +602,10 @@ gap_show :: proc "contextless" (w: ^Work, axis: int, rule: ^css.Outline, middle:
 	joints, blocks, lows, highs := bits_of(w, .Joint), bits_of(w, .Block), bits_of(w, .Low), bits_of(w, .High)
 	run := Run{middle = middle, axis = axis, joints = joints}
 	low, high := w.low[1 - axis], w.high[1 - axis]
+	if breaks == .None && sees != .Around && sees != .Between { // one line, and what is across it is above it
+		line_show(w, axis, rule, middle, low, high, nil, nil, true)
+		return
+	}
 	passes := breaks != .Intersection && breaks != .None && sees != .Around && sees != .Between // what is at an end of the gap as well
 	at := low
 	joint, block := 0, 0
@@ -583,7 +631,7 @@ gap_show :: proc "contextless" (w: ^Work, axis: int, rule: ^css.Outline, middle:
 				is_seen = bit_over(&lows, at, end) || bit_over(&highs, at, end)
 			case .Between:
 				is_seen = bit_over(&lows, at, end) && bit_over(&highs, at, end)
-				if is_seen {
+				if is_seen && w.g.lanes { // else an item has all of its tracks
 					a, b := bits_hull(lows, at, end), bits_hull(highs, at, end)
 					from, to = max(a[0], b[0]), min(a[1], b[1])
 					is_seen = to > from + NEAR
@@ -592,21 +640,20 @@ gap_show :: proc "contextless" (w: ^Work, axis: int, rule: ^css.Outline, middle:
 			joins := run.open && is_seen && abs(run.to - was) <= NEAR && abs(from - at) <= NEAR
 			#partial switch breaks {
 			case .Intersection: joins = false
-			case .None: joins &&= !is_blocked || sees != .Around && sees != .Between
 			case: joins &&= !is_blocked
 			}
 			if joins {
 				run.to = to
 			} else {
 				hidden := breaks == .None && sees == .Around // then a line goes on up to what is hidden
-				if run.open && hidden {
+				if run.open && hidden && (is_blocked || w.g.lanes) {
 					run.to = inner[0] if is_blocked else at
 				}
 				run_end(w, &run, rule, breaks == .None)
 				if is_seen {
 					run.open, run.from, run.to = true, from, to
 					if hidden {
-						run.from = inner[1] if is_blocked else was if had && !was_seen else from
+						run.from = inner[1] if is_blocked else was if had && !was_seen && w.g.lanes else from
 					}
 				}
 			}
@@ -627,10 +674,6 @@ gap_show :: proc "contextless" (w: ^Work, axis: int, rule: ^css.Outline, middle:
 	}
 	if breaks == .None && sees == .Around {
 		run.to = inner[0] if is_blocked else run.to
-	} else if breaks == .None && sees != .Between && axis == 0 { // it goes on below an item that is cut
-		run.from = low if w.goes_on[0] else run.from
-		run.to = high if w.goes_on[1] else run.to
-		run.open ||= w.goes_on[0] && w.goes_on[1]
 	} else if passes && !is_blocked {
 		run.to = high
 	}
@@ -694,7 +737,7 @@ line_show :: proc "contextless" (w: ^Work, axis: int, rule: ^css.Outline, middle
 	ends := [2]f32{from, to}
 	for joint, i in ([2]^Bit{first, last}) {
 		side := 1 - i if axis == 1 && w.g.mirrored else i // the start of a line between rows is where the columns begin
-		is_joint := joint != nil && !caps
+		is_joint := joint != nil && joint.crossed && !caps
 		size := joint.to - joint.from if joint != nil else 0
 		inset := insets[side + (2 if is_joint else 0)]
 		by := length(inset, size) if inset.kind != .Auto else -(size + joint.width) / 2 if is_joint else 0

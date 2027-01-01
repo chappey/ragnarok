@@ -214,8 +214,9 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 			cover_paint(p, into, r, s)
 		}
 	case .Rule: // https://www.w3.org/TR/css-multicol-1/#column-gaps-and-rules
-		side := css.Side.Top if o.turned else .Left
-		side_paint(into, r, side, max(r.h if o.turned else r.w, 1), o.line, ink_of(o.ink, o.line, side))
+		side := css.Side.Bottom if o.turned else .Left
+		line := css.Word.Ridge if o.line == .Inset else .Groove if o.line == .Outset else o.line // as in borders that collapse
+		side_paint(into, r, side, max(r.h if o.turned else r.w, 1), line, ink_of(o.ink, line, side))
 	case .Outline: // https://www.w3.org/TR/css-ui-4/#outline-props
 		line := css.rare_of(&p.c, s).outline
 		w := max(int(line.width + 0.5), 1)

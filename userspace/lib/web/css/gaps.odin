@@ -528,7 +528,7 @@ rule_at :: proc "contextless" (lists: ^Rule_Lists, index, count: int) -> Outline
 	one :: proc "contextless" (l: ^Rule_List, index, count: int) -> u32 {
 		switch {
 		case index < l.lead: return l.values[index]
-		case index >= count - l.trail: return l.values[l.lead + l.auto + max(index - (count - l.trail), 0)]
+		case index >= count - l.trail: return l.values[l.lead + l.auto + index - max(count - l.trail, l.lead)] // the first ones, if there are too many
 		}
 		return l.values[l.lead + (index - l.lead) % l.auto]
 	}
