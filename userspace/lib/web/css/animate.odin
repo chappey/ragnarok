@@ -10,6 +10,9 @@ leaves the element as it is too. If that is hidden, as each of several words or 
 keyframe that shows it, unless it still waits for its turn then. If all of its keyframes say the same, that is how it is
 all the time. https://www.w3.org/TR/css-animations-1/
 
+One that is paused stands where it is, and so does one that a sheet starts in its middle, if nothing of it would be left in the end:
+that place is what the sheet wants to be seen. See between.odin for what is there between two keyframes.
+
 An animation does not become a part of the style. What it leaves is put between the declarations of the element, above all
 that are not !important: https://www.w3.org/TR/css-cascade-5/#cascade-sort
 */
@@ -63,6 +66,8 @@ Animation :: struct {
 	direction: Direction,
 	fill:      bit_set[Fill; u8],
 	paused:    bool,
+	timing:    Span,
+	compose:   Compose,
 }
 
 // -- @keyframes: https://www.w3.org/TR/css-animations-1/#keyframes --
@@ -377,7 +382,13 @@ animation_part :: proc "contextless" (r: ^Reader, property: Property, whole: boo
 			times += 1
 			continue
 		}
-		if whole && .Timing not_in seen && is_timing(word, t.kind == .Function) {
+		if fits(whole, property, .Animation_Timing) && .Timing not_in seen && is_timing(word, t.kind == .Function) {
+			if !whole { // in the shorthand it does not count how it is said
+				inside := Reader{c, int(t.at), r.at}
+				first := next_solid(&inside)
+				_ = easing_read(&inside, &first, nil) or_return
+			}
+			one.timing = span(int(t.at), r.at)
 			seen += {.Timing}
 			continue
 		}
@@ -402,6 +413,10 @@ animation_part :: proc "contextless" (r: ^Reader, property: Property, whole: boo
 				seen += {.Fill}
 				continue
 			}
+		}
+		if how, is_known := compose_of(word); is_known && property == of_other(.Animation_Compose) && !whole {
+			one.compose = how
+			continue
 		}
 		if fits(whole, property, .Animation_Play) && .Play not_in seen && (html.same(word, "running") || html.same(word, "paused")) {
 			one.paused = html.same(word, "paused")
@@ -461,16 +476,16 @@ fill_of :: proc "contextless" (name: string) -> (bit_set[Fill; u8], bool) {
 // Where an animation stays, from 0 to 1, or that nothing of it does.
 // https://www.w3.org/TR/web-animations-1/#calculating-the-active-time and the sections behind it
 @(private)
-animation_rest :: proc "contextless" (one: ^Animation) -> (at: f32, stays: bool) {
+animation_rest :: proc "contextless" (one: ^Animation) -> (at: f32, stays, is_between: bool) {
 	overall := one.count
 	ended := true
-	if one.paused { // it stands where it begins
+	if one.paused || one.delay < 0 && !one.endless && .Forwards not_in one.fill { // it stands where it begins
 		if one.delay > 0 {
 			overall, ended = 0, false
 			stays = .Backwards in one.fill
 		} else if one.duration > 0 && (one.endless || -one.delay < one.duration * one.count) {
 			overall, ended = -one.delay / one.duration, false
-			stays = true
+			stays, is_between = true, true
 		}
 	} else if one.endless && one.duration > 0 {
 		return
@@ -489,7 +504,7 @@ animation_rest :: proc "contextless" (one: ^Animation) -> (at: f32, stays: bool)
 	case .Alternate: is_back = whole % 2 == 1
 	case .Alternate_Reverse: is_back = whole % 2 == 0 && !(ended && one.endless)
 	}
-	return 1 - at if is_back else at, stays
+	return 1 - at if is_back else at, stays, is_between
 }
 
 // The animations of the element whose winners these are, the later ones above the earlier ones.
@@ -538,10 +553,12 @@ animations_apply :: proc "contextless" (c: ^Sheets, made: u32, important: int) {
 			case .Animation_Count:     one.count, one.endless = read.count, read.endless
 			case .Animation_Direction: one.direction = read.direction
 			case .Animation_Fill:      one.fill = read.fill
+			case .Animation_Timing:    one.timing = read.timing
+			case .Animation_Compose:   one.compose = read.compose
 			case .Animation_Play:      one.paused = read.paused
 			}
 		}
-		at, stays := animation_rest(&one)
+		at, stays, is_between := animation_rest(&one)
 		if c.frames_taint && !stays && one.duration > 0 && one.name.count > 0 {
 			if set := keyframes_find(c, text_of(c, one.name)); set != nil {
 				keyframes_taint(c, set)
@@ -549,7 +566,13 @@ animations_apply :: proc "contextless" (c: ^Sheets, made: u32, important: int) {
 		}
 		if stays && one.name.count > 0 {
 			if set := keyframes_find(c, text_of(c, one.name)); set != nil {
-				keyframe_take(c, set, u32(at * WHOLE + 0.5), important, custom_from)
+				place := u32(at * WHOLE + 0.5)
+				is_between &&= c.between_count < len(c.betweens)
+				if is_between {
+					c.betweens[c.between_count] = {set = set, at = place, easing = one.timing, how = one.compose}
+					c.between_count += 1
+				}
+				keyframe_take(c, set, place, important, custom_from, only_customs = is_between)
 			}
 		} else if one.endless && !one.paused && one.duration > 0 && one.delay <= 0 && one.name.count > 0 {
 			if set := keyframes_find(c, text_of(c, one.name)); set != nil {
@@ -639,9 +662,9 @@ keyframe_seen :: proc "contextless" (c: ^Sheets, set: ^Keyframes, p: Property) -
 	return
 }
 
-// What the keyframe there says, or the nearest one: how far it is between two is not worked out.
+// What the keyframe there says, or the nearest one. What is between two is only worked out for properties, and not for variables.
 @(private)
-keyframe_take :: proc "contextless" (c: ^Sheets, set: ^Keyframes, at: u32, important, important_end: int) {
+keyframe_take :: proc "contextless" (c: ^Sheets, set: ^Keyframes, at: u32, important, important_end: int, only_customs := false) {
 	away :: proc "contextless" (a, b: u32) -> u32 {
 		return max(a, b) - min(a, b)
 	}
@@ -680,6 +703,9 @@ keyframe_take :: proc "contextless" (c: ^Sheets, set: ^Keyframes, at: u32, impor
 					}
 				}
 				winners_take(c, ([^]Decl)(&d)[:1], false)
+				continue
+			}
+			if only_customs {
 				continue
 			}
 			is_short := d.kind == .Raw && d.short != .None

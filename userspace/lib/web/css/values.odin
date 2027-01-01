@@ -1045,7 +1045,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Perspective_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
-	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play,
+	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Timing, .Animation_Compose, .Animation_Play,
 	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior,
 	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .View_Transition_Name, .Shape_Outside:
 		return false // see value_read

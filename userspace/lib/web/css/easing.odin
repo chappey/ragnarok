@@ -144,18 +144,18 @@ points_read :: proc "contextless" (c: ^Sheets, text: Span, sizes: ^Sizes, points
 		one := Point{at = UNKNOWN}
 		places: [2]f32
 		place_count := 0
-		has_value := false
+		has_value, is_behind := false, false // the number, which cannot stand between two places
 		t := next_solid(&r)
 		for ; t.kind != .Comma && t.kind != .End; t = next_solid(&r) {
 			if t.kind == .Percent {
-				if place_count == 2 {
+				if place_count == 2 || is_behind {
 					return 0
 				}
 				places[place_count] = t.number / 100
 				place_count += 1
 				continue
 			}
-			if has_value || place_count == 1 && has_value {
+			if has_value {
 				return 0
 			}
 			r.at = int(t.at)
@@ -163,7 +163,7 @@ points_read :: proc "contextless" (c: ^Sheets, text: Span, sizes: ^Sizes, points
 			if !ok {
 				return 0
 			}
-			one.value, has_value = value, true
+			one.value, has_value, is_behind = value, true, place_count > 0
 		}
 		if !has_value || count + max(place_count, 1) > len(points) {
 			return 0

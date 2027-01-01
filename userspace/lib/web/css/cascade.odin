@@ -97,6 +97,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Ruby_Overhang: return .Auto
 	case .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position: return .Auto
 	case .Transform_Style: return .Flat
+	case .Interpolate_Size: return .Numeric_Only
 	case .Backface_Visibility: return .Visible
 	case .Transform_Box: return .View_Box
 	}
@@ -201,7 +202,11 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	matched := f.matches[:f.count]
 	decl_kept := c.decl_count
 	declarations_gather(c, id, matched, .None, made, above, id)
+	rares, transitions := c.rare_count, c.transitions_count
 	style_finish(c, made, above, id)
+	if c.between_count > 0 {
+		betweens_show(c, made, above, id, matched, .None, rares, transitions)
+	}
 	c.decl_count = decl_kept
 	n.user = made // it can be the container of its ::before
 	if pseudos - {.None} != {} && c.styles[made].word[.Display] != .None {
@@ -214,7 +219,11 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 				break
 			}
 			declarations_gather(c, 0, matched, pseudo, one, made, id)
+			rares, transitions = c.rare_count, c.transitions_count
 			style_finish(c, one, made, 0)
+			if c.between_count > 0 {
+				betweens_show(c, one, made, 0, matched, pseudo, rares, transitions)
+			}
 			c.decl_count = decl_kept
 			s := &c.styles[one]
 			if pseudo == .First_Letter { // it is in a line or floats, whatever a sheet says
@@ -296,7 +305,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 // Finds the declaration that wins for each property.
 @(private)
 declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match, pseudo: Pseudo, made, above: u32, owner: Id) {
-	c.winners, c.winner_step = {}, 0
+	c.winners, c.winner_step, c.between_count = {}, 0, 0
 	c.expanded, c.own_scope = nil, 0
 	c.taint_count = c.starting_taints
 	// Custom properties of this element come first: others need them.
@@ -334,12 +343,15 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 	}
 	winners_take(c, c.decls[inline_first:][:inline_count], false)
 	for i := 0; id != 0 && c.animated != nil; i += 1 { // https://www.w3.org/TR/web-animations-1/#the-effect-stack
-		text := c.animated(c.animated_user_ptr, id, i)
-		if text == "" {
+		one := c.animated(c.animated_user_ptr, id, i)
+		if !one.is_there {
 			break
 		}
+		if one.is_between && between_note(c, &one) {
+			continue
+		}
 		first, at := c.decl_count, c.used
-		if keep(c, text).count > 0 {
+		if keep(c, one.text).count > 0 {
 			r := Reader{c, at, c.used}
 			declarations_read(&r)
 		}
@@ -371,7 +383,9 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 	scope_add(c, made, custom_first, c.custom_count - custom_first)
 	flows_settle(c, made, above)
 	animations_apply(c, made, important)
+	c.moving_from = c.decl_count
 	moves_take(c, made, owner, pseudo)
+	c.moving_to = c.decl_count
 	scope_share(c, made)
 	reverts_take(c, matches, pseudo)
 }
@@ -1054,7 +1068,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
 	case .Quotes:      s.quotes = from.quotes
-	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play, // see animate.odin
+	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Timing, .Animation_Compose, .Animation_Play, // see animate.odin
 	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior: // see transition.odin
 	case .Max_Lines:   s.max_lines, s.max_auto = from.max_lines, from.max_auto
 	case .Continue:    s.continues = from.continues
@@ -1201,7 +1215,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .View_Transition_Name, .Shape_Outside:
 		rare_put(c, s, p, d.span)
 	case .Quotes: s.quotes = quotes_keep(c, d.span)
-	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play,
+	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Timing, .Animation_Compose, .Animation_Play,
 	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior:
 	case .Max_Lines: s.max_lines, s.max_auto = u8(clamp(d.number, 0, 255)), d.word == .Auto && d.number > 0
 	case .Continue:  s.continues = Continue(clamp(int(d.number), 0, len(Continue) - 1))

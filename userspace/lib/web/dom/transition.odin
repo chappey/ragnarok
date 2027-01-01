@@ -50,7 +50,7 @@ name_of :: proc "contextless" (h: ^js.Host) -> string {
 	return css.move_name(p) if p != css.CUSTOM else bytes_in(h, A_NAME)
 }
 
-@(private = "file")
+@(private)
 bytes_in :: #force_inline proc "contextless" (h: ^js.Host, index: int) -> string {
 	bytes, _ := js.vm_bytes(slot(h, index)^)
 	return string(bytes)
@@ -260,7 +260,8 @@ transition_start :: proc "contextless" (d: ^Dom, s: ^css.Start) -> bool {
 	delay := f64(s.delay) * (factor if s.delay < 0 else 1)
 	f := record_on(d, proto_of(d, .Keyframe_Effect) or_return, .Motion_Effect, &RECORD_CLASS,
 		element, pseudo, js.object_value(frames), js.UNDEFINED, js.UNDEFINED, zero, js.NULL,
-		js.number_value(delay), zero, js.number_value(max(f64(s.duration), 0) * factor), zero, js.int_value(1), zero, js.int_value(i32(Fill.Backwards)), easing) or_return
+		js.number_value(delay), zero, js.number_value(max(f64(s.duration), 0) * factor), zero, js.int_value(1), zero, js.int_value(i32(Fill.Backwards)), easing,
+		js.FALSE, js.UNDEFINED, js.int_value(-1), js.int_value(-1)) or_return
 	h := animation_make(d, proto_of(d, .Css_Transition) or_return, js.object_value(f), vm.names[.Empty]) or_return
 
 	ready := js.promise_pending(vm) // it only starts with the next frame
@@ -310,11 +311,11 @@ part_now :: proc "contextless" (d: ^Dom, h: ^js.Host) -> f64 {
 	if f == nil || !has {
 		return 1
 	}
-	progress, _, is_there := progress_at(f, time, f64_of(h, A_RATE) < 0)
+	progress, round, is_there := progress_at(f, time, f64_of(h, A_RATE) < 0)
 	if !is_there {
 		return 1
 	}
-	return eased_of(d, f, progress, time)
+	return eased_of(d, f, progress, round, time)
 }
 
 // What the property has now because of it, or "" if that is nothing. A script can have given it other keyframes, or none at all: then

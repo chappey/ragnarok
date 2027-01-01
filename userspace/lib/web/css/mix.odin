@@ -271,10 +271,19 @@ colors_between :: proc "contextless" (a, b: Tint, part: f64) -> u32 {
 Limits :: struct {
 	above_zero: bool, // what is less is 0, as when a curve goes too far
 	whole:      bool,
+	in_list:    bool, // of functions, which can have others that do nothing than those with a 0
+	rest:       f64, // the number that changes nothing: 1 for a scale
 }
 
+// How much of each of two values there is. All that is missing to 1 is taken from Limits.rest.
 @(private = "file")
-amounts_put :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Amount, part: f64, limits: Limits) -> bool {
+Weights :: [2]f64
+
+@(private = "file")
+SUM :: Weights{1, 1}
+
+@(private = "file")
+amounts_put :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Amount, by: Weights, limits: Limits) -> bool {
 	a, b := a, b
 	if a.kind == .Number && b.kind == .Length && a.px == 0 {
 		a = {kind = .Length}
@@ -285,10 +294,11 @@ amounts_put :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Amount, part: f
 		return false
 	}
 	// A curve comes a little too near or far, which is not to be seen in a number that is in the middle of two others
-	near :: proc "contextless" (a, b, part: f64) -> f64 {
-		return math.floor(math.lerp(a, b, part) * 1e4 + 0.5) / 1e4
+	near :: proc "contextless" (a, b: f64, by: Weights, rest: f64) -> f64 {
+		return math.floor((a * by[0] + b * by[1] + rest * (1 - by[0] - by[1])) * 1e4 + 0.5) / 1e4
 	}
-	px, percent := near(a.px, b.px, part), near(a.percent, b.percent, part)
+	px := near(a.px, b.px, by, limits.rest if a.kind == .Number else 0)
+	percent := near(a.percent, b.percent, by, limits.rest * 100)
 	has_percent := a.has_percent || b.has_percent
 	if limits.above_zero && (!has_percent || px == 0) {
 		px, percent = max(px, 0), max(percent, 0)
@@ -317,8 +327,10 @@ limits_of :: proc "contextless" (p: Property) -> (limits: Limits) {
 		return
 	}
 	#partial switch Others(at - P_OTHERS) {
+	case .Transform: limits.in_list = true
+	case .Scale: limits.rest = 1
 	case .Order, .Z_Index: limits.whole = true
-	case .Orphans, .Widows, .Columns_Count, .Max_Lines, .Flex_Line_Count, .Font_Weight: limits = {true, true}
+	case .Orphans, .Widows, .Columns_Count, .Max_Lines, .Flex_Line_Count, .Font_Weight: limits.above_zero, limits.whole = true, true
 	case .Font_Size, .Line_Height, .Flex_Grow, .Flex_Shrink, .Opacity, .Outline_Width, .Rule_Width, .Row_Rule_Width, .Columns_Width, .Columns_Height,
 	     .Background_Size, .Mask_Size, .Shape_Margin, .Shape_Threshold, .Perspective, .Stroke_Width, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows,
 	     .Intrinsic_Width, .Intrinsic_Height, .Aspect_Ratio, .Filter: limits.above_zero = true
@@ -362,7 +374,7 @@ values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, par
 		if p == of_other(.Transform) && (is_flattened(c, a) || is_flattened(c, b)) {
 			return
 		}
-		if !texts_mix(c, &w, a, b, part, limits) {
+		if !texts_mix(c, &w, a, b, {1 - part, part}, limits) {
 			if p != of_other(.Transform) { // https://drafts.csswg.org/css-transforms-1/#interpolation-of-transforms
 				return
 			}
@@ -384,7 +396,7 @@ values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, par
 			}
 			write(&w, ")")
 		}
-	case: texts_mix(c, &w, a, b, part, limits) or_return
+	case: texts_mix(c, &w, a, b, {1 - part, part}, limits) or_return
 	}
 	return written(&w), !w.full && !c.cut
 }
@@ -405,7 +417,9 @@ value_between :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, 
 }
 
 @(private = "file")
-texts_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, part: f64, limits: Limits) -> bool {
+texts_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, by: Weights, limits: Limits) -> bool {
+	limits := limits
+	is_way := abs(by[0] + by[1] - 1) < 1e-6 // from one to the other, and no sum
 	r, q := Reader{c, int(a.at), int(a.at + a.count)}, Reader{c, int(b.at), int(b.at + b.count)}
 	depth, first := 0, true
 	for {
@@ -421,12 +435,15 @@ texts_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, part: f64, 
 		if is_color(c, &t) && is_color(c, &u) {
 			one := tint_function(&r, "rgb", nil) or_return
 			other := tint_function(&q, "rgb", nil) or_return
-			write_color(w, colors_between(one, other, part))
+			if !is_way { // left out
+				return false
+			}
+			write_color(w, colors_between(one, other, by[1]))
 			continue
 		}
 		x, y := amount_read(&r, &t), amount_read(&q, &u)
 		if x.kind != .None && y.kind != .None {
-			amounts_put(c, w, x, y, part, limits) or_return
+			amounts_put(c, w, x, y, by, limits) or_return
 			continue
 		}
 		if t.kind != u.kind || t.char != u.char || !html.same(text_of(c, t.text), text_of(c, u.text)) {
@@ -437,10 +454,117 @@ texts_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, part: f64, 
 		case .Function, .Open:
 			depth += 1
 			first = true
+			if name := text_of(c, t.text); limits.in_list && t.kind == .Function {
+				if html.same(name, "perspective") {
+					views_mix(w, &r, &q, by) or_return
+					depth -= 1
+					first = false
+					continue
+				}
+				if !is_way && has_fold(name, "matrix") { // it is not by its numbers that one is added to another
+					return false
+				}
+				limits.rest = 1 if has_fold(name, "scale") else 0
+			}
 		case .Close: depth -= 1
 		}
 		write(w, string(c.bytes[t.at:r.at]))
 	}
+}
+
+// Two perspective(), behind their names. Not the distance is what goes on evenly, but its part in the matrix, and `none` has a 0 there.
+// https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions
+@(private = "file")
+views_mix :: proc "contextless" (w: ^Writer, r, q: ^Reader, by: Weights) -> bool {
+	near := 0.0
+	for one, i in ([2]^Reader{r, q}) {
+		t := next_solid(one)
+		if a := amount_read(one, &t); a.kind == .Length && !a.has_percent || a.kind == .Number && a.px == 0 {
+			near += by[i] / max(a.px, 1)
+		} else if t.kind != .Ident || !html.same(text_of(one.c, t.text), "none") {
+			return false
+		}
+		if next_solid(one).kind != .Close {
+			return false
+		}
+	}
+	write(w, "perspective(")
+	if near > 1e-9 {
+		write_number(w, 1 / near)
+		write(w, "px)")
+	} else {
+		write(w, "none)")
+	}
+	return true
+}
+
+// Puts a value on top of the one that is there without it. What cannot be added takes its place.
+// https://drafts.csswg.org/web-animations-1/#animation-composition
+@(private)
+value_blend :: proc "contextless" (c: ^Sheets, p: Property, under, value: string, how: Compose, into: []u8) -> string {
+	if how == .Replace || p == CUSTOM || p == of_other(.Background_Image) || p == of_other(.Mask) || int(p) >= P_WORDS && int(p) < P_OTHERS {
+		return value
+	}
+	is_list := p == of_other(.Transform) || p == of_other(.Filter)
+	if is_list || p == of_other(.Translate) || p == of_other(.Rotate) || p == of_other(.Scale) {
+		if under == "none" {
+			return value
+		}
+		if value == "none" {
+			return under
+		}
+	}
+	used, cut := c.used, c.cut
+	defer c.used, c.cut = used, cut
+	w := Writer{into = into}
+	if !is_list || how == .Accumulate {
+		a, b := keep(c, under), keep(c, value)
+		limits := limits_of(p)
+		limits.above_zero, limits.whole = false, false // only what comes out in the end has those
+		if p == of_other(.Scale) && how == .Add {
+			return written(&w) if !c.cut && scales_multiply(c, &w, a, b) else value
+		}
+		if !c.cut && texts_mix(c, &w, a, b, SUM, limits) && !w.full {
+			return written(&w)
+		}
+		w.count = 0
+	}
+	if !is_list {
+		return value
+	}
+	write(&w, under)
+	write(&w, " ")
+	write(&w, value)
+	return written(&w) if !w.full else value
+}
+
+// https://drafts.csswg.org/css-transforms-2/#individual-transforms
+@(private = "file")
+scales_multiply :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span) -> bool {
+	all: [2][3]f64
+	most := 0
+	for one, i in ([2]Span{a, b}) {
+		r := Reader{c, int(one.at), int(one.at + one.count)}
+		count := 0
+		for t := next_solid(&r); t.kind != .End; t = next_solid(&r) {
+			if count == 3 || t.kind != .Number && t.kind != .Percent {
+				return false
+			}
+			all[i][count] = f64(t.number) / (100 if t.kind == .Percent else 1)
+			count += 1
+		}
+		if count == 0 {
+			return false
+		}
+		all[i][1] = all[i][1] if count > 1 else all[i][0]
+		all[i][2] = all[i][2] if count > 2 else 1
+		most = max(most, count)
+	}
+	for i in 0 ..< max(most, 2) {
+		write(w, " " if i > 0 else "")
+		write_number(w, all[0][i] * all[1][i])
+	}
+	return !w.full
 }
 
 // Whether a matrix3d() in a list has no inverse. There is no way from or to such a one.
@@ -506,8 +630,14 @@ still_put :: proc "contextless" (c: ^Sheets, list: Span, is_scale: bool) -> bool
 				keep(c, " rgba(0, 0, 0, 0)")
 				continue
 			}
-			if html.same(name, "matrix3d") || html.same(name, "perspective") || html.same(name, "rotate3d") {
+			if html.same(name, "matrix3d") || html.same(name, "rotate3d") {
 				return false
+			}
+			if html.same(name, "perspective") {
+				block_skip(&r)
+				keep(c, "perspective(none)" if is_first else " perspective(none)")
+				is_first = false
+				continue
 			}
 			is_matrix, number = html.same(name, "matrix"), 0
 			rest = 0

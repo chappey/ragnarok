@@ -469,7 +469,7 @@ start_add :: proc "contextless" (c: ^Sheets, new: Start, rule: ^Transition_Rule,
 }
 
 // One of a list of timing functions
-@(private = "file")
+@(private)
 easing_text :: proc "contextless" (c: ^Sheets, list: Span, index: int) -> Span {
 	r := Reader{c, int(list.at), int(list.at + list.count)}
 	for i := 0;; i += 1 {

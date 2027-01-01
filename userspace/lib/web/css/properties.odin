@@ -40,6 +40,7 @@ KNOWN := [?]Known {
 	{"-webkit-animation-iteration-count", Property(P_OTHERS + int(Others.Animation_Count)), .None},
 	{"-webkit-animation-name", Property(P_OTHERS + int(Others.Animation_Name)), .None},
 	{"-webkit-animation-play-state", Property(P_OTHERS + int(Others.Animation_Play)), .None},
+	{"-webkit-animation-timing-function", Property(P_OTHERS + int(Others.Animation_Timing)), .None},
 	{"-webkit-backface-visibility", Property(P_WORDS + int(Words.Backface_Visibility)), .None},
 	{"-webkit-background-clip", Property(P_OTHERS + int(Others.Background_Clip)), .None},
 	{"-webkit-box-orient", Property(P_WORDS + int(Words.Box_Orient)), .None},
@@ -64,6 +65,7 @@ KNOWN := [?]Known {
 	{"all", 0, .All},
 	{"anchor-name", Property(P_OTHERS + int(Others.Anchor_Name)), .None},
 	{"animation", 0, .Animation},
+	{"animation-composition", Property(P_OTHERS + int(Others.Animation_Compose)), .None},
 	{"animation-delay", Property(P_OTHERS + int(Others.Animation_Delay)), .None},
 	{"animation-direction", Property(P_OTHERS + int(Others.Animation_Direction)), .None},
 	{"animation-duration", Property(P_OTHERS + int(Others.Animation_Duration)), .None},
@@ -71,6 +73,7 @@ KNOWN := [?]Known {
 	{"animation-iteration-count", Property(P_OTHERS + int(Others.Animation_Count)), .None},
 	{"animation-name", Property(P_OTHERS + int(Others.Animation_Name)), .None},
 	{"animation-play-state", Property(P_OTHERS + int(Others.Animation_Play)), .None},
+	{"animation-timing-function", Property(P_OTHERS + int(Others.Animation_Timing)), .None},
 	{"aspect-ratio", Property(P_OTHERS + int(Others.Aspect_Ratio)), .None},
 	{"backface-visibility", Property(P_WORDS + int(Words.Backface_Visibility)), .None},
 	{"background", 0, .Background},
@@ -251,6 +254,7 @@ KNOWN := [?]Known {
 	{"inset-inline", 0, .Inset_Inline},
 	{"inset-inline-end", Property(Lengths.Right), .None},
 	{"inset-inline-start", Property(Lengths.Left), .None},
+	{"interpolate-size", Property(P_WORDS + int(Words.Interpolate_Size)), .None},
 	{"justify-content", Property(P_WORDS + int(Words.Justify_Content)), .None},
 	{"justify-items", Property(P_WORDS + int(Words.Justify_Items)), .None},
 	{"justify-self", Property(P_WORDS + int(Words.Justify_Self)), .None},
@@ -558,6 +562,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Font_Kerning: return w == .Auto || w == .None // `normal` would want it to be done
 	case .Synthesis_Weight, .Synthesis_Caps, .Synthesis_Position: return w == .Auto || w == .None
 	case .Synthesis_Style: return w == .Auto || w == .None || w == .Oblique_Only
+	case .Interpolate_Size: return w == .Numeric_Only || w == .Allow_Keywords
 	case .Transform_Style: return w == .Flat || w == .Preserve_3d
 	case .Backface_Visibility: return w == .Visible || w == .Hidden
 	case .Transform_Box: return w == .Content_Box || w == .Border_Box || w == .Fill_Box || w == .Stroke_Box || w == .View_Box

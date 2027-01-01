@@ -12,7 +12,7 @@ Animations that a script makes. https://www.w3.org/TR/web-animations-1/
 
 Nothing of these moves, as with those of a sheet (lib:web/css, animate.odin): an element has at once what it has once the animation
 is over, if that keeps it, and else what it has without one. The time still goes on, so that whoever waits for the end is
-told when it is there. One that is paused shows the nearer end.
+told when it is there. One that is paused shows what is there between its two keyframes, or the nearer end if it has more of them.
 */
 
 ANIMATIONS_MOST :: 256 // our choice: that run or that are seen. Of more, the elements look as they do without
@@ -26,9 +26,18 @@ A_EFFECT, A_ID, A_RATE, A_START, A_HOLD, A_READY, A_FINISHED, A_TOLD, A_TURN, A_
 @(private)
 A_PROPERTY, A_ELEMENT, A_PSEUDO, A_FROM, A_TO, A_VALUE, A_ADJUSTED, A_FACTOR, A_SERIAL, A_PHASE, A_FRAMES, A_TRACKED, A_LOST, A_NAME :: 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
 
+// How far an Animation is between both ends of its effect, or undefined if it shows one of them as it is, which is A_SHOWN then
+@(private)
+A_PART :: 25
+
 // The slots of a KeyframeEffect. FIRST and LAST are the declarations of both ends as bytes, or undefined.
 @(private)
 F_TARGET, F_PSEUDO, F_FRAMES, F_FIRST, F_LAST, F_COMPOSITE, F_OWNER, F_DELAY, F_END_DELAY, F_DURATION, F_FROM, F_COUNT, F_DIRECTION, F_FILL, F_EASING :: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
+
+// What else is known of its keyframes: whether there are others than those at both ends, the easing of the first one, and how each of
+// the two is put on top of what is there, as in COMPOSITE_NAMES, or -1 for as F_COMPOSITE says
+@(private)
+F_HAS_MORE, F_FIRST_EASING, F_FIRST_COMPOSITE, F_LAST_COMPOSITE :: 15, 16, 17, 18
 
 @(private)
 Direction :: enum i32 {Normal, Reverse, Alternate, Alternate_Reverse}
@@ -408,7 +417,46 @@ frames_set :: proc "contextless" (d: ^Dom, h: ^js.Host, v: Value) -> bool {
 	first := js.keep(&d.vm, frame_text(d, frames, 0) or_return)
 	last := js.keep(&d.vm, frame_text(d, frames, 1) or_return)
 	slot(h, F_FRAMES)^, slot(h, F_FIRST)^, slot(h, F_LAST)^ = js.object_value(frames), first, last
+	return ends_note(d, h, frames)
+}
+
+// Fills the slots from F_HAS_MORE on.
+@(private = "file")
+ends_note :: proc "contextless" (d: ^Dom, h: ^js.Host, frames: ^js.Array) -> bool {
+	vm := &d.vm
+	slot(h, F_HAS_MORE)^, slot(h, F_FIRST_EASING)^ = js.FALSE, js.UNDEFINED
+	slot(h, F_FIRST_COMPOSITE)^, slot(h, F_LAST_COMPOSITE)^ = js.int_value(-1), js.int_value(-1)
+	at_key := js.keep(vm, js.key_of(vm, "computedOffset") or_return)
+	easing_key := js.keep(vm, js.key_of(vm, "easing") or_return)
+	composite_key := js.keep(vm, js.key_of(vm, "composite") or_return)
+	for one in frames.items[:frames.count] { // all of these are ours, so no script runs
+		at := js.as_number(js.get(vm, one, at_key) or_return)
+		if at != 0 && at != 1 {
+			slot(h, F_HAS_MORE)^ = js.TRUE
+			continue
+		}
+		if at == 0 {
+			slot(h, F_FIRST_EASING)^ = js.get(vm, one, easing_key) or_return
+		}
+		said := js.get(vm, one, composite_key) or_return
+		number := -1
+		if js.is_string(said) {
+			buffer: [256]u8
+			text, _ := name_take(js.as_string(said), &buffer, false)
+			for name, i in COMPOSITE_NAMES {
+				number = i if name == text else number
+			}
+		}
+		slot(h, F_FIRST_COMPOSITE if at == 0 else F_LAST_COMPOSITE)^ = js.int_value(i32(number))
+	}
 	return true
+}
+
+// How the first or the last keyframe is put on top of what is there
+@(private = "file")
+compose_of :: proc "contextless" (f: ^js.Host, at: int) -> css.Compose {
+	own := int_of(f, at)
+	return css.Compose(own if own >= 0 else int_of(f, F_COMPOSITE))
 }
 
 @(private = "file")
@@ -417,7 +465,8 @@ effect_make :: proc "contextless" (d: ^Dom, proto: ^js.Object, target, frames, o
 	zero := js.int_value(0)
 	h = record_on(d, proto, .Motion_Effect, &RECORD_CLASS,
 		target, js.NULL, js.NULL, js.UNDEFINED, js.UNDEFINED, zero, js.NULL,
-		zero, zero, js.int_value(-1), zero, js.int_value(1), zero, zero, text_value(vm, "linear") or_return) or_return
+		zero, zero, js.int_value(-1), zero, js.int_value(1), zero, zero, text_value(vm, "linear") or_return,
+		js.FALSE, js.UNDEFINED, js.int_value(-1), js.int_value(-1)) or_return
 	js.keep(vm, js.object_value(h))
 	timing_take(vm, h, options) or_return
 	if js.is_object(options) {
@@ -516,22 +565,39 @@ progress_at :: proc "contextless" (f: ^js.Host, time: f64, backwards: bool) -> (
 
 // That progress by its easing. https://www.w3.org/TR/web-animations-1/#calculating-the-transformed-progress
 @(private)
-eased_of :: proc "contextless" (d: ^Dom, f: ^js.Host, progress, time: f64) -> f64 {
+eased_of :: proc "contextless" (d: ^Dom, f: ^js.Host, progress, round, time: f64) -> f64 {
 	easing, _ := js.string_utf8(&d.vm, js.as_string(slot(f, F_EASING)^))
-	return css.eased(&d.view.c, easing, progress, before = time < f64_of(f, F_DELAY))
+	return css.eased(&d.view.c, easing, progress, before = is_before(f, round, time))
 }
 
-// The declarations that are seen because of it, as bytes, or undefined
+// Whether a step that is just there is still to come: before it all begins, or behind its end if it runs backwards.
+// https://www.w3.org/TR/web-animations-1/#calculating-the-transformed-progress
 @(private = "file")
-seen_of :: proc "contextless" (d: ^Dom, h: ^js.Host) -> Value {
+is_before :: proc "contextless" (f: ^js.Host, round, time: f64) -> bool {
+	is_odd := math.mod(round, 2) != 0
+	is_back := false
+	switch Direction(int_of(f, F_DIRECTION)) {
+	case .Normal:
+	case .Reverse:           is_back = true
+	case .Alternate:         is_back = is_odd
+	case .Alternate_Reverse: is_back = !is_odd
+	}
+	delay := f64_of(f, F_DELAY)
+	return time > delay + active_of(f) if is_back else time < delay
+}
+
+// The declarations that are seen because of it, as bytes, or undefined, and how far it is between both ends: see A_PART
+@(private = "file")
+seen_of :: proc "contextless" (d: ^Dom, h: ^js.Host) -> (seen, part: Value) {
+	seen, part = js.UNDEFINED, js.UNDEFINED
 	f := effect_of(h)
-	if f == nil || slot(f, F_TARGET)^ == js.NULL || slot(f, F_PSEUDO)^ != js.NULL || int_of(f, F_COMPOSITE) != 0 {
-		return js.UNDEFINED
+	if f == nil || slot(f, F_TARGET)^ == js.NULL || slot(f, F_PSEUDO)^ != js.NULL || slot(f, F_FIRST)^ == js.UNDEFINED && slot(f, F_LAST)^ == js.UNDEFINED {
+		return
 	}
 	rate := f64_of(h, A_RATE)
 	time, _ := time_of(d, h)
 	switch play_state(d, h) {
-	case .Idle: return js.UNDEFINED
+	case .Idle: return
 	case .Paused:
 	case .Finished:
 	case .Running:
@@ -540,36 +606,54 @@ seen_of :: proc "contextless" (d: ^Dom, h: ^js.Host) -> Value {
 		}
 		time = end_of(h) if rate >= 0 else 0
 		if time - time != 0 { // it never ends
-			return js.UNDEFINED
+			return
 		}
 	}
-	progress, _, has := progress_at(f, time, rate < 0)
+	progress, round, has := progress_at(f, time, rate < 0)
 	if !has {
-		return js.UNDEFINED
+		return
 	}
-	return slot(f, F_LAST if progress >= 0.5 else F_FIRST)^
+	is_plain := compose_of(f, F_FIRST_COMPOSITE) == .Replace && compose_of(f, F_LAST_COMPOSITE) == .Replace
+	if slot(f, F_HAS_MORE)^ == js.TRUE {
+		return slot(f, F_LAST if progress >= 0.5 else F_FIRST)^ if is_plain else js.UNDEFINED, js.UNDEFINED
+	}
+	at := eased_of(d, f, progress, round, time)
+	if js.is_string(slot(f, F_FIRST_EASING)^) {
+		easing, _ := js.string_utf8(&d.vm, js.as_string(slot(f, F_FIRST_EASING)^))
+		at = css.eased(&d.view.c, easing, at, before = is_before(f, round, time))
+	}
+	if !is_plain || at != 0 && at != 1 {
+		part = js.number_value(at)
+	}
+	return slot(f, F_LAST if at >= 0.5 else F_FIRST)^, part
 }
 
 // For lib:web/css, which asks for all of them in their order: later ones win.
 @(private)
-animated :: proc "contextless" (user_ptr: rawptr, id: Id, index: int) -> (text: string) {
+animated :: proc "contextless" (user_ptr: rawptr, id: Id, index: int) -> (one: css.Animated) {
 	d := (^Dom)(user_ptr)
 	if d.animations == nil || d.wrappers[id] == nil {
-		return ""
+		return
 	}
 	wrapper, left := js.object_value(d.wrappers[id]), index
 	for v in d.animations.items[:d.animations.count] {
 		h, _ := js.as_host(v)
-		if slot(h, A_SHOWN)^ == js.UNDEFINED || slot(effect_of(h), F_TARGET)^ != wrapper {
+		is_between := slot(h, A_PART)^ != js.UNDEFINED
+		if !is_between && slot(h, A_SHOWN)^ == js.UNDEFINED || slot(effect_of(h), F_TARGET)^ != wrapper {
 			continue
 		}
 		if left == 0 {
-			bytes, _ := js.vm_bytes(slot(h, A_SHOWN)^)
-			return string(bytes)
+			one = {is_there = true, is_between = is_between, text = bytes_in(h, A_SHOWN)}
+			if f := effect_of(h); is_between {
+				one.ends = {bytes_in(f, F_FIRST), bytes_in(f, F_LAST)}
+				one.compose = {compose_of(f, F_FIRST_COMPOSITE), compose_of(f, F_LAST_COMPOSITE)}
+				one.part = f64_of(h, A_PART)
+			}
+			return
 		}
 		left -= 1
 	}
-	return ""
+	return
 }
 
 @(private = "file")
@@ -644,12 +728,12 @@ animation_update :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 			_ = later_by(d, wait, animation_run, js.object_value(h), js.int_value(i32(turn))) or_return
 		}
 	}
-	seen := seen_of(d, h)
-	before := slot(h, A_SHOWN)^
-	is_wanted := has && effect_of(h) != nil && (state != .Finished || seen != js.UNDEFINED)
-	slot(h, A_SHOWN)^ = seen
+	seen, part := seen_of(d, h)
+	before, part_before := slot(h, A_SHOWN)^, slot(h, A_PART)^
+	is_wanted := has && effect_of(h) != nil && (state != .Finished || seen != js.UNDEFINED || part != js.UNDEFINED)
+	slot(h, A_SHOWN)^, slot(h, A_PART)^ = seen, part
 	animation_listed(d, h, is_wanted) or_return
-	if seen != before {
+	if seen != before || part != part_before {
 		looks_again(d, effect_of(h))
 	}
 	return !is_transition(h) || transition_update(d, h)
@@ -716,15 +800,15 @@ animation_make :: proc "contextless" (d: ^Dom, proto: ^js.Object, effect, id: Va
 	js.keep(vm, js.object_value(finished))
 	h = record_on(d, proto, .Motion, &RECORD_CLASS, effect, id, js.int_value(1), js.NULL, js.NULL,
 		js.object_value(ready), js.object_value(finished), js.FALSE, js.int_value(0), js.UNDEFINED, js.FALSE,
-		js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.FALSE, js.FALSE, js.UNDEFINED) or_return
+		js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.FALSE, js.FALSE, js.UNDEFINED, js.UNDEFINED) or_return
 	js.keep(vm, js.object_value(h))
 	js.promise_resolve(vm, ready, js.object_value(h)) or_return
 	if f, is_effect := host_in(effect, .Motion_Effect); is_effect {
 		if old, had := host_in(slot(f, F_OWNER)^, .Motion); had { // it can only be in one
-			seen := slot(old, A_SHOWN)^
-			slot(old, A_EFFECT)^, slot(old, A_SHOWN)^ = js.NULL, js.UNDEFINED
+			was_seen := slot(old, A_SHOWN)^ != js.UNDEFINED || slot(old, A_PART)^ != js.UNDEFINED
+			slot(old, A_EFFECT)^, slot(old, A_SHOWN)^, slot(old, A_PART)^ = js.NULL, js.UNDEFINED, js.UNDEFINED
 			animation_update(d, old) or_return
-			if seen != js.UNDEFINED {
+			if was_seen {
 				looks_again(d, f)
 			}
 		}
@@ -770,7 +854,7 @@ effect_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	need(vm, args, 1) or_return
 	proto := proto_for_new(vm) or_return
 	if from, is_effect := host_in(args[0], .Motion_Effect); is_effect && len(args) == 1 {
-		h := record_on(d, proto, .Motion_Effect, &RECORD_CLASS, ..(^js.Array)(from.user_data).items[:F_EASING + 1]) or_return
+		h := record_on(d, proto, .Motion_Effect, &RECORD_CLASS, ..(^js.Array)(from.user_data).items[:F_LAST_COMPOSITE + 1]) or_return
 		slot(h, F_OWNER)^ = js.NULL
 		return js.object_value(h), true
 	}
@@ -1020,17 +1104,17 @@ animation_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		}
 		if old := effect_of(h); old != nil {
 			slot(old, F_OWNER)^ = js.NULL
-			seen := slot(h, A_SHOWN)^
-			slot(h, A_EFFECT)^, slot(h, A_SHOWN)^ = js.NULL, js.UNDEFINED
-			if seen != js.UNDEFINED {
+			was_seen := slot(h, A_SHOWN)^ != js.UNDEFINED || slot(h, A_PART)^ != js.UNDEFINED
+			slot(h, A_EFFECT)^, slot(h, A_SHOWN)^, slot(h, A_PART)^ = js.NULL, js.UNDEFINED, js.UNDEFINED
+			if was_seen {
 				looks_again(d, old)
 			}
 		}
 		if is_effect {
 			if other, had := host_in(slot(f, F_OWNER)^, .Motion); had {
-				seen := slot(other, A_SHOWN)^
-				slot(other, A_EFFECT)^, slot(other, A_SHOWN)^ = js.NULL, js.UNDEFINED
-				if seen != js.UNDEFINED {
+				was_seen := slot(other, A_SHOWN)^ != js.UNDEFINED || slot(other, A_PART)^ != js.UNDEFINED
+				slot(other, A_EFFECT)^, slot(other, A_SHOWN)^, slot(other, A_PART)^ = js.NULL, js.UNDEFINED, js.UNDEFINED
+				if was_seen {
 					looks_again(d, f)
 				}
 				animation_update(d, other) or_return
@@ -1080,7 +1164,7 @@ effect_get_computed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 		if at, is_set := time_of(d, h); is_set {
 			time = js.number_value(at)
 			if how_far, which, is_there := progress_at(f, at, f64_of(h, A_RATE) < 0); is_there {
-				progress, round = js.number_value(eased_of(d, f, how_far, at)), js.number_value(which)
+				progress, round = js.number_value(eased_of(d, f, how_far, which, at)), js.number_value(which)
 			}
 		}
 	}
@@ -1145,8 +1229,8 @@ effect_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	d, f := this_record(vm, this, .Motion_Effect) or_return
 	v := js.arg(args, 0)
 	h, has := host_in(slot(f, F_OWNER)^, .Motion)
-	if has && slot(h, A_SHOWN)^ != js.UNDEFINED { // the element that it was for
-		slot(h, A_SHOWN)^ = js.UNDEFINED
+	if has && (slot(h, A_SHOWN)^ != js.UNDEFINED || slot(h, A_PART)^ != js.UNDEFINED) { // the element that it was for
+		slot(h, A_SHOWN)^, slot(h, A_PART)^ = js.UNDEFINED, js.UNDEFINED
 		looks_again(d, f)
 	}
 	switch at {

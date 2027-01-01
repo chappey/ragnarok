@@ -68,10 +68,12 @@ matrix_turn :: proc "contextless" (axis: [3]f32, angle: f32) -> Matrix {
 	a := axis / size
 	s, c := math.sincos(angle)
 	d := 1 - c
+	q := a * a
+	q += (1 - q) * c // just 1 along the axis, so that a turn in the plane stays in it: see is_plane
 	return {
-		a.x * a.x * d + c, a.x * a.y * d + a.z * s, a.x * a.z * d - a.y * s, 0,
-		a.x * a.y * d - a.z * s, a.y * a.y * d + c, a.y * a.z * d + a.x * s, 0,
-		a.x * a.z * d + a.y * s, a.y * a.z * d - a.x * s, a.z * a.z * d + c, 0,
+		q.x, a.x * a.y * d + a.z * s, a.x * a.z * d - a.y * s, 0,
+		a.x * a.y * d - a.z * s, q.y, a.y * a.z * d + a.x * s, 0,
+		a.x * a.z * d + a.y * s, a.y * a.z * d - a.x * s, q.z, 0,
 		0, 0, 0, 1,
 	}
 }
@@ -544,7 +546,12 @@ list_apply :: proc "contextless" (c: ^Sheets, list: Span, sizes: ^Sizes, w, h: f
 				if count == len(n) {
 					return false
 				}
-				n[count] = argument_read(c, from, int(one.at), sizes) or_return
+				ahead := Reader{c, from, int(one.at)}
+				if word := next_solid(&ahead); word.kind == .Ident && html.same(text_of(c, word.text), "none") && html.same(text_of(c, t.text), "perspective") && next_solid(&ahead).kind == .End {
+					n[count] = {value = f32(math.INF), is_length = true} // https://www.w3.org/TR/css-transforms-2/#funcdef-perspective
+				} else {
+					n[count] = argument_read(c, from, int(one.at), sizes) or_return
+				}
 				count += 1
 				from = r.at
 			}

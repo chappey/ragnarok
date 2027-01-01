@@ -19,7 +19,7 @@ CONSTANT := [?][2]string {
 	{"will-change", "auto"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
 	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"},
-	{"animation-timing-function", "ease"}, {"font-stretch", "100%"}, {"color-scheme", "normal"},
+	{"font-stretch", "100%"}, {"color-scheme", "normal"},
 	{"overflow-anchor", "auto"},
 }
 
@@ -584,6 +584,8 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Animation_Duration, .Animation_Delay: put(t, "0s")
 	case .Animation_Count:     put(t, "1")
 	case .Animation_Direction: put(t, "normal")
+	case .Animation_Timing:    put(t, "ease")
+	case .Animation_Compose:   put(t, "replace")
 	case .Animation_Play:      put(t, "running")
 	case .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior:
 		t.count += len(transition_text(c, s, at - P_OTHERS - int(Others.Transition_Property), t.into[t.count:]))
@@ -785,6 +787,10 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 			for &d, i in both {
 				write(&w, " " if i > 0 else "")
 				length(&w, length_make(c, &d, &sizes), zoom)
+			}
+			if o == .Transform_Origin { // always all three, so that there is a way between any two
+				write(&w, " ")
+				pixels(&w, origin_of(c, s, 0, 0).z / zoom)
 			}
 			return written(&w)
 		case .Background_Image: // nothing is between two pictures, so they stay as they are written

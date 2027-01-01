@@ -3,7 +3,7 @@ package css
 // All words that a property here can have as its value, in the order of their bytes.
 Word :: enum u8 {
 	None_Such,
-	Webkit_Box, Webkit_Fill_Available, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Alternate, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
+	Webkit_Box, Webkit_Fill_Available, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Allow_Keywords, Alternate, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
 	Break_All, Break_Spaces, Break_Word, Capitalize, Center, Circle, Clip, Clone, Close_Quote, Collapse, Column,
 	Column_Dense, Column_Fill_Reverse, Column_Both_Reverse, Column_Track_Reverse, Column_Over_Row, Column_Reverse, Contain, Content, Content_Box, Contents, Cover, Currentcolor, Dashed, Decimal,
 	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, Ellipsis, Embed, End, Fill_Box, Fit_Content,
@@ -11,7 +11,7 @@ Word :: enum u8 {
 	Georgian, Grid, Grid_Lanes, Groove, Hidden, Horizontal, Horizontal_Tb, Infinite, Inherit, Initial, Inline, Inline_Axis, Inline_Block, Inline_Flex, Inline_Grid, Inline_Grid_Lanes, Inline_Table,
 	Inset, Inside, Inter_Character, Intersection, Invert, Isolate, Isolate_Override, Italic, Justify, Keep_All, Large, Larger, Last, Layout, Left, Lighter, Line_Through, List_Item, Local, Loose,
 	Lower_Alpha, Lower_Greek, Lower_Latin, Lower_Roman, Lowercase, Ltr, Max_Content, Medium, Middle, Min_Content,
-	No_Close_Quote, No_Open_Quote, No_Repeat, None, Normal, Nowrap, Oblique, Oblique_Only, Open_Quote, Outset, Outside, Over, Overlap_Join, Overline,
+	No_Close_Quote, No_Open_Quote, No_Repeat, None, Normal, Nowrap, Numeric_Only, Oblique, Oblique_Only, Open_Quote, Outset, Outside, Over, Overlap_Join, Overline,
 	Padding_Box, Page, Petite_Caps, Plaintext, Pre, Pre_Line, Pre_Wrap, Preserve_3d, Recto, Region, Relative, Repeat, Repeat_X, Repeat_Y, Revert, Revert_Layer, Ridge, Right, Round, Row,
 	Row_Fill_Reverse, Row_Both_Reverse, Row_Track_Reverse, Row_Over_Column, Row_Reverse, Rtl, Safe, Safe_Center, Safe_End, Safe_Flex_Start, Scroll, Self_End, Self_Start, Separate, Sideways_Lr, Sideways_Rl, Slice, Small, Small_Caps, Smaller, Solid, Space,
 	Space_Around, Space_Between, Space_Evenly, Spaces, Square, Start, Static, Sticky, Stretch, Strict, Stroke_Box, Sub, Super, Table,
@@ -53,7 +53,7 @@ word_names := [Word]string {
 	.Lower_Roman = "lower-roman", .Lowercase = "lowercase", .Ltr = "ltr", .Max_Content = "max-content",
 	.Medium = "medium", .Middle = "middle", .Min_Content = "min-content", .No_Close_Quote = "no-close-quote",
 	.No_Open_Quote = "no-open-quote", .No_Repeat = "no-repeat", .None = "none", .Normal = "normal",
-	.Nowrap = "nowrap", .Oblique = "oblique", .Open_Quote = "open-quote", .Outset = "outset", .Outside = "outside",
+	.Allow_Keywords = "allow-keywords", .Nowrap = "nowrap", .Numeric_Only = "numeric-only", .Oblique = "oblique", .Open_Quote = "open-quote", .Outset = "outset", .Outside = "outside",
 	.Overlap_Join = "overlap-join", .Overline = "overline", .Padding_Box = "padding-box", .Plaintext = "plaintext", .Pre = "pre", .Pre_Line = "pre-line", .Pre_Wrap = "pre-wrap", .Preserve_3d = "preserve-3d", .Relative = "relative",
 	.Repeat = "repeat", .Repeat_X = "repeat-x", .Repeat_Y = "repeat-y", .Revert = "revert",
 	.Revert_Layer = "revert-layer", .Ridge = "ridge", .Right = "right", .Round = "round", .Row = "row",

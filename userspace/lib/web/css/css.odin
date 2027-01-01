@@ -107,9 +107,10 @@ Words :: enum u8 {
 	Font_Kerning, // letters are never moved towards each other here
 	Synthesis_Weight, Synthesis_Style, Synthesis_Caps, Synthesis_Position, // none if a look that the font lacks is not made up
 	Transform_Style, Backface_Visibility, Transform_Box, // see move.odin
+	Interpolate_Size, // see between.odin
 }
 WORDS_INHERITED :: bit_set[Words; u128] {
-	.Font_Caps, .Ruby_Position, .Ruby_Align, .Ruby_Overhang, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
+	.Interpolate_Size, .Font_Caps, .Ruby_Position, .Ruby_Align, .Ruby_Overhang, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .Hanging_Punctuation, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
 }
@@ -130,7 +131,7 @@ Others :: enum u8 {
 	Container_Type, Container_Name, Aspect_Ratio, Counter_Reset, Counter_Increment, Counter_Set,
 	Outline_Style, Outline_Width, Outline_Offset, Outline_Color, // the style is worked out first
 	Quotes,
-	Animation_Name, Animation_Duration, Animation_Delay, Animation_Count, Animation_Direction, Animation_Fill, Animation_Play, // see animate.odin
+	Animation_Name, Animation_Duration, Animation_Delay, Animation_Count, Animation_Direction, Animation_Fill, Animation_Timing, Animation_Compose, Animation_Play, // see animate.odin
 	Max_Lines, Block_Ellipsis, Continue,
 	Text_Shadow,
 	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
@@ -462,7 +463,7 @@ Sheets :: struct {
 	has_state:    proc "contextless" (user_ptr: rawptr, id: Id, name: string) -> bool, // one that a script gave its element
 	letters:      Letters, // nil: a letter is half as high and as wide as its font is large
 	user_ptr:     rawptr,
-	animated:     proc "contextless" (user_ptr: rawptr, id: Id, index: int) -> string, // declarations from the animations that a script made for an element, each in its turn, and "" after the last
+	animated:     proc "contextless" (user_ptr: rawptr, id: Id, index: int) -> Animated, // the animations that a script made for an element, each in its turn, and none after the last
 	animated_user_ptr: rawptr,
 	root_font:    Root_Font,
 	transitions:  []Transitions, // from 1 on. This and the next two are empty if nothing is to move, see transition.odin
@@ -488,6 +489,9 @@ Sheets :: struct {
 	winners:      [PROPERTIES]^Decl,
 	winner_steps: [PROPERTIES]u32, // when each was put there
 	winner_step:  u32,
+	betweens:     [BETWEENS_MOST]Between, // for the style that is made now, see between.odin
+	between_count: int,
+	moving_from, moving_to: int, // the declarations that moves_take has made for it
 	flowing:      [PROPERTIES]^Decl, // the winners with Decl.flows, until flows_settle
 	flowing_steps: [PROPERTIES]u32,
 	has_flowing:  bool,
