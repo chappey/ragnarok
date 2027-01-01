@@ -547,6 +547,9 @@ set_from :: proc "contextless" (vm: ^VM, begin: ^Object, this, key, value: Value
 			if taken {
 				return true, true
 			}
+			if class := (^Host)(o).class; class != nil && class.is_fixed && is_int(key) && as_int(key) >= 0 {
+				return refuse(vm, strict, "Cannot assign to read only property '%s' of object", key_text(key, buffer[:]))
+			}
 		}
 		if from.kind == .View {
 			if index, is_number := view_key(vm, key); is_number {
@@ -731,6 +734,9 @@ define_own :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags:
 		taken := host_put(vm, o, key, value) or_return
 		if taken {
 			return true, true
+		}
+		if class := (^Host)(o).class; class != nil && class.is_fixed && is_int(key) && as_int(key) >= 0 {
+			return refuse(vm, strict, "Cannot define property: %s", key_text(key, buffer[:]))
 		}
 	}
 	if o.kind == .View {

@@ -261,7 +261,7 @@ ask :: proc "contextless" (c: ^Connection) {
 	source, has_source := url.parse(came_from)
 	g_field_count = 0
 	field_add("User-Agent: ", AGENT)
-	field_add("Accept: ", "text/html,application/xhtml+xml,application/atom+xml,application/rss+xml,*/*;q=0.8" if !r.part || r.framed else "text/css,*/*;q=0.1" if r.type == .Css else "*/*" if r.type == .Script else "font/woff2,font/ttf,*/*;q=0.1" if r.type == .Font else "image/webp,image/svg+xml,image/png,image/jpeg,image/gif,*/*;q=0.1")
+	field_add("Accept: ", "text/html,application/xhtml+xml,application/atom+xml,application/rss+xml,*/*;q=0.8" if !r.part || r.framed else "text/css,*/*;q=0.1" if r.type == .Css else "*/*" if r.type == .Script || r.type == .Text else "font/woff2,font/ttf,*/*;q=0.1" if r.type == .Font else "image/webp,image/svg+xml,image/png,image/jpeg,image/gif,*/*;q=0.1")
 	field_add("Accept-Language: en-US,en;q=0.9") // as `navigator.languages` has it
 	if c.from.secure {
 		fetch_told(c, r, page, source, has_source)
@@ -319,7 +319,7 @@ fetch_told :: proc "contextless" (c: ^Connection, r: ^Resource, page, source: ur
 	}
 	field_add("Sec-Fetch-Site: ", site)
 	field_add("Sec-Fetch-Mode: ", "navigate" if !r.part || r.framed else "same-origin" if r.worker else "cors" if r.mode != .Plain || r.type == .Font else "no-cors")
-	field_add("Sec-Fetch-Dest: ", "document" if !r.part else "iframe" if r.framed else "worker" if r.worker else "style" if r.type == .Css else "script" if r.type == .Script else "font" if r.type == .Font else "image")
+	field_add("Sec-Fetch-Dest: ", "document" if !r.part else "iframe" if r.framed else "worker" if r.worker else "style" if r.type == .Css else "script" if r.type == .Script else "track" if r.type == .Text else "font" if r.type == .Font else "image")
 }
 
 // Whether the page on show came from home. One from the internet must not reach what is there through its parts, and
@@ -429,7 +429,7 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 		next.count = len(text)
 		c.moves += 1
 		to, good := url.parse(text)
-		if !fits || !good || !is_web(text) || c.moves > MOVES_MOST || r.part && c.from.secure && !to.secure || r.framed && !url.same_origin(page, to) || r.part && (r.type == .Script || r.framed) && !scripts_may_move(c.key, text) {
+		if !fits || !good || !is_web(text) || c.moves > MOVES_MOST || r.part && c.from.secure && !to.secure || r.framed && !url.same_origin(page, to) || r.part && (r.type == .Script || r.type == .Text || r.framed) && !scripts_may_move(c.key, text) {
 			failed(c, "The page keeps moving" if c.moves > MOVES_MOST else "The page moved to where we cannot go")
 			return true
 		}

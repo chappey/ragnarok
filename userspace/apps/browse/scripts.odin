@@ -55,7 +55,7 @@ Turn :: enum u8 {
 	Soon, // whenever it is there
 }
 
-// A script that has to be fetched, or the page for a frame
+// A script that has to be fetched, or the page for a frame, or the cues of a <track>
 @(private = "file")
 Run :: struct {
 	node:      html.Ref,
@@ -63,6 +63,7 @@ Run :: struct {
 	turn:      Turn,
 	by_parser: bool,
 	framed:    bool, // `node` is the <iframe>
+	tracked:   bool, // or the <track>
 	module:    enum u8 {No, New, Begun}, // a module, for which lib:web/dom knows what it waits for: `root`
 	root:      int,
 	serial:    u32,
@@ -186,6 +187,9 @@ scripts_start :: proc "contextless" () {
 		picture = proc "contextless" (_: rawptr, img: html.Ref, asks: bool) -> dom.Picture {return picture_state(img, asks)},
 		picture_pixels = proc "contextless" (_: rawptr, img: html.Ref) -> (draw.Surface, bool) {return picture_pixels(img)},
 		allows = proc "contextless" (_: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool {
+			if kind == .Media { // a <track> that its own address has
+				return policy_allows({kind = kind, address = text}, node)
+			}
 			if kind == .Address { // a script that its own address has. Who put it there is not known, so it counts as in the page.
 				return policy_allows({kind = kind, address = text, by_parser = true}, node)
 			}
@@ -631,7 +635,7 @@ work_one :: proc "contextless" (now: u64) -> bool {
 			return true
 		}
 	}
-	if s.is_read && !s.is_loaded && run_next(.Soon) == nil && !sheets_waiting() {
+	if s.is_read && !s.is_loaded && !runs_wait() && !sheets_waiting() {
 		if s.load_us == 0 {
 			s.load_us = now + LOAD_US
 		}
@@ -661,10 +665,10 @@ work_one :: proc "contextless" (now: u64) -> bool {
 run_add :: proc "contextless" (script: html.Ref, turn: Turn, by_parser: bool) {
 	d := &g_page.d
 	node := html.find(d, script)
-	framed := is_frame(node)
+	framed, tracked := is_frame(node), is_track(node)
 	r: ^Run
 	for &one in g_runs {
-		if framed && one.turn != .Free && one.node == script { // it goes elsewhere now
+		if (framed || tracked) && one.turn != .Free && one.node == script { // it goes elsewhere now
 			one = {}
 		}
 		if r == nil && one.turn == .Free {
@@ -676,19 +680,25 @@ run_add :: proc "contextless" (script: html.Ref, turn: Turn, by_parser: bool) {
 		return
 	}
 	g_run_serial += 1
-	r^ = {node = script, turn = turn, by_parser = by_parser, framed = framed, serial = g_run_serial}
-	if !framed && dom.script_kind(g_scripts.dom, node) == .Module {
+	r^ = {node = script, turn = turn, by_parser = by_parser, framed = framed, tracked = tracked, serial = g_run_serial}
+	if !framed && !tracked && dom.script_kind(g_scripts.dom, node) == .Module {
 		r.module = .New
 		return
 	}
-	if framed || html.root_of(d, node) != html.ROOT { // what a frame has counts from there
+	if framed || tracked || html.root_of(d, node) != html.ROOT { // what a frame has counts from there
 		address: Address
 		whole, ok := dom.script_address(g_scripts.dom, script, address.bytes[:])
-		if !ok || !is_web(whole) || !policy_allows({kind = .Frame if framed else .Address, address = whole, by_parser = by_parser}, script) {
+		if !ok || !is_web(whole) || !policy_allows({kind = run_kind(r), address = whole, by_parser = by_parser}, script) {
 			return // without a key it counts as one that did not come
 		}
 		if framed {
 			r.key = frame_ask(without_fragment(whole))
+		} else if tracked { // https://html.spec.whatwg.org/multipage/media.html#start-the-track-processing-model
+			mode := script_mode(d.nodes[node].parent)
+			page, _ := url.parse(page_address())
+			if to, _ := url.parse(whole); mode != .Plain || url.same_origin(page, to) {
+				r.key = part_ask(without_fragment(whole), .Text, mode)
+			}
 		} else {
 			r.key = part_ask(without_fragment(whole), .Script, script_mode(node))
 		}
@@ -711,6 +721,12 @@ run_add :: proc "contextless" (script: html.Ref, turn: Turn, by_parser: bool) {
 	r.key = part_ask(without_fragment(href), .Script, script_mode(node))
 }
 
+// What the page has to allow for it
+@(private = "file")
+run_kind :: proc "contextless" (r: ^Run) -> csp.Kind {
+	return .Frame if r.framed else .Media if r.tracked else .Address
+}
+
 @(private = "file")
 script_mode :: proc "contextless" (node: html.Id) -> Mode {
 	cross, has := html.attr(&g_page.d, node, "crossorigin")
@@ -721,6 +737,12 @@ script_mode :: proc "contextless" (node: html.Id) -> Mode {
 is_frame :: proc "contextless" (node: html.Id) -> bool {
 	n := &g_page.d.nodes[node]
 	return node != 0 && n.kind == .Element && n.space == .None && (n.tag == .Iframe || n.tag == .Frame)
+}
+
+@(private = "file")
+is_track :: proc "contextless" (node: html.Id) -> bool {
+	n := &g_page.d.nodes[node]
+	return node != 0 && n.kind == .Element && n.space == .None && n.tag == .Track
 }
 
 // Asks for the page in a frame, which is of the site of the page. Never one that is there, as nobody has looked at its head for that.
@@ -741,6 +763,17 @@ run_next :: proc "contextless" (turn: Turn) -> (first: ^Run) {
 		}
 	}
 	return
+}
+
+// Whether the `load` of the page has to wait for one of them, which it does not for a <track>
+@(private = "file")
+runs_wait :: proc "contextless" () -> bool {
+	for &r in g_runs {
+		if r.turn == .Soon && !r.tracked {
+			return true
+		}
+	}
+	return false
 }
 
 @(private = "file")
@@ -865,8 +898,8 @@ scripts_use :: proc "contextless" (index: int) -> bool {
 
 // The server of a script leads elsewhere. https://www.w3.org/TR/CSP3/#match-url-to-source-expression
 scripts_may_move :: proc "contextless" (k: Key, address: string) -> bool {
-	for r in g_runs {
-		if r.turn != .Free && r.key == k && policy_allows({kind = .Frame if r.framed else .Address, address = address, by_parser = r.by_parser, moved = true}, r.node) {
+	for &r in g_runs {
+		if r.turn != .Free && r.key == k && policy_allows({kind = run_kind(&r), address = address, by_parser = r.by_parser, moved = true}, r.node) {
 			return true
 		}
 	}
@@ -894,6 +927,10 @@ run_do :: proc "contextless" (r: ^Run) {
 	}
 	if run.framed {
 		frame_do(run.node, part)
+		return
+	}
+	if run.tracked {
+		track_do(run.node, part)
 		return
 	}
 	if part == nil || part.state != .Done || !is_script(part) {
@@ -953,6 +990,28 @@ frame_do :: proc "contextless" (frame: html.Ref, part: ^Resource) {
 	dom.script_run(g_scripts.dom, frame, string(data), address_text(&name), is_html = true, said = part.charset)
 }
 
+// Gives a <track> the text of its file, or says that there is none. Whether it is WebVTT is found in it, and not in what its server says.
+@(private = "file")
+track_do :: proc "contextless" (track: html.Ref, part: ^Resource) {
+	if part == nil || part.state != .Done {
+		script_missing(track, "it did not come")
+		return
+	}
+	came := address_text(&part.url)
+	page, _ := url.parse(page_address())
+	from, _ := url.parse(came)
+	if part.mode == .Plain && (part.strayed || !url.same_origin(page, from)) || !policy_allows({kind = .Media, address = came, moved = true}, track) {
+		script_missing(track, "the page does not allow it")
+		return
+	}
+	text, fits := script_text(part, resource_bytes(part), 0, .Utf8)
+	if !fits {
+		script_missing(track, "there is not enough memory")
+		return
+	}
+	dom.script_run(g_scripts.dom, track, text, "")
+}
+
 // A part as a script reads it, in g_flat, where `data` is. One in UTF-8 never gets longer, so that can be done in its place.
 script_text :: proc "contextless" (part: ^Resource, data: []u8, skip: int, encoding: charset.Encoding) -> (text: string, fits: bool) {
 	data, before := data, 0
@@ -977,7 +1036,7 @@ module_missing :: proc "contextless" (address, why: string) {
 script_missing :: proc "contextless" (script: html.Ref, why: string) {
 	src, _ := html.attr(&g_page.d, html.find(&g_page.d, script), "src")
 	line: [200]u8
-	said := fmt.bprintf(line[:], "No %s from %s: %s", "page for a frame" if is_frame(html.find(&g_page.d, script)) else "script", src[:min(len(src), 140)], why)
+	said := fmt.bprintf(line[:], "No %s from %s: %s", "page for a frame" if is_frame(html.find(&g_page.d, script)) else "cues" if is_track(html.find(&g_page.d, script)) else "script", src[:min(len(src), 140)], why)
 	if !dom.script_fail(g_scripts.dom, script) {
 		wrong_add(said)
 	}

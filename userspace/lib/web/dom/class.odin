@@ -21,8 +21,8 @@ Interface :: enum u8 {
 	Headers, Request, Response, Form_Data, Blob, File, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
-	Close_Event, Page_Event, Version_Event, Storage_Event, Animation_Event, Transition_Event, Playback_Event, Toggle_Event, Command_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
-	Element_Internals, Validity_State, Custom_State_Set, Media_Error,
+	Close_Event, Page_Event, Version_Event, Storage_Event, Animation_Event, Transition_Event, Playback_Event, Toggle_Event, Command_Event, Form_Data_Event, Clipboard_Event, Track_Event, Drag_Event,
+	Element_Internals, Validity_State, Custom_State_Set, Media_Error, Text_Track, Text_Track_List, Text_Track_Cue, Vtt_Cue, Cue_List,
 	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata, Xml_Document,
 	Audio_Maker, Option_Maker, File_Reader, Path, Context_2D, Canvas_Gradient, Canvas_Pattern, Image_Data, Text_Metrics, Worker, Worker_Scope,
 	Performance_Entry, Performance_Mark, Performance_Measure, Performance_Navigation, Performance_Observer, Performance_List,
@@ -106,7 +106,8 @@ KINDS := [Interface]Kind {
 	.Performance_Navigation = {"PerformanceNavigationTiming", .Performance_Entry}, .Performance_Observer = {"PerformanceObserver", .None},
 	.Performance_List = {"PerformanceObserverEntryList", .None},
 	.Element_Internals = {"ElementInternals", .None}, .Validity_State = {"ValidityState", .None}, .Custom_State_Set = {"CustomStateSet", .None},
-	.Media_Error = {"MediaError", .None},
+	.Media_Error = {"MediaError", .None}, .Text_Track = {"TextTrack", .Event_Target}, .Text_Track_List = {"TextTrackList", .Event_Target},
+	.Text_Track_Cue = {"TextTrackCue", .Event_Target}, .Vtt_Cue = {"VTTCue", .Text_Track_Cue}, .Cue_List = {"TextTrackCueList", .None}, .Track_Event = {"TrackEvent", .Event},
 	.Animation = {"Animation", .Event_Target}, .Css_Transition = {"CSSTransition", .Animation}, .Animation_Effect = {"AnimationEffect", .None}, .Keyframe_Effect = {"KeyframeEffect", .Animation_Effect},
 	.Animation_Timeline = {"AnimationTimeline", .None}, .Document_Timeline = {"DocumentTimeline", .Animation_Timeline}, .Playback_Event = {"AnimationPlaybackEvent", .Event},
 	.Readable_Stream = {"ReadableStream", .None}, .Readable_Reader = {"ReadableStreamDefaultReader", .None}, .Readable_Controller = {"ReadableStreamDefaultController", .None},
@@ -284,6 +285,9 @@ rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
 		}
 	case .Abort_Signal: handlers_add("onabort")
 	case .Message_Port: row_add({"onmessage", handler_read, port_handler_write, i32(HANDLERS_USUAL + ONMESSAGE)})
+	case .Text_Track:      handlers_add("oncuechange")
+	case .Text_Track_List: handlers_add("onaddtrack", "onchange", "onremovetrack")
+	case .Text_Track_Cue:  handlers_add("onenter", "onexit")
 	case .Worker:       handlers_add("onmessage", "onmessageerror", "onerror")
 	case .Worker_Scope: handlers_add("onmessage", "onmessageerror", "onerror", "onrejectionhandled", "onunhandledrejection")
 	case .Web_Socket:   handlers_add("onopen", "onmessage", "onerror", "onclose")
@@ -361,6 +365,7 @@ classes_fill :: proc "contextless" () {
 		case .Progress: of(which, {}, PROGRESS_ROWS[:])
 		case .Media:    of(which, PLAYER_METHODS[:], PLAYER_ROWS[:])
 		case .Video:    of(which, {}, VIDEO_ROWS[:])
+		case .Track:    of(which, {}, TRACK_ELEMENT_ROWS[:])
 		case .Canvas:   of(which, CANVAS_METHODS[:], {})
 		case .Iframe, .Frame: of(which, {}, FRAME_ROWS[:])
 		case .Output:   of(which, CHECK_METHODS[:], OUTPUT_ROWS[:])
@@ -389,6 +394,12 @@ classes_fill :: proc "contextless" () {
 	of(.Validity_State, {}, VALIDITY_ROWS[:])
 	of(.Custom_State_Set, STATES_METHODS[:], STATES_ROWS[:])
 	of(.Media_Error, {}, MEDIA_ERROR_ROWS[:])
+	of(.Text_Track, TRACK_METHODS[:], TRACK_ROWS[:])
+	of(.Text_Track_List, TRACK_LIST_METHODS[:], TRACK_LIST_ROWS[:])
+	of(.Text_Track_Cue, {}, CUE_ROWS[:])
+	of(.Vtt_Cue, VTT_METHODS[:], VTT_ROWS[:])
+	of(.Cue_List, CUE_LIST_METHODS[:], CUE_LIST_ROWS[:])
+	classes[.Text_Track_List].lists, classes[.Cue_List].lists = .Items, .Items
 	of(.Readable_Stream, READABLE_METHODS[:], READABLE_ROWS[:])
 	of(.Readable_Reader, READER_METHODS[:], READER_ROWS[:])
 	of(.Readable_Controller, SOURCE_METHODS[:], SOURCE_ROWS[:])
@@ -518,6 +529,8 @@ classes_fill :: proc "contextless" () {
 	classes[.File_Reader].constants = FILE_READER_CONSTANTS[:]
 	classes[.Media].constants = PLAYER_CONSTANTS[:]
 	classes[.Media_Error].constants = MEDIA_ERROR_CONSTANTS[:]
+	maker(.Vtt_Cue, cue_construct, 3)
+	classes[.Track].constants = TRACK_ELEMENT_CONSTANTS[:]
 	maker(.Comment, comment_construct)
 	maker(.Fragment, fragment_construct)
 	maker(.Dom_Exception, error_construct)

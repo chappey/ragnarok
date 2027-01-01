@@ -71,6 +71,7 @@ Load :: struct {
 	height:    int, // with what is in a <template>, whose content is one step as well
 	has_picture: bool, // or a <link>: what `pictures_tell` looks at
 	has_frame: bool,
+	has_track: bool,
 	has_sheet, has_slot: bool, // not in one of its shadow trees
 	has_shadow: bool,
 }
@@ -85,6 +86,7 @@ load_of :: proc "contextless" (d: ^Dom, top: Id) -> (l: Load) {
 		l.height = max(l.height, depth)
 		l.has_sheet |= n.kind == .Element && (n.tag == .Style || n.tag == .Link) && apart == 0 && shaded == 0
 		l.has_picture |= n.kind == .Element && (n.tag == .Img || n.tag == .Source || n.tag == .Link) && apart == 0
+		l.has_track |= n.kind == .Element && n.tag == .Track && apart == 0
 		l.has_slot |= html.is_slot(n) && apart == 0 && shaded == 0
 		l.has_frame |= is_frame(n) && apart == 0
 		if inner := html.inner(doc, at); inner != at {
@@ -234,6 +236,7 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 	owner_set(d, id, html.ROOT if was_there else owner_of(d, up))
 	player_child_leaves(d, id, up)
 	html.unlink(doc(d), id)
+	track_left(d, id, up)
 	if d.frame_count > 0 {
 		frames_leave(d, id)
 	}
@@ -292,6 +295,7 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id, notes := true) {
 		spend(d, 1 + doc(d).work - looked)
 		lives_added(d, id)
 		player_source_came(d, id)
+		track_came(d, id)
 		if roams {
 			customs_adopted(d, id, from, owner_of(d, parent))
 		}
@@ -313,6 +317,9 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id, notes := true) {
 				pictures_placed(d, id)
 			}
 			d.frames_due |= load.has_frame
+			if load.has_track {
+				tracks_placed(d, id)
+			}
 			work := d.view.c.work
 			page.node_added(d.view, id)
 			spend(d, d.view.c.work - work)

@@ -236,3 +236,9 @@ node_write :: proc "contextless" (d: ^Document, w: ^Writer, id: Id) {
 		write(w, ">")
 	}
 }
+
+// What the reference means that begins behind an &, in a text that belongs to no page, as UTF-8, and how much of the text it was: 0 if
+// it is none. `p` only keeps where the names are, which take long to find.
+reference_of :: proc "contextless" (p: ^Parser, text: string) -> (meant: [8]u8, count, used: int) {
+	return reference_take(&p.tokens, transmute([]u8)text, false)
+}

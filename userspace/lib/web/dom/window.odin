@@ -936,9 +936,13 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 				picture_lack_note(d, Id(at))
 				sheet_link_note(d, Id(at))
 				player_came(d, Id(at))
+				if doc(d).nodes[at].tag == .Track && is_in_page(d, Id(at)) {
+					track_came(d, Id(at))
+				}
 			}
 			return true
 		}, &from)
+		tracks_read(d)
 		if d.players_due {
 			d.players_due = false
 			jobs_run(d)
@@ -980,13 +984,16 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 	}
 }
 
-// Runs a script that has come from the network, or a text that belongs to no element. If `script` is a frame, the text is the bytes
+// Runs a script that has come from the network, or a text that belongs to no element, or gives a <track> its file. If `script` is a frame, the text is the bytes
 // of the page for it, from `name`, in the encoding that its server has `said` or, as for any page, in the one that is found in it.
 // Whoever does not know that this is HTML does not say so, and then the text or its name has to look like it.
 script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string, is_html := false, said := charset.Encoding.Unknown) {
 	id := html.find(doc(d), script)
 	if id != 0 && is_frame(&doc(d).nodes[id]) {
 		frame_came(d, {script, text, name, said, is_html || is_markup(text) || text != "" && is_page_name(name), text == ""})
+		return
+	}
+	if id != 0 && track_answered(d, id, text, true) {
 		return
 	}
 	script_do(d, id, text, name)
@@ -1031,6 +1038,8 @@ script_fail :: proc "contextless" (d: ^Dom, script: html.Ref) -> (ran: bool) {
 	if id := html.find(doc(d), script); id != 0 && is_frame(&doc(d).nodes[id]) {
 		frame_came(d, {asked = script})
 		return false
+	} else if id != 0 && track_answered(d, id, "", false) {
+		return false
 	} else if id != 0 {
 		if text, name, ok := script_unpack(d, id); ok {
 			script_run(d, script, text, name)
@@ -1055,6 +1064,8 @@ read_over :: proc "contextless" (d: ^Dom) {
 	frames_read(d, all = true) // also those in places that were free again
 	d.is_loading, d.state, d.times[0] = false, .Interactive, now(d)
 	players_find(d)
+	tracks_read(d)
+	jobs_run(d)
 	event_send(d, html.ROOT, "readystatechange", {})
 }
 

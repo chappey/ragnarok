@@ -35,6 +35,8 @@ Host_Class :: struct {
 	// For an object that has the items of an array under its numbers: that array, so that whoever reads one item after the
 	// other need not ask `find` for each. `find` has to say the same.
 	items:        proc "contextless" (h: ^Host) -> ^Array,
+	// Nothing can be put under a number, also where there is no item yet: https://webidl.spec.whatwg.org/#legacy-platform-object-set
+	is_fixed:     bool,
 }
 
 #assert(size_of(Host) == 64) // what it was before there were classes

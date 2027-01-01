@@ -82,6 +82,7 @@ customs_open :: proc "contextless" (d: ^Dom) {
 	if d.view != nil {
 		d.view.is_defined, d.view.has_state, d.view.has_flaw, d.view.defined_user_ptr = is_defined, has_state, has_flaw, d
 	}
+	d.tracked = js.UNDEFINED
 	d.hidden, d.typed, d.player, d.has_fields = js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, false
 }
 
@@ -94,6 +95,7 @@ customs_mark :: proc "contextless" (d: ^Dom) {
 	js.vm_mark(&d.vm, d.typed)
 	js.vm_mark(&d.vm, d.aimed)
 	js.vm_mark(&d.vm, d.player)
+	js.vm_mark(&d.vm, d.tracked)
 }
 
 // -- Definitions --

@@ -108,6 +108,8 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 	}
 	if tag == .Img || tag == .Source || tag == .Link {
 		picture_note(d, id, name)
+	} else if tag == .Track && name == "src" {
+		track_note(d, id, before)
 	} else if tag == .Canvas {
 		canvas_note(d, id, name)
 	} else if (tag == .Audio || tag == .Video) && name == "src" {

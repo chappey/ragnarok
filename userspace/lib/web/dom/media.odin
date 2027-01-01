@@ -16,7 +16,7 @@ file itself and plays it: Hooks.sound_open and the ones after it.
 https://html.spec.whatwg.org/multipage/media.html
 
 Left out: every format but WAV, and for a <video> Matroska with MJPEG, the sound of a video, `controls`, `poster`, `data:` addresses,
-a file that plays before all of it is there, `loop` without a short gap, <track>, `preservesPitch`, an `autoplay` or `preload`
+a file that plays before all of it is there, `loop` without a short gap, `preservesPitch`, an `autoplay` or `preload`
 that is set after the file was chosen, an <audio> with `loading=lazy` before a script plays it, as it is never seen, and an element
 with `src` that comes into the page through `innerHTML`, which loads only once a script calls `load` or `play`.
 */
@@ -79,6 +79,7 @@ this_tag :: proc "contextless" (vm: ^VM, this: Value, is_canvas: bool) -> (d: ^D
 @(private)
 players_open :: proc "contextless" (d: ^Dom) {
 	d.players, d.player_serial, d.players_due = {}, 0, false
+	d.tracks_loading, d.track_players, d.cue_serial = nil, {}, 0
 }
 
 @(private)
@@ -200,8 +201,8 @@ player_note :: proc "contextless" (d: ^Dom, id: Id) {
 	})
 }
 
-// Runs `work` with the element, while the tree may be in the middle of a change. What goes wrong is no fault of the script.
-@(private = "file")
+// Runs `work` with the element, which can be one within a player, while the tree may be in the middle of a change. What goes wrong is no fault of the script.
+@(private)
 player_change :: proc "contextless" (d: ^Dom, id: Id, work: Work) {
 	id := id
 	was, mark := d.is_changing, d.vm.temps_count
@@ -396,8 +397,8 @@ player_select :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	}
 	has_src := has_attr(d, id, "src")
 	if !has_src && source_next(d, doc(d).nodes[id].first) == 0 {
-		p.network, p.delays = NETWORK_EMPTY, false
-		return js.UNDEFINED, player_refuse(d, p, .Not_Supported, "There is no file that can be played")
+		p.network, p.delays = NETWORK_EMPTY, false // and what `play` has promised waits for a file
+		return js.UNDEFINED, true
 	}
 	p.network = NETWORK_LOADING
 	player_tell(d, h, "loadstart") or_return
@@ -1092,7 +1093,10 @@ option_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 }
 
 @(private, rodata)
-PLAYER_METHODS := [?]js.Method{{"canPlayType", player_can_play, 1}, {"load", player_load_native, 0}, {"pause", player_pause, 0}, {"play", player_play, 0}}
+PLAYER_METHODS := [?]js.Method {
+	{"addTextTrack", player_add_track, 1}, {"canPlayType", player_can_play, 1}, {"load", player_load_native, 0}, {"pause", player_pause, 0}, {"play", player_play, 0},
+	{"removeTextTrack", player_remove_track, 1},
+}
 // The names under which player_store has what a script has set
 @(private, rodata)
 PLAYER_STORED := #partial [Player_Get]string {
@@ -1106,7 +1110,7 @@ PLAYER_ROWS := [?]js.Accessor_Row {
 	{"paused", player_get, nil, i32(Player_Get.Paused)}, {"duration", player_get, nil, i32(Player_Get.Duration)}, {"srcObject", player_get, player_set, i32(Player_Get.Object)},
 	{"currentTime", player_get, player_set, i32(Player_Get.Time)}, {"volume", player_get, player_set, i32(Player_Get.Volume)}, {"muted", player_get, player_set, i32(Player_Get.Muted)},
 	{"playbackRate", player_get, player_set, i32(Player_Get.Rate)}, {"defaultPlaybackRate", player_get, player_set, i32(Player_Get.Usual_Rate)},
-	{"preservesPitch", player_get, player_set, i32(Player_Get.Pitch)},
+	{"preservesPitch", player_get, player_set, i32(Player_Get.Pitch)}, {"textTracks", player_tracks, nil, 0},
 }
 @(private)
 MEDIA_ERROR_ROWS := [?]js.Accessor_Row{{"code", media_error_get, nil, 0}, {"message", media_error_get, nil, 1}}

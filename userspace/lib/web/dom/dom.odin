@@ -99,6 +99,10 @@ What :: enum u32 {
 	Internals, // of an element of a script
 	Validity, // what is wrong with what that holds
 	Media_Error, // its code, and a message
+	Text_Track, // see track.odin, also for the next two
+	Track_List,
+	Cue_List,
+	Cue, // see vtt.odin
 	Range, // or a StaticRange
 	Selection,
 	File_Reader,
@@ -177,7 +181,8 @@ Hooks :: struct {
 	// At least so many bytes right behind the memory that `open` got. How many it gives, or 0. Also in the middle of a script
 	more:      proc "contextless" (user_ptr: rawptr, bytes: int) -> int,
 	// A script that has an address is in the page or in a frame now. It is run with `script_run` when it is there, or else `script_fail` says
-	// so. It can also be an <iframe> or <frame> whose `src` is of this site, and maybe in no document: then `script_run` wants its page. Asked again for the
+	// so. It can also be an <iframe> or <frame> whose `src` is of this site, and maybe in no document: then `script_run` wants its page. Or a
+	// <track>, of which it wants the text of its file, in UTF-8 and whatever its type is, and maybe in no document either. Asked again for the
 	// same one, only the last address counts. `script_address` has it.
 	fetch:     proc "contextless" (user_ptr: rawptr, script: html.Ref),
 	// The text of a module at that address, for which `module_came` is called later. `nonce` is that of the <script> that wants it,
@@ -315,7 +320,11 @@ Dom :: struct {
 	player:    Value, // the same for what a script has set on an <audio> or <video>. See media.odin
 	players:   [PLAYERS_MOST]Player,
 	player_serial: u32,
-	players_due: bool, // one of them chooses its file in a microtask, which the parser has to let run
+	players_due: bool, // one of them, or a <track>, chooses its file in a microtask, which the parser has to let run
+	tracked:   Value, // the name that text tracks have at the objects of their elements, or UNDEFINED. See track.odin
+	tracks_loading: ^js.Array, // those whose file was asked for, which nobody else may hold, or nil
+	track_players: [4]html.Ref, // players that the parser is in, and that choose their tracks once it has left them. Any more do not wait
+	cue_serial: int, // of the last cue that was added to some track
 	canvas:    Canvas_Tools,
 	has_fields: bool, // some definition is for a control of forms
 	styled:    html.Ref, // whose attribute `style` was last written by style.odin
@@ -787,7 +796,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	if d.names != nil {
 		js.vm_mark(vm, js.object_value(d.names))
 	}
-	for list in ([?]^js.Array{d.marks, d.watchers, d.blobs, d.animations, d.transitions, d.moments}) {
+	for list in ([?]^js.Array{d.marks, d.watchers, d.blobs, d.tracks_loading, d.animations, d.transitions, d.moments}) {
 		if list != nil {
 			js.vm_mark(vm, js.object_value(list))
 		}

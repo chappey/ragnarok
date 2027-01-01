@@ -84,7 +84,7 @@ FIELDS := [?]Field {
 	{.Playback_Event, "currentTime", .Any}, {.Playback_Event, "timelineTime", .Any},
 	{.Toggle_Event, "oldState", .Text}, {.Toggle_Event, "newState", .Text}, {.Toggle_Event, "source", .Element},
 	{.Command_Event, "command", .Text}, {.Command_Event, "source", .Element},
-	{.Form_Data_Event, "formData", .Any}, {.Clipboard_Event, "clipboardData", .Any}, {.Drag_Event, "dataTransfer", .Any},
+	{.Form_Data_Event, "formData", .Any}, {.Clipboard_Event, "clipboardData", .Any}, {.Track_Event, "track", .Any}, {.Drag_Event, "dataTransfer", .Any},
 }
 
 @(private)
@@ -409,7 +409,8 @@ target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
 		return nil
 	}
 	#partial switch what_of(h) {
-	case .Node, .Target, .Signal, .Names, .Window_Frame, .Media, .Xhr, .Port, .Socket, .Motion, .Worker, .File_Reader, .Base_Request, .Base_Link, .Base_Transaction:
+	case .Node, .Target, .Signal, .Names, .Window_Frame, .Media, .Xhr, .Port, .Socket, .Motion, .Worker, .File_Reader, .Base_Request, .Base_Link, .Base_Transaction,
+	     .Text_Track, .Track_List, .Cue:
 		js.keep(&d.vm, v)
 		return h
 	}
@@ -945,7 +946,7 @@ handler_get :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> Value {
 
 @(private, rodata)
 HANDLERS := [?]string {
-	"onabort", "onauxclick", "onbeforeinput", "onbeforetoggle", "onblur", "oncancel", "oncanplay", "oncanplaythrough", "onchange", "onclick", "onclose", "oncommand", "oncontextmenu", "oncopy", "oncut", "ondblclick",
+	"onabort", "onauxclick", "onbeforeinput", "onbeforetoggle", "onblur", "oncancel", "oncanplay", "oncanplaythrough", "onchange", "onclick", "onclose", "oncommand", "oncontextmenu", "oncopy", "oncuechange", "oncut", "ondblclick",
 	"ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop", "ondurationchange", "onemptied", "onended", "onerror", "onfocus", "onformdata", "oninput",
 	"oninvalid", "onkeydown", "onkeypress", "onkeyup", "onload", "onloadeddata", "onloadedmetadata", "onloadstart", "onmousedown", "onmouseenter", "onmouseleave", "onmousemove",
 	"onmouseout", "onmouseover", "onmouseup", "onpaste", "onpause", "onplay", "onplaying", "onpointerdown", "onpointerenter", "onpointerleave", "onpointermove",
@@ -958,6 +959,7 @@ HANDLERS := [?]string {
 	// Only of an XMLHttpRequest, then a WebSocket, and then of IndexedDB
 	"onloadend", "onreadystatechange", "ontimeout", "onopen", "onblocked", "oncomplete", "onsuccess", "onupgradeneeded", "onversionchange",
 	"onfinish", "onremove", // of an Animation
+	"onaddtrack", "onremovetrack", "onenter", "onexit", // of text tracks and their cues
 }
 
 @(private)
@@ -965,7 +967,7 @@ HANDLERS_OF_WINDOW :: 16
 @(private)
 ONMESSAGE :: 5 // its place among those
 @(private)
-HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 11
+HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 15
 
 @(private)
 handler_target :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.Host, type: Value, ok: bool) {
