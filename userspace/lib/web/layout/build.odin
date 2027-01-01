@@ -73,6 +73,9 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 	if own != 0 {
 		l.letter = outer if l.letter == own else 0
 	}
+	if l.boxes[box].first == 0 {
+		marker_add(l, &b, top)
+	}
 	if kind := l.boxes[box].kind; kind == .Flex || kind == .Grid {
 		order_sort(l, box)
 	}
@@ -80,6 +83,25 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 		k := &l.boxes[first]
 		l.boxes[box].has_legend = k.kind == .Block && d.nodes[k.node].tag == .Legend && !k.floats && !k.out
 	}
+}
+
+// Gives a list item with nothing in it a line for its marker, if that stands inside. https://www.w3.org/TR/css-lists-3/#list-style-position-property
+@(private = "file")
+marker_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
+	box := &l.boxes[b.box]
+	s := style(l, b.box)
+	type := s.word[.List_Style_Type]
+	if box.kind != .Block || box.node == 0 || s.word[.Display] != .List_Item || s.word[.List_Style_Position] != .Inside || type == .None {
+		return
+	}
+	text: [64]u8
+	count := css.number_write(type, item_number(l.d, id), text[:])
+	if type != .Disc && type != .Circle && type != .Square {
+		count += copy(text[count:], ".")
+	}
+	box.marked = true
+	text_add(l, b, id, string(text[:count]), s, box.style)
+	lines_close(l, b)
 }
 
 // Puts the items of a container in the order that they ask for. https://www.w3.org/TR/css-display-4/#order-modified-document-order

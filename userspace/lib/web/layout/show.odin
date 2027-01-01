@@ -862,7 +862,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			outline_show(l, b.style, own, {x, y, b.w, b.h})
 			return own, false
 		}
-		if s.word[.Display] == .List_Item && b.node != 0 && s.word[.List_Style_Type] != .None && !marker_is_text(s) {
+		if s.word[.Display] == .List_Item && b.node != 0 && s.word[.List_Style_Type] != .None && !marker_is_text(s) && !b.marked {
 			if first := y + max(b.baseline, 0); l.view == 0 || l.whole || in_view(&l.views[l.view], first) || b.baseline < 0 {
 				marker_show(l, place.box, x, y, own)
 			}

@@ -66,6 +66,7 @@ Box :: struct {
 	line_wide: bool, // in a line
 	shared:  bool, // its borders collapse with those beside it
 	is_flat: bool, // the margins above and below it are one
+	marked:  bool, // its marker is a text in it, see marker_add
 	generated: bool, // it is the ::before or ::after of the element around it
 	vague:   bool, // in a flex container: a height in it is a part of another one
 	definite: bool, // there too: it was laid out for the height that it has
