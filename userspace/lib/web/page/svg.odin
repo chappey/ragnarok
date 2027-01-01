@@ -77,6 +77,67 @@ svg_text :: proc "contextless" (p: ^Page, node: Id, size: [2]int, into: []u8) ->
 	return string(into[:w.used]), !w.is_full
 }
 
+// Writes the <filter> elements with these ids as a drawing, with all that they use. Not ok if one is not in the page, or if
+// there is not enough room.
+@(private)
+filters_text :: proc "contextless" (p: ^Page, names: []string, into: []u8) -> (text: string, ok: bool) {
+	w := Svg_Text{p = p, into = into}
+	for name in names {
+		if name == "" {
+			continue
+		}
+		id := html.named(&p.d, name)
+		if id == 0 || p.d.nodes[id].space != .Svg || html.element_name(&p.d, id).local != "filter" || w.link_count == LINKS_MOST {
+			return
+		}
+		w.links[w.link_count] = id
+		w.link_count += 1
+	}
+	put(&w, "<svg><defs>")
+	for i := 0; i < w.link_count; i += 1 {
+		put(&w, "<g color-interpolation-filters=\"")
+		put_safe(&w, space_of(&p.d, w.links[i]))
+		put(&w, "\">")
+		node_write(&w, w.links[i], is_styled(p, w.links[i]))
+		put(&w, "</g>")
+	}
+	put(&w, "</defs></svg>")
+	return string(into[:w.used]), !w.is_full
+}
+
+// What an element inherits as its color-interpolation-filters, if one around it has that as an attribute
+@(private = "file")
+space_of :: proc "contextless" (d: ^html.Document, id: Id) -> string {
+	for at := d.nodes[id].parent; at != 0; at = d.nodes[at].parent {
+		n := &d.nodes[at]
+		for a in d.attrs[n.attrs:][:n.attr_count] {
+			if html.text_of(d, a.name) == "color-interpolation-filters" {
+				return html.text_of(d, a.value)
+			}
+		}
+	}
+	return ""
+}
+
+// Whether all links of a `filter` lead to one, as else none of it counts. https://www.w3.org/TR/filter-effects-1/#typedef-filter-url
+@(private = "file")
+filters_lead :: proc "contextless" (p: ^Page, s: ^css.Style) -> bool {
+	list: [css.FILTERS_MOST]css.Filter
+	for &one in list[:css.filters_of(&p.c, s, css.rare_of(&p.c, s).filter, &list)] {
+		if one.kind != .Url {
+			continue
+		}
+		link := css.text_of(&p.c, one.link)
+		if len(link) < 2 || link[0] != '#' {
+			return false
+		}
+		if id := html.named(&p.d, link[1:]); id == 0 || p.d.nodes[id].space != .Svg || html.element_name(&p.d, id).local != "filter" {
+			return false
+		}
+	}
+	return true
+}
+
 @(private)
 put :: proc "contextless" (w: ^Svg_Text, text: string) {
 	if w.used + len(text) > len(w.into) {
@@ -208,6 +269,9 @@ attributes_write :: proc "contextless" (w: ^Svg_Text, id: Id, size: [2]int, styl
 			continue
 		}
 		has_box |= name == "viewbox"
+		if (name == "width" || name == "height") && rect_length(w, id, name == "height", styled) >= 0 { // the sheet counts more
+			continue
+		}
 		put(w, " ")
 		put(w, html.capital_name(.Svg, name))
 		put(w, "=\"")
@@ -222,6 +286,13 @@ attributes_write :: proc "contextless" (w: ^Svg_Text, id: Id, size: [2]int, styl
 		put(w, " ")
 		put_number(w, int(f32(size.y) / zoom + 0.5))
 		put(w, "\"")
+	}
+	for name, i in ([2]string{" width=\"", " height=\""}) {
+		if length := rect_length(w, id, i == 1, styled); length >= 0 {
+			put(w, name)
+			put_decimal(w, length)
+			put(w, "\"")
+		}
 	}
 	put(w, " style=\"")
 	put_safe(w, style)
@@ -256,10 +327,34 @@ attributes_write :: proc "contextless" (w: ^Svg_Text, id: Id, size: [2]int, styl
 			}
 		}
 	}
+	if styled && n.user != 0 {
+		filter := css.text_of(&w.p.c, css.rare_of(&w.p.c, &w.p.styles[n.user]).filter)
+		if id == w.root { // that is done to its box: see filter.odin
+			put(w, ";filter:none")
+		} else if filter != "" && !filters_lead(w.p, &w.p.styles[n.user]) {
+			put(w, ";filter:none")
+		} else if filter != "" {
+			put(w, ";filter:")
+			put_safe(w, filter)
+			links_find(w, filter, false)
+		}
+	}
 	if styled && n.user != 0 && id != w.root {
 		moves_write(w, id)
 	}
 	put(w, "\"")
+}
+
+// The width or height that a sheet gives a <rect>, in its own pixels, or -1. https://www.w3.org/TR/SVG2/geometry.html#Sizing
+@(private = "file")
+rect_length :: proc "contextless" (w: ^Svg_Text, id: Id, is_height, styled: bool) -> f32 {
+	n := &w.p.d.nodes[id]
+	if !styled || n.user == 0 || html.element_name(&w.p.d, id).local != "rect" {
+		return -1
+	}
+	s := &w.p.styles[n.user]
+	length := s.length[.Height if is_height else .Width]
+	return length.px / (w.p.c.zoom * s.zoom) if length.kind == .Length && length.part == 0 else -1
 }
 
 @(private)

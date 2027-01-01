@@ -24,8 +24,10 @@ Scroll :: struct {
 Seen :: struct {
 	shift:  [2]f32, // from the layout to the space that it is in
 	clip:   layout.Rect, // in that space
+	painted: layout.Rect, // the same without what is around a filter, as that can move what is outside into it
 	space:  u16, // the frame that made it, or 0 for the page
 	effect: u16, // the innermost frame, itself or around it, that is not only shift and clip
+	filter: u16, // the innermost Filtered frame, itself or around it, or 0
 	view:   layout.Rect, // Scroll: what is seen of it, before the clips around it. In the space
 }
 
@@ -46,13 +48,14 @@ shifted :: #force_inline proc "contextless" (r: layout.Rect, by: [2]f32) -> layo
 look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 	p.looks += int(p.view != view)
 	p.view = view
-	p.seen[0] = {clip = FAR, view = view}
+	p.seen[0] = {clip = FAR, painted = FAR, view = view}
 	for i in 1 ..< max(p.l.frame_count, 1) {
 		f, s := &p.frames[i], &p.seen[i]
 		s^ = p.seen[f.outer]
 		switch f.kind {
 		case .Cut:
 			s.clip = cut(s.clip, shifted(f.rect, s.shift))
+			s.painted = cut(s.painted, shifted(f.rect, s.shift))
 			if is_rounded(&p.styles[f.style]) {
 				s.effect = u16(i)
 			}
@@ -62,7 +65,7 @@ look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 			}
 		case .Scroll:
 			s.view = shifted(f.rect, s.shift)
-			s.clip = cut(s.clip, s.view)
+			s.clip, s.painted = cut(s.clip, s.view), cut(s.painted, s.view)
 			if is_rounded(&p.styles[f.style]) {
 				s.effect = u16(i)
 			}
@@ -70,7 +73,7 @@ look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 				one.at = {clamp(one.at.x, 0, max(f.all_w - f.w, 0)), clamp(one.at.y, 0, max(f.all_h - f.h, 0))}
 				s.shift -= one.at
 			}
-		case .Fixed: s^ = {shift = {view.x, view.y}, clip = view, view = view}
+		case .Fixed: s^ = {shift = {view.x, view.y}, clip = view, painted = view, view = view, effect = s.effect, filter = s.filter}
 		case .Sticky: s.shift += sticky_shift(p, f, s)
 		case .Following:
 			by := scrolled_by(p, f.anchor) - scrolled_by(p, f.outer)
@@ -79,7 +82,12 @@ look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 			if m := css.flat_of(f.m); f.scene == 0 && !f.is_away && css.flat_is_shift(m) {
 				s.shift += {f32(m[2]), f32(m[5])}
 			} else {
-				s^ = {clip = {} if f.is_away else FAR, space = u16(i), effect = u16(i), view = FAR}
+				s^ = {clip = {} if f.is_away else FAR, painted = {} if f.is_away else FAR, space = u16(i), effect = u16(i), filter = s.filter, view = FAR}
+			}
+		case .Filtered:
+			s.effect, s.filter = u16(i), u16(i)
+			if css.rare_of(&p.c, &p.styles[f.style]).filter.count > 0 {
+				s.painted = FAR
 			}
 		}
 	}

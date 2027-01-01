@@ -846,15 +846,15 @@ holder_of :: proc "contextless" (l: ^Layout, box: u32) -> (holder, item: u32) {
 		if l.boxes[holder].kind == .Lines {
 			holder = l.boxes[holder].parent
 		}
-		for item = l.boxes[inner].item; item != 0 && !is_fixed; item = l.items[item].above {
-			if l.c.styles[l.items[item].style].word[.Position] != .Static {
+		for item = l.boxes[inner].item; item != 0; item = l.items[item].above {
+			if s := &l.c.styles[l.items[item].style]; !is_fixed && s.word[.Position] != .Static || .Holds in css.effects_of(l.c, s) {
 				return
 			}
 		}
 		if holder == 0 {
 			break
 		}
-		if s := style(l, holder); !is_fixed && s.word[.Position] != .Static || moves(l, holder) || is_skipping(l, &l.boxes[holder]) {
+		if s := style(l, holder); !is_fixed && s.word[.Position] != .Static || moves(l, holder) || .Holds in effects_of(l, holder) && l.boxes[holder].node != l.d.html || is_skipping(l, &l.boxes[holder]) {
 			return holder, 0
 		}
 	}

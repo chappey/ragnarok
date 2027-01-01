@@ -15,10 +15,9 @@ as they are in the sheet are given like that, and most shorthands are empty.
 // how often they do.
 @(private = "file", rodata)
 CONSTANT := [?][2]string {
-	{"backdrop-filter", "none"},
-	{"will-change", "auto"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
+	{"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
-	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"},
+	{"isolation", "auto"}, {"appearance", "none"},
 	{"font-stretch", "100%"}, {"color-scheme", "normal"},
 	{"overflow-anchor", "auto"},
 }
@@ -567,6 +566,9 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Counter_Increment: span_put(c, t, rare.counter_increment, "none")
 	case .Counter_Set:       span_put(c, t, rare.counter_set, "none")
 	case .Filter:            span_put(c, t, rare.filter, "none")
+	case .Backdrop_Filter:   span_put(c, t, rare.backdrop_filter, "none")
+	case .Mix_Blend_Mode:    span_put(c, t, rare.blend, "normal")
+	case .Will_Change:       span_put(c, t, rare.will_change, "auto")
 	case .View_Transition_Name: span_put(c, t, rare.view_name, "none")
 	case .Shape_Outside:     span_put(c, t, rare.shape, "none")
 	case .Shape_Margin:      length_put(t, rare.shape_margin)
@@ -729,7 +731,7 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 			return written(&w)
 		}
 	case p == of_word(.Clip):      return "auto" if s.word[.Clip] == .Visible else "rect(0px, 0px, 0px, 0px)" // see clip_read
-	case p == of_word(.Clip_Path): return "none" if s.word[.Clip_Path] == .Visible else "inset(50%)"
+	case p == of_word(.Clip_Path): return "inset(50%)" if s.word[.Clip_Path] == .Hidden else "none"
 	case at < P_COLORS:
 	case at < P_OTHERS:
 		write_color(&w, s.color[Colors(at - P_COLORS)])
@@ -809,7 +811,7 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 		case .Stroke_Width:     return plain(c, s, &w, p, r.stroke_width, "1px")
 		case .Background_Size, .Mask_Size, .Grid_Auto_Columns, .Grid_Auto_Rows: return plain(c, s, &w, p, rare_text(r, o)^, "auto")
 		case .Mask_Position:    return plain(c, s, &w, p, r.mask_at, "0% 0%")
-		case .Transform, .Translate, .Rotate, .Scale, .Filter, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside:
+		case .Transform, .Translate, .Rotate, .Scale, .Filter, .Backdrop_Filter, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside:
 			return plain(c, s, &w, p, rare_text(r, o)^, "none")
 		case .Rule_Width, .Rule_Color, .Row_Rule_Width, .Row_Rule_Color:
 			axis, part := gap_part(o, .Rule_Style, 3)

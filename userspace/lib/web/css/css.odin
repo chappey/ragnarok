@@ -25,7 +25,7 @@ Shapes 1, for shape-outside        https://www.w3.org/TR/css-shapes-1/
 Viewport 1, for zoom               https://drafts.csswg.org/css-viewport/
 Fonts 4, without font-size-adjust and what a font has to have itself, as its small capitals and ligatures. For @font-face see face.odin   https://www.w3.org/TR/css-fonts-4/
 
-The parts that pages made of text need. Left out: how an animation moves, filters, fonts from the network,
+The parts that pages made of text need. Left out: how an animation moves, fonts from the network,
 @scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
 stood there before it counts.
 */
@@ -92,7 +92,7 @@ Words :: enum u8 {
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 	Lanes_Direction, // which way grid lanes run, and what in them is backwards
 	Lanes_Pack, // dense if later items fill the holes that they leave
-	Clip, Clip_Path, // hidden if they leave nothing
+	Clip, Clip_Path, // hidden if they leave nothing, and clip if that one leaves something, which is not cut off
 	Text_Overflow,
 	Box_Orient, // of a -webkit-box, vertical or horizontal
 	Pointer_Events, // none if it lets the pointer through
@@ -135,7 +135,8 @@ Others :: enum u8 {
 	Max_Lines, Block_Ellipsis, Continue,
 	Text_Shadow,
 	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
-	Filter, View_Transition_Name, // see move.odin
+	Filter, Backdrop_Filter, Mix_Blend_Mode, Will_Change, // see filter.odin
+	View_Transition_Name, // see move.odin
 	Columns_Width, Columns_Count, Columns_Height, Orphans, Widows, // see lib:web/layout/columns.odin
 	Rule_Style, Rule_Width, Rule_Color, Row_Rule_Style, Row_Rule_Width, Row_Rule_Color, // the style of each is worked out first
 	Column_Inset_Cap_Start, Column_Inset_Cap_End, Column_Inset_Junction_Start, Column_Inset_Junction_End, // see gaps.odin
@@ -304,7 +305,8 @@ Rare :: struct {
 	counter_reset, counter_increment, counter_set: Span, // see counters.odin
 	anchor_name, position_anchor, fallbacks: Span, // see anchor.odin
 	block_ellipsis: Span, // the text for Dots.Text
-	filter:     Span, // it changes nothing that is drawn: see holds_fixed
+	filter, backdrop_filter: Span, // for filters_of
+	blend, will_change: Span, // mix-blend-mode and will-change, for effects_of
 	view_name:  Span, // view-transition-name, which only makes what is in the element flat: see is_deep
 	shape:      Span, // shape-outside, for shape_of
 	moving:     Span, // the variables that `transition-property` names, for custom_moving

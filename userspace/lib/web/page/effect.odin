@@ -8,7 +8,7 @@ import "lib:web/layout"
 // Effects on all that is in a box: corners that are round, and transforms that are more than a shift.
 
 GROUP_PIXELS  :: 256 << 10 // our choice, like the next one: of what is drawn aside to be scaled or turned
-CORNER_PIXELS :: 64 << 10
+CORNER_PIXELS :: 192 << 10
 
 // Of the four corners, from the upper left one on: how far each reaches across and down
 Radii :: [4][2]f32
@@ -537,12 +537,17 @@ run_area :: proc "contextless" (p: ^Page, first, last: int, space: u16, shown: l
 		} else if o.kind == .Text {
 			reach += text_reach(p, &o)
 		}
-		r := cut({o.x + s.shift.x - reach, o.y + s.shift.y - reach, o.w + 2 * reach, o.h + 2 * reach}, s.clip)
-		for at := s.space; at != space && at != 0 && r.w > 0 && r.h > 0; {
-			nests = true
-			outer := &p.seen[p.frames[at].outer]
-			r = cut(layout.rect_moved(css.flat_of(painted_space(p, at)), r), outer.clip)
-			at = outer.space
+		r := cut({o.x + s.shift.x - reach, o.y + s.shift.y - reach, o.w + 2 * reach, o.h + 2 * reach}, s.painted)
+		for at := s.effect; at != space && at != 0; {
+			f := &p.frames[at]
+			outer := &p.seen[f.outer]
+			if f.kind == .Filtered && !p.covers {
+				r = cut(filtered_area(p, at, r), outer.painted)
+			} else if p.seen[at].space == at {
+				nests = true
+				r = cut(layout.rect_moved(css.flat_of(painted_space(p, at)), r), outer.painted)
+			}
+			at = outer.effect
 		}
 		if r = cut(r, shown); r.w > 0 && r.h > 0 {
 			x0, y0, x1, y1 = min(x0, r.x), min(y0, r.y), max(x1, r.x + r.w), max(y1, r.y + r.h)
@@ -572,7 +577,7 @@ group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]
 	}
 	effect := effect
 	// What is seen, in the coordinates inside
-	clip := draw.intersect(pixels_of(p.seen[f.outer].clip, from, corner), to.clip)
+	clip := draw.intersect(pixels_of(p.seen[f.outer].painted, from, corner), to.clip)
 	if clip.w <= 0 || clip.h <= 0 {
 		return
 	}
@@ -585,7 +590,7 @@ group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]
 	for len(cuts) == 0 {
 		inner := effect_below(p, p.outs[first].frame, effect)
 		g := &p.frames[inner]
-		if inner == effect || g.kind != .Moved || g.scene != 0 || g.is_away || cut(p.seen[g.outer].clip, shown) != shown {
+		if inner == effect || g.kind != .Moved || g.scene != 0 || g.is_away || cut(p.seen[g.outer].painted, shown) != shown {
 			break
 		}
 		is_all := true

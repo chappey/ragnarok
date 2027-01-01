@@ -392,8 +392,8 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if short == .None && property >= of_other(.Transform) && property <= of_other(.Perspective_Origin) {
 		return move_read(c, property, from, to)
 	}
-	if short == .None && property == of_other(.Filter) {
-		return filter_read(c, from, to)
+	if short == .None && (property == of_other(.Filter) || property == of_other(.Backdrop_Filter)) {
+		return filter_read(c, property, from, to)
 	}
 	if rule_is(property, short) && rule_is_list(c, from, to) {
 		return rule_list_read(c, property, short, from, to, s)
@@ -402,7 +402,7 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		return ground_read(c, property, short, from, to)
 	}
 	if short == .None && (property == of_word(.Clip) || property == of_word(.Clip_Path)) {
-		return clip_read(c, property, string(c.bytes[from:to]))
+		return clip_read(c, property, from, to)
 	}
 	if short == .Container {
 		return container_read(c, from, to)
@@ -425,6 +425,14 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if short == .None && (property == of_other(.Anchor_Name) || property == of_other(.Position_Anchor)) {
 		names := anchor_names_read(c, from, to, property == of_other(.Anchor_Name)) or_return
 		put(c, property, {kind = .Text, span = names})
+		return true
+	}
+	if short == .None && property == of_other(.Will_Change) {
+		put(c, property, {kind = .Text, span = will_read(c, from, to) or_return})
+		return true
+	}
+	if short == .None && property == of_other(.Mix_Blend_Mode) {
+		put(c, property, {kind = .Text, span = blend_mode_read(c, from, to) or_return})
 		return true
 	}
 	if short == .None && property == of_other(.View_Transition_Name) {
@@ -558,24 +566,45 @@ content_fits :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 }
 
 /*
-How pages keep a text only for those who hear it, until it has the keyboard. Shapes that leave something are not known.
+How pages keep a text only for those who hear it, until it has the keyboard. Of other shapes only their presence is known.
 https://www.w3.org/TR/css-masking-1/#funcdef-clip-rect and https://www.w3.org/TR/css-shapes-1/#funcdef-basic-shape-inset
 */
 @(private)
-clip_read :: proc "contextless" (c: ^Sheets, property: Property, whole: string) -> bool {
-	at, to := 0, len(whole)
-	for at < to && html.is_space(whole[at]) {
+clip_read :: proc "contextless" (c: ^Sheets, property: Property, from, to: int) -> bool {
+	at, to := from, to
+	for at < to && html.is_space(c.bytes[at]) {
 		at += 1
 	}
-	for to > at && html.is_space(whole[to - 1]) {
+	for to > at && html.is_space(c.bytes[to - 1]) {
 		to -= 1
 	}
-	text := whole[at:to]
+	text := string(c.bytes[at:to])
 	is_path := property == of_word(.Clip_Path)
 	if html.same(text, "none" if is_path else "auto") {
 		put(c, property, {kind = .Word, word = .Visible})
 		return true
 	}
+	if clip_hides(text, is_path) {
+		put(c, property, {kind = .Word, word = .Hidden})
+		return true
+	}
+	if !is_path {
+		return false
+	}
+	r := Reader{c, at, to} // https://www.w3.org/TR/css-masking-1/#the-clip-path
+	if next_solid(&r).kind != .Url || next_solid(&r).kind != .End {
+		shape := shape_read(c, at, to) or_return
+		if shape.kind != .Basic && shape.kind != .Box {
+			return false
+		}
+	}
+	put(c, property, {kind = .Word, word = .Clip})
+	return true
+}
+
+// Whether such a shape leaves nothing
+@(private = "file")
+clip_hides :: proc "contextless" (text: string, is_path: bool) -> bool {
 	name := "inset(" if is_path else "rect("
 	if len(text) < len(name) || !html.same(text[:len(name)], name) {
 		return false
@@ -598,14 +627,9 @@ clip_read :: proc "contextless" (c: ^Sheets, property: Property, whole: string) 
 		count += 1
 	}
 	if is_path {
-		if count == 0 || !percent || sides[0] < 50 {
-			return false
-		}
-	} else if count < 4 || sides[1] - sides[3] > 1 || sides[2] - sides[0] > 1 {
-		return false
+		return count > 0 && percent && sides[0] >= 50
 	}
-	put(c, property, {kind = .Word, word = .Hidden})
-	return true
+	return count == 4 && sides[1] - sides[3] <= 1 && sides[2] - sides[0] <= 1
 }
 
 // nowrap | [ wrap | wrap-reverse ] || balance: https://drafts.csswg.org/css-flexbox-2/#flex-wrap-property
@@ -1047,7 +1071,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Timing, .Animation_Compose, .Animation_Play,
 	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .View_Transition_Name, .Shape_Outside:
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)

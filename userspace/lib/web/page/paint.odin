@@ -1,6 +1,7 @@
 package page
 
 import "lib:draw"
+import "lib:dsa"
 import "lib:web/css"
 import "lib:web/html"
 import "lib:web/layout"
@@ -34,11 +35,13 @@ paint :: proc "contextless" (p: ^Page, to: draw.Surface, x, y: int) {
 	p.corner_count, p.in_group, p.text_ground, p.window = 0, false, {}, area
 	p.spread, p.shadows = 0, {}
 	p.group_used, p.group_depth, p.piece_count = 0, 0, 0
+	rest := p.outs[p.l.out_count:]
+	p.layers, p.covers = {memory = ([^]u8)(raw_data(rest))[:len(rest) * size_of(layout.Out)]}, false
 	shapes_ask(p)
 	if p.has_page && p.l.ground_style != 0 {
 		ground_picture(p, to, pixels_of(p.l.ground_at, {x, y}, {area.x, area.y}), &p.styles[p.l.ground_style])
 	}
-	run_paint(p, to, {x, y}, {area.x, area.y}, 0, p.l.out_count, 0, 0)
+	backdrops_paint(p, to, nil, {x, y}, {area.x, area.y}, 0, p.l.out_count, 0, 0)
 }
 
 /*
@@ -60,10 +63,10 @@ run_paint :: #force_no_inline proc "contextless" (p: ^Page, to: draw.Surface, fr
 			for end < last && effect_below(p, p.outs[end].frame, effect) == below {
 				end += 1
 			}
-			if p.frames[below].kind == .Moved {
-				group_paint(p, to, from, corner, i, end, below, depth + 1)
-			} else {
-				rounded_paint(p, to, from, corner, i, end, below, depth + 1)
+			#partial switch p.frames[below].kind {
+			case .Moved:    group_paint(p, to, from, corner, i, end, below, depth + 1)
+			case .Filtered: filter_paint(p, {to, nil}, from, corner, i, end, below, depth + 1)
+			case:           rounded_paint(p, to, from, corner, i, end, below, depth + 1)
 			}
 			i = end
 			continue
@@ -72,7 +75,7 @@ run_paint :: #force_no_inline proc "contextless" (p: ^Page, to: draw.Surface, fr
 		moved := o^
 		moved.x += s.shift.x
 		moved.y += s.shift.y
-		clip := pixels_of(s.clip, from, corner)
+		clip := pixels_of(s.painted, from, corner)
 		if seen := draw.intersect(draw.intersect(clip, to.clip), area); seen.w > 0 && seen.h > 0 {
 			out_paint(p, to, seen, from.x, from.y, area, &moved, i, &mark)
 		}
@@ -186,6 +189,10 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 	case .Control: control_paint(p, into, r, s, o.node)
 	case .Marker: marker_paint(p, into, r, s, o, x, area.x)
 	case .Bars: bars_paint(p, into, r, o.inner)
+	case .Filter: // what it does is done by filter.odin
+		if p.covers {
+			cover_paint(p, into, r, s)
+		}
 	case .Rule: // https://www.w3.org/TR/css-multicol-1/#column-gaps-and-rules
 		side := css.Side.Top if o.turned else .Left
 		side_paint(into, r, side, max(r.h if o.turned else r.w, 1), o.line, ink_of(o.ink, o.line, side))
@@ -478,6 +485,25 @@ tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: 
 	if fade_count == 0 {
 		if from, is_paint, ok = pick_open(p, s, &pick, one); !ok {
 			return
+		}
+	}
+	temp := dsa.arena_temp_begin(&p.layers)
+	defer dsa.arena_temp_end(temp)
+	if pick.filter.count > 0 {
+		if filter, grounds, is_open := filtered_open(p, s, pick.filter, one); is_open {
+			for ground in grounds {
+				if fade_count > 0 {
+					fades_paint(p, ground, ground.clip, s, fades[:fade_count])
+				} else if is_paint {
+					gradient_paint(p, ground, ground.clip)
+				} else {
+					picture_draw(ground, ground.clip, from)
+				}
+			}
+			if from, ok = filtered_make(p, filter, grounds); !ok {
+				return
+			}
+			fade_count, is_paint = 0, false
 		}
 	}
 	at := r

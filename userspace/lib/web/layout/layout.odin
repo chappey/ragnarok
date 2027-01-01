@@ -187,6 +187,7 @@ Out_Kind :: enum u8 {
 	Bars, // to see how far a box is scrolled
 	Outline, // around a box or a part of an inline element
 	Rule, // between two columns or rows
+	Filter, // the border box of a Filtered frame, in front of all that is in it. Only the filters of that are seen
 }
 
 // Something to draw, on the page
@@ -222,6 +223,7 @@ Frame_Kind :: enum u8 {
 	Sticky, // it stays in sight as long as the box around it is
 	Moved, // by a transform
 	Following, // it is scrolled as its anchor is, which is somewhere else
+	Filtered, // by `filter` or `backdrop-filter`, as one picture
 }
 
 // What is done to all that has it as its frame, or as one around that
@@ -230,7 +232,7 @@ Frame :: struct {
 	outer:   u16, // 0 is the page
 	node:    Id,
 	style:   u32,
-	using rect: Rect, // Cut and Scroll: the padding box. Sticky and Moved: the border box
+	using rect: Rect, // Cut and Scroll: the padding box. Sticky, Moved and Filtered: the border box
 	all_w, all_h: f32, // Cut and Scroll: how large it is inside
 	limit:   Rect, // Sticky: where it can be
 	m:       css.Matrix, // Moved
@@ -238,6 +240,7 @@ Frame :: struct {
 	is_away: bool, // Moved: nothing of it is seen, see css.is_lost
 	anchor:  u16, // Following: the frame that the anchor is in
 	along:   [2]bool, // and on which axes it follows that
+	is_inline: bool, // Filtered: it is that of an inline element
 }
 
 Float :: struct {
@@ -290,6 +293,7 @@ Layout :: struct {
 	cut:      bool, // there was no room for all of it
 	// While it runs
 	box_count, item_count, frag_count, float_count, column_count, waiting_count, frame_count, text_used: int,
+	root_frame: u16, // the Filtered one of the root element, which does not hold what is positioned in it, or 0
 	laid, laid_most: int, // boxes and words so far, some more than once, and when that ends: see may_repeat
 	content_h: f32, // how high what is in the last box was, with its borders, whatever height was asked for
 	free_h:   f32, // how high the last table is without its least and greatest height
@@ -444,6 +448,7 @@ sizes_keep :: proc "contextless" (l: ^Layout) {
 once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.box_count, l.item_count, l.frag_count, l.float_count, l.column_count = 1, 1, 1, 0, 0
 	l.waiting_count, l.frame_count, l.text_used, l.out_count = 0, 1, 0, 0
+	l.root_frame = 0
 	l.plan, l.room = nil, {}
 	l.strip_count, l.slice_count, l.view_count, l.slice_free = 1, 1, 1, 0
 	l.gaps_count, l.spot_count, l.cut_count = 1, 0, 1

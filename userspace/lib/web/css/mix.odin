@@ -101,7 +101,7 @@ has_colors :: proc "contextless" (p: Property) -> bool {
 		return false
 	}
 	#partial switch Others(int(p) - P_OTHERS) {
-	case .Fill, .Stroke, .Filter, .Rule_Color, .Row_Rule_Color: return true
+	case .Fill, .Stroke, .Filter, .Backdrop_Filter, .Rule_Color, .Row_Rule_Color: return true
 	}
 	return false
 }
@@ -333,7 +333,7 @@ limits_of :: proc "contextless" (p: Property) -> (limits: Limits) {
 	case .Orphans, .Widows, .Columns_Count, .Max_Lines, .Flex_Line_Count, .Font_Weight: limits.above_zero, limits.whole = true, true
 	case .Font_Size, .Line_Height, .Flex_Grow, .Flex_Shrink, .Opacity, .Outline_Width, .Rule_Width, .Row_Rule_Width, .Columns_Width, .Columns_Height,
 	     .Background_Size, .Mask_Size, .Shape_Margin, .Shape_Threshold, .Perspective, .Stroke_Width, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows,
-	     .Intrinsic_Width, .Intrinsic_Height, .Aspect_Ratio, .Filter: limits.above_zero = true
+	     .Intrinsic_Width, .Intrinsic_Height, .Aspect_Ratio, .Filter, .Backdrop_Filter: limits.above_zero = true
 	}
 	return
 }
@@ -363,7 +363,7 @@ values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, par
 	}
 	#partial switch Others(max(int(p) - P_OTHERS, 0)) if int(p) >= P_OTHERS else .Quotes {
 	case .Box_Shadow, .Text_Shadow: shadows_mix(c, &w, p == of_other(.Text_Shadow), a, b, part) or_return
-	case .Transform, .Translate, .Rotate, .Scale, .Filter:
+	case .Transform, .Translate, .Rotate, .Scale, .Filter, .Backdrop_Filter:
 		for pair in ([2][2]^Span{{&a, &b}, {&b, &a}}) { // `none` is as if there was the same, but without any effect
 			if html.same(text_of(c, pair[0]^), "none") {
 				at := c.used
@@ -505,7 +505,7 @@ value_blend :: proc "contextless" (c: ^Sheets, p: Property, under, value: string
 	if how == .Replace || p == CUSTOM || p == of_other(.Background_Image) || p == of_other(.Mask) || int(p) >= P_WORDS && int(p) < P_OTHERS {
 		return value
 	}
-	is_list := p == of_other(.Transform) || p == of_other(.Filter)
+	is_list := p == of_other(.Transform) || p == of_other(.Filter) || p == of_other(.Backdrop_Filter)
 	if is_list || p == of_other(.Translate) || p == of_other(.Rotate) || p == of_other(.Scale) {
 		if under == "none" {
 			return value

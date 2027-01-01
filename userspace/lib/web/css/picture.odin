@@ -7,7 +7,7 @@ import "lib:web/html"
 What a style can name as a picture: an address, a gradient, a color, one out of several, or several at once.
 
 https://www.w3.org/TR/css-images-4/
-Left out: what filter() does to its picture, as for the property `filter`, image() with a direction or a part of a picture,
+Left out: filter() in another one, whose functions then do nothing, image() with a direction or a part of a picture,
 element(), a cross-fade() in another, and the old form of -webkit-cross-fade().
 */
 
@@ -15,6 +15,7 @@ Pick :: struct {
 	url:     Span, // of a file, or none
 	paint:   Span, // a gradient or a color, for gradient_read. With a `url` it is there until that is
 	fade:    Span, // a cross-fade(), for fades_read
+	filter:  Span, // what is done to it then, for filters_of
 	density: f32, // how many of the pixels of the file make one of the page. 0: nothing is to be seen
 }
 
@@ -89,6 +90,7 @@ pick_read :: proc "contextless" (r: ^Reader, t: ^Token, depth := 0) -> (pick: Pi
 			}
 			end = int(t.at)
 		}
+		pick.filter = span(from, end)
 		return pick, filters_fit(c, from, end)
 	case html.same(name, "light-dark"): // the first one, as for colors
 		one := next_solid(r)

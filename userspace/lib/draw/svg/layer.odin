@@ -24,7 +24,7 @@ POOL_MOST   :: 4 << 20
 POOL_LAYERS :: 10 // and in between, so many as large as the picture
 @(private = "file")
 BLUR_MOST   :: 1024 // pixels, for a deviation. A larger one looks nearly the same
-@(private = "file")
+@(private)
 BLUR_PAD    :: BLUR_MOST + 4 // beside a line: a little more than half a box
 
 // What is measured of an element before it is drawn, in its own coordinates
@@ -58,7 +58,7 @@ Layer :: struct {
 }
 
 // All about one filter while it is carried out
-@(private = "file")
+@(private)
 Job :: struct {
 	using chain:         ^Chain,
 	own:                 ^State, // of the element
@@ -73,7 +73,7 @@ Job :: struct {
 }
 
 // A layer as a step sees it
-@(private = "file")
+@(private)
 View :: struct {
 	pixels: []u32,
 	keep:   u32, // bits
@@ -166,7 +166,7 @@ rect_between :: proc "contextless" (low, high: [2]f64) -> draw.Rect {
 }
 
 // To the nearest whole pixels, but at least one
-@(private = "file")
+@(private)
 area_rect :: proc "contextless" (area: [4]f64, m: draw.Mat2D) -> draw.Rect {
 	low, high := corners_of(area, m)
 	if high.x - low.x >= 1 {
@@ -197,7 +197,9 @@ filter_draw :: proc "contextless" (r: ^Render, level, at, uses: int, used: ^Used
 	}
 	r.until = 0
 	job := Job{chain = chain, level = level, at = at, uses = uses, used = used}
-	box_find(r, &job)
+	if box_find(r, &job); r.sizing.low.x > r.sizing.high.x && is_shape(r, at) { // https://www.w3.org/TR/SVG2/geometry.html#Sizing
+		return true
+	}
 	s^ = own // what follows needs none of what was in there
 	job.own = &own
 	switch chain_read(r, &own, chain) {
@@ -292,16 +294,23 @@ filter_draw :: proc "contextless" (r: ^Render, level, at, uses: int, used: ^Used
 	return true
 }
 
-// The pixels that a layer has to have for what is seen through `clip`
+// Whether the element there is one that is not drawn at all if it has no size
 @(private = "file")
+is_shape :: proc "contextless" (r: ^Render, at: int) -> bool {
+	s := xml.Scanner{text = r.d.text, at = at}
+	t, _ := xml.token_next(&s)
+	switch t.name {
+	case "rect", "circle", "ellipse", "line", "path", "polygon", "polyline", "image": return true
+	}
+	return false
+}
+
+// The pixels that a layer has to have for what is seen through `clip`
+@(private)
 layer_rect :: proc "contextless" (job: ^Job, clip: draw.Rect, back: draw.Mat2D) -> draw.Rect {
 	reach: [2]f64
 	for &step in job.steps[:job.count] {
-		#partial switch step.kind {
-		case .Blur:   reach += 3 * step.blur
-		case .Offset: reach += {abs(step.by.x), abs(step.by.y)}
-		case .Shadow: reach += 3 * step.blur + {abs(step.by.x), abs(step.by.y)}
-		}
+		reach += step_reach(job.chain, &step, job.scale)
 	}
 	reach = reach * job.scale + 2 * f64(job.count)
 	low, high := corners_of({f64(clip.x), f64(clip.y), f64(clip.w), f64(clip.h)}, back)
@@ -323,7 +332,7 @@ layer_rect :: proc "contextless" (job: ^Job, clip: draw.Rect, back: draw.Mat2D) 
 
 // Finds out how long each layer is needed, and gives it a place. Returns how many there are: the first is the element
 // itself, then comes one for work, and one for the masks of clips.
-@(private = "file")
+@(private)
 slots_settle :: proc "contextless" (c: ^Chain, has_clips: bool) -> (count: int) {
 	first := 3 if has_clips else 2
 	busy: [STEPS_MOST]int // the last step that needs what is there
@@ -361,7 +370,7 @@ source_needed :: proc "contextless" (c: ^Chain) -> bool {
 	return false
 }
 
-@(private = "file")
+@(private)
 slot :: proc "contextless" (job: ^Job, at: int) -> []u32 {
 	return job.pixels[at * job.size:][:job.size]
 }
@@ -420,7 +429,12 @@ layer_draw :: proc "contextless" (r: ^Render, job: ^Job, out: []u32, step: ^Step
 		}
 	}
 	r.to = to
-	for &pixel, i in out {
+	layer_join(out, white)
+}
+
+// Leaves in `black` what was drawn on black and on white, as 0xAARRGGBB and premultiplied.
+layer_join :: proc "contextless" (black, white: []u32) {
+	for &pixel, i in black {
 		alpha := 255 // the largest of three, as each of them is rounded
 		for shift := uint(0); shift < 24; shift += 8 {
 			alpha = min(alpha, 255 - clamp(int(white[i] >> shift & 0xFF) - int(pixel >> shift & 0xFF), 0, 255))
@@ -484,7 +498,7 @@ plain_of :: #force_inline proc "contextless" (pixel: u32) -> u32 {
 // -- Steps --
 
 // What a step counts with: red, green, blue and alpha from 0 to 1, not premultiplied, by their numbers or their light
-@(private = "file")
+@(private)
 tint_open :: proc "contextless" (pixel: u32, is_light: bool) -> [4]f32 {
 	if pixel >> 24 == 0 {
 		return 0
@@ -497,7 +511,7 @@ tint_open :: proc "contextless" (pixel: u32, is_light: bool) -> [4]f32 {
 	return {f32(light[0]) / 65535, f32(light[1]) / 65535, f32(light[2]) / 65535, f32(plain >> 24) / 255}
 }
 
-@(private = "file")
+@(private)
 tint_close :: proc "contextless" (tint: [4]f32, is_light: bool) -> u32 {
 	a := u32(clamp(tint[3], 0, 1) * 255 + 0.5)
 	pixel := a << 24
@@ -509,7 +523,7 @@ tint_close :: proc "contextless" (tint: [4]f32, is_light: bool) -> u32 {
 	return pixel
 }
 
-@(private = "file")
+@(private)
 step_do :: proc "contextless" (r: ^Render, job: ^Job, step: ^Step) {
 	out := slot(job, step.slot)
 	a, b := view_of(job, step.inputs[0]), view_of(job, step.inputs[1])
@@ -562,6 +576,12 @@ step_do :: proc "contextless" (r: ^Render, job: ^Job, step: ^Step) {
 			}
 		}
 	case .Transfer: transfer_do(r, job, step, a, out)
+	case .Tile:     tile_do(r, job, step, a, out)
+	case .Morph:    morph_do(r, job, step, a, out)
+	case .Displace: displace_do(r, job, step, a, b, out)
+	case .Convolve: convolve_do(r, job, step, a, out)
+	case .Noise:    noise_do(r, job, step, out)
+	case .Light:    light_do(r, job, step, a, out)
 	case .Blend:
 		for &pixel, i in out {
 			pixel = blend_two(a.pixels[i] & a.keep, b.pixels[i] & b.keep, step.word, step.is_light)
@@ -608,7 +628,7 @@ over :: proc "contextless" (upper: u32, lower: [4]f32, is_light: bool) -> u32 {
 }
 
 // From a sum of premultiplied colors
-@(private = "file")
+@(private)
 plain_tint :: #force_inline proc "contextless" (sum: [4]f32, alpha: f32) -> [4]f32 {
 	if alpha <= 0 {
 		return 0
@@ -831,7 +851,7 @@ spread :: proc "contextless" (job: ^Job, halves: []u32, deviation: [2]f64) {
 line_spread :: proc "contextless" (job: ^Job, line: []u32, count, step: int, deviation: f64) {
 	wide := int(min(deviation, BLUR_MOST) * 3 * 2.5066282746 / 4 + 0.5) // 3 sqrt(2 pi) / 4, as the specification has it
 	half := wide / 2
-	pad := half + 1 if deviation >= 2 else 0
+	pad := half + 1 if deviation >= 2 else 7 if job.is_mirrored else 0
 	long := count + 2 * pad
 	from, to := job.lines[0][:long], job.lines[1][:long]
 	for i in 0 ..< pad {
@@ -840,16 +860,37 @@ line_spread :: proc "contextless" (job: ^Job, line: []u32, count, step: int, dev
 	for i in 0 ..< count {
 		from[pad + i] = line[i * step]
 	}
+	if job.is_mirrored {
+		line_mirror(from, pad)
+	}
 	if deviation < 2 {
 		line_sharp(from, to, deviation)
 	} else {
 		less := 1 - wide & 1 // boxes with an even side stand half a pixel to the left, and then to the right
 		line_mean(from, to, half, half - less)
+		if job.is_mirrored {
+			line_mirror(to, pad)
+		}
 		line_mean(to, from, half - less, half)
+		if job.is_mirrored {
+			line_mirror(from, pad)
+		}
 		line_mean(from, to, half, half)
 	}
 	for i in 0 ..< count {
 		line[i * step] = to[pad + i]
+	}
+}
+
+// Fills the room beside a line with what is at the other side of its ends, back and forth if it is short.
+// https://drafts.csswg.org/filter-effects-2/#backdrop-filter-operation
+@(private = "file")
+line_mirror :: proc "contextless" (line: []u32, pad: int) {
+	count := len(line) - 2 * pad
+	for i in 0 ..< pad {
+		at := i % (2 * count)
+		at = at if at < count else 2 * count - 1 - at
+		line[pad - 1 - i], line[pad + count + i] = line[pad + at], line[pad + count - 1 - at]
 	}
 }
 

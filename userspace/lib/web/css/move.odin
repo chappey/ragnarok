@@ -161,7 +161,7 @@ moves :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
 
 // Whether what is fixed in an element stays in it. https://www.w3.org/TR/css-position-3/#fixed-cb
 holds_fixed :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
-	return moves(c, s) || rare_of(c, s).filter.count > 0
+	return moves(c, s) || .Holds in effects_of(c, s)
 }
 
 // For a box of that size, from its upper left corner: see box_of
@@ -207,7 +207,7 @@ view_name_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (kept: Span,
 // https://www.w3.org/TR/css-transforms-2/#grouping-property-values
 is_deep :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
 	return s.word[.Transform_Style] == .Preserve_3d && s.word[.Overflow_X] == .Visible && s.word[.Overflow_Y] == .Visible && s.opacity >= 1 &&
-		!s.masked && rare_of(c, s).filter.count == 0 && rare_of(c, s).view_name.count == 0 && s.word[.Clip] == .Visible && s.word[.Clip_Path] == .Visible && .Paint not_in keeps_of(c, s)
+		.Root not_in effects_of(c, s) && rare_of(c, s).view_name.count == 0 && s.word[.Clip] == .Visible && .Paint not_in keeps_of(c, s)
 }
 
 // `transform` alone, as if all of it was around the corner of the box
@@ -360,116 +360,8 @@ move_read :: proc "contextless" (c: ^Sheets, property: Property, from, to: int) 
 	return true
 }
 
-// Keeps the functions of a filter if they are good ones. https://www.w3.org/TR/filter-effects-1/#FilterProperty
-@(private)
-filter_read :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
-	r := Reader{c, from, to}
-	s := span(from, to)
-	if t := next_solid(&r); t.kind == .Ident {
-		if word_find(text_of(c, t.text)) != .None || next_solid(&r).kind != .End {
-			return false
-		}
-		s = {}
-	} else if !filters_fit(c, from, to) {
-		return false
-	}
-	put(c, of_other(.Filter), {kind = .Text, span = s})
-	return true
-}
-
-// Whether these are the functions of a filter, at least one
-@(private)
-filters_fit :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
-	r := Reader{c, from, to}
-	sizes := Sizes{font = 16, root = 16, line = 18}
-	t := next_solid(&r)
-	if t.kind == .End {
-		return false
-	}
-	for ; t.kind != .End; t = next_solid(&r) {
-		if t.kind == .Url {
-			continue
-		}
-		if t.kind != .Function {
-			return false
-		}
-		start, end := r.at, 0
-		for depth := 1; depth > 0; {
-			one := next(&r)
-			#partial switch one.kind {
-			case .Open, .Function: depth += 1
-			case .Close:           depth -= 1
-			case .End:             return false
-			}
-			end = int(one.at)
-		}
-		filter_fits(c, text_of(c, t.text), start, end, &sizes) or_return
-	}
-	return true
-}
-
-@(private = "file")
-filter_fits :: proc "contextless" (c: ^Sheets, name: string, from, to: int, sizes: ^Sizes) -> bool {
-	inside := Reader{c, from, to}
-	is_empty := next_solid(&inside).kind == .End
-	if html.same(name, "drop-shadow") {
-		pieces: [PIECES_MOST]Piece
-		count := pieces_read(c, from, to, sizes, &pieces) or_return
-		lengths, colors := 0, 0
-		for piece, i in pieces[:count] {
-			#partial switch piece.d.kind {
-			case .Color, .Current:
-				colors += 1
-				if i != 0 && i != count - 1 {
-					return false
-				}
-			case .Length, .Number:
-				if piece.d.kind == .Number && piece.d.number != 0 || lengths == 2 && piece.d.number < 0 {
-					return false
-				}
-				lengths += 1
-			case: return false
-			}
-			if piece.comma || piece.slash {
-				return false
-			}
-		}
-		return colors < 2 && (lengths == 2 || lengths == 3)
-	}
-	if html.same(name, "url") {
-		return !is_empty
-	}
-	if html.same(name, "hue-rotate") {
-		if is_empty {
-			return true
-		}
-		a := argument_read(c, from, to, sizes) or_return
-		return a.is_angle
-	}
-	is_blur := html.same(name, "blur")
-	if !is_blur {
-		known := false
-		for one in ([?]string{"brightness", "contrast", "grayscale", "invert", "opacity", "saturate", "sepia"}) {
-			known ||= html.same(name, one)
-		}
-		if !known {
-			return false
-		}
-	}
-	if is_empty {
-		return true
-	}
-	pieces: [PIECES_MOST]Piece
-	count := pieces_read(c, from, to, sizes, &pieces) or_return
-	d := pieces[0].d
-	if count != 1 || d.number < 0 && !d.computed {
-		return false
-	}
-	return d.kind == .Length || d.kind == .Number && d.number == 0 if is_blur else d.kind == .Number || d.kind == .Percent
-}
-
 // A number, a length or an angle, in radians
-@(private = "file")
+@(private)
 Argument :: struct {
 	value:     f32,
 	part:      f32, // of a size, on top of it
@@ -478,7 +370,7 @@ Argument :: struct {
 	is_length: bool, // or a part of one
 }
 
-@(private = "file")
+@(private)
 argument_read :: proc "contextless" (c: ^Sheets, from, to: int, sizes: ^Sizes) -> (a: Argument, ok: bool) {
 	r := Reader{c, from, to}
 	t := next_solid(&r)

@@ -1,5 +1,6 @@
 package svg
 
+import "lib:encoding/hex"
 import "lib:encoding/xml"
 import "lib:math"
 import "lib:strings"
@@ -30,6 +31,12 @@ Step_Kind :: enum u8 {
 	Image, // at: the element that is drawn, and by: where its corner goes
 	Back, // what is behind the element in the group around it, if that is an isolated one
 	Paint, // fill or stroke of the element, by the word
+	Tile, // tile. This one and those that follow are in primitive.odin, and read `attributes`
+	Morph, // by: how far, and word: the operator
+	Displace, // by: how far at most, twice
+	Convolve,
+	Noise,
+	Light, // color, word: the name of the element, and at: what is in it, or 0
 }
 
 @(private)
@@ -48,6 +55,10 @@ Step :: struct {
 	kind:          Step_Kind,
 	is_light:      bool, // it counts with light, and not with the numbers of sRGB
 	is_everywhere: bool, // a function has no region
+	is_boxed:      bool, // as Chain.is_boxed
+	is_tainted:    bool, // currentColor is in it, which a page may not find out: see displace_do
+	attributes:    string,
+	tile:          [4]f64, // the area of what is repeated
 	name:          string,
 	word:          string,
 	inputs:        [2]Input,
@@ -75,6 +86,8 @@ Chain :: struct {
 	region:           [4]f64,
 	is_everywhere:    bool,
 	is_boxed:         bool, // its lengths are parts of the box
+	space:            string, // color-interpolation-filters, as what is around the filter has it
+	is_mirrored:      bool, // beyond an edge of the layer comes what is before it, and not nothing
 }
 
 @(private)
@@ -133,14 +146,17 @@ chain_read :: proc "contextless" (r: ^Render, own: ^State, c: ^Chain) -> Chain_S
 	return .Filter if c.count > 0 else .Nothing
 }
 
-@(private = "file")
+@(private)
 step_add :: proc "contextless" (c: ^Chain, kind: Step_Kind, a := Input{from = NOTHING}, b := Input{from = NOTHING}) -> ^Step {
 	c.is_full ||= c.count == STEPS_MOST
 	at := min(c.count, STEPS_MOST - 1)
 	c.count = at + 1
 	c.previous = {from = at}
 	step := &c.steps[at]
-	step^ = {kind = kind, inputs = {a, b}, area = c.region, is_everywhere = c.is_everywhere, last = at}
+	step^ = {
+		kind = kind, inputs = {a, b}, area = c.region, is_everywhere = c.is_everywhere, last = at, is_boxed = c.is_boxed,
+		is_tainted = is_tainted(c, a) || is_tainted(c, b),
+	}
 	return step
 }
 
@@ -214,25 +230,62 @@ deviation_read :: proc "contextless" (attributes: string, usual: f64) -> [2]f64 
 	return {x, y}
 }
 
-// https://www.w3.org/TR/filter-effects-1/#FloodColorProperty
+// flood-color or lighting-color: https://www.w3.org/TR/filter-effects-1/#FloodColorProperty
 @(private = "file")
-flood_read :: proc "contextless" (own: ^State, attributes: string) -> u32 {
-	color := u32(0xFF000000)
-	if value := look_find(attributes, "flood-color"); same(value, "currentcolor") {
-		color = own.color
-	} else if one, ok := css.color_parse(value); ok && value != "" {
-		color = one
+tint_find :: proc "contextless" (own: ^State, attributes, name: string, usual: u32) -> (color: u32, is_tainted: bool) {
+	ok: bool
+	color, is_tainted, ok = color_read(own, look_find(attributes, name))
+	return color if ok else usual, is_tainted
+}
+
+// A color that currentColor can be a part of: is_tainted
+@(private = "file")
+color_read :: proc "contextless" (own: ^State, text: string) -> (color: u32, is_tainted, ok: bool) {
+	NAME :: "currentcolor"
+	if text == "" {
+		return
 	}
+	if same(text, NAME) {
+		return own.color, true, true
+	}
+	whole: [css.COLOR_BYTES_MOST]u8
+	count := 0
+	for i := 0; i < len(text); { // that is not known where colors are read, so it is written out
+		is_own := i + len(NAME) <= len(text) && same(text[i:][:len(NAME)], NAME)
+		if count + 9 > len(whole) {
+			return
+		}
+		if !is_own {
+			whole[count] = text[i]
+			count, i = count + 1, i + 1
+			continue
+		}
+		is_tainted = true
+		whole[count] = '#'
+		rgba := own.color << 8 | own.color >> 24
+		for k in 0 ..< uint(8) {
+			whole[count + 1 + int(k)] = hex.digit(u8(rgba >> (28 - 4 * k)))
+		}
+		count, i = count + 9, i + len(NAME)
+	}
+	color, ok = css.color_parse(string(whole[:count]))
+	return
+}
+
+@(private = "file")
+flood_read :: proc "contextless" (own: ^State, attributes: string) -> (made: u32, is_tainted: bool) {
+	color: u32
+	color, is_tainted = tint_find(own, attributes, "flood-color", 0xFF000000)
 	part := f64(1)
 	if value := look_find(attributes, "flood-opacity"); value != "" {
 		part_read(&part, value)
 	}
-	return color & 0xFFFFFF | u32(f64(color >> 24) * part + 0.5) << 24
+	return color & 0xFFFFFF | u32(f64(color >> 24) * part + 0.5) << 24, is_tainted
 }
 
 // Adds the steps of the <filter> that begins at `at`. What it does not say, or if it has nothing in it, the one that it
 // links to has. https://www.w3.org/TR/filter-effects-1/#FilterElement
-@(private = "file")
+@(private)
 filter_read :: proc "contextless" (r: ^Render, own: ^State, c: ^Chain, at: int, is_alone: bool) -> Chain_State {
 	links: [LINKS_MOST]string // their attributes
 	count := 0
@@ -292,6 +345,7 @@ filter_read :: proc "contextless" (r: ^Render, own: ^State, c: ^Chain, at: int, 
 	c.low = {min(c.low.x, c.region[0]), min(c.low.y, c.region[1])}
 	c.high = {max(c.high.x, c.region[0] + c.region[2]), max(c.high.y, c.region[1] + c.region[3])}
 	c.is_everywhere = false
+	c.space = space_around(r, at)
 	c.source = c.previous
 	c.first = c.count
 	if !is_alone { // else there is nothing outside of the region
@@ -319,6 +373,34 @@ filter_read :: proc "contextless" (r: ^Render, own: ^State, c: ^Chain, at: int, 
 	return .Filter if steps > 0 else .Nothing
 }
 
+// What the innermost element around a place in the text says about color-interpolation-filters
+@(private = "file")
+space_around :: proc "contextless" (r: ^Render, at: int) -> string {
+	spaces: [LEVELS_MOST]string
+	level := 0
+	s := xml.Scanner{text = r.d.text}
+	for s.at < at {
+		t := xml.token_next(&s) or_break
+		if s.at > at {
+			break
+		}
+		#partial switch t.kind {
+		case .Close: level = max(level - 1, 0)
+		case .Open:
+			if t.is_empty {
+				continue
+			}
+			if level < len(spaces) - 1 {
+				own := look_find(t.attributes, "color-interpolation-filters")
+				spaces[level + 1] = spaces[level] if own == "" || own == "inherit" else own
+			}
+			level += 1
+		}
+	}
+	charge(r, at)
+	return spaces[min(level, len(spaces) - 1)]
+}
+
 // Parts of a box, as they are there
 @(private = "file")
 boxed :: proc "contextless" (box, part: [4]f64) -> [4]f64 {
@@ -337,7 +419,7 @@ primitive_read :: proc "contextless" (r: ^Render, own: ^State, c: ^Chain, t: ^xm
 	switch t.name {
 	case "feFlood":
 		step = step_add(c, .Flood)
-		step.color = flood_read(own, a)
+		step.color, step.is_tainted = flood_read(own, a)
 	case "feGaussianBlur":
 		step = step_add(c, .Blur, input_read(c, a, "in"))
 		step.blur = deviation_read(a, 0) * unit
@@ -348,7 +430,9 @@ primitive_read :: proc "contextless" (r: ^Render, own: ^State, c: ^Chain, t: ^xm
 		step = step_add(c, .Shadow, input_read(c, a, "in"))
 		step.by = [2]f64{number_find(a, "dx", 2), number_find(a, "dy", 2)} * unit
 		step.blur = deviation_read(a, 2) * unit
-		step.color = flood_read(own, a)
+		is_own: bool
+		step.color, is_own = flood_read(own, a)
+		step.is_tainted ||= is_own
 	case "feBlend", "feComposite":
 		over, under := input_read(c, a, "in"), input_read(c, a, "in2")
 		is_blend := t.name == "feBlend"
@@ -391,9 +475,32 @@ primitive_read :: proc "contextless" (r: ^Render, own: ^State, c: ^Chain, t: ^xm
 		}
 		step = step_add(c, .Image)
 		step.at = one.at
+	case "feTile":
+		from := input_read(c, a, "in")
+		step = step_add(c, .Tile, from)
+		step.tile = c.region if from.from < 0 || c.steps[from.from].is_everywhere else c.steps[from.from].area
+	case "feMorphology":
+		x, y := pair_find(a, "radius", 0)
+		step = step_add(c, .Morph, input_read(c, a, "in"))
+		step.by = {x, y} * unit if x >= 0 && y >= 0 else 0
+		step.word, _ = xml.attribute(a, "operator")
+	case "feDisplacementMap":
+		from, by := input_read(c, a, "in"), input_read(c, a, "in2")
+		step = step_add(c, .Displace, from, by)
+		step.by = number_find(a, "scale", 0) * (math.sqrt((unit.x * unit.x + unit.y * unit.y) / 2) if c.is_boxed else 1)
+	case "feConvolveMatrix": step = step_add(c, .Convolve, input_read(c, a, "in"))
+	case "feTurbulence":     step = step_add(c, .Noise)
+	case "feDiffuseLighting", "feSpecularLighting":
+		step = step_add(c, .Light, input_read(c, a, "in"))
+		is_own: bool
+		step.color, is_own = tint_find(own, a, "lighting-color", 0xFFFFFFFF)
+		step.is_tainted ||= is_own
+		step.word = t.name
+		step.at = 0 if t.is_empty else inside.at
 	case:
 		return false
 	}
+	step.attributes = a
 	step.name, _ = xml.attribute(a, "result")
 	step.name = strings.trim_controls(step.name)
 
@@ -417,6 +524,9 @@ primitive_read :: proc "contextless" (r: ^Render, own: ^State, c: ^Chain, t: ^xm
 	space := look_find(a, "color-interpolation-filters")
 	if space == "" || space == "inherit" {
 		space = look_find(filter, "color-interpolation-filters")
+	}
+	if space == "" || space == "inherit" {
+		space = c.space
 	}
 	for &one in c.steps[min(first, c.count - 1):c.count] {
 		one.is_light = !same(space, "sRGB")
@@ -495,29 +605,41 @@ hue_matrix :: proc "contextless" (degrees: f64) -> [20]f32 {
 	}
 }
 
-// Adds a function: https://www.w3.org/TR/filter-effects-1/#supported-filter-functions. A mistake in one of them makes
-// the whole list count as none.
+// Adds a function that is written in an attribute: https://www.w3.org/TR/filter-effects-1/#supported-filter-functions. A
+// mistake in one of them makes the whole list count as none.
 @(private = "file")
 function_read :: proc "contextless" (own: ^State, c: ^Chain, name, inside: string) -> bool {
-	source := c.previous
+	f := css.Filter{amount = 1}
 	switch name {
 	case "blur":
 		v, ok := length_read(inside, own.letter)
 		if inside != "" && (!ok || v.is_part || v.number < 0) {
 			return false
 		}
-		step_add(c, .Blur, source).blur = v.number
+		f.kind, f.blur = .Blur, f32(v.number)
+		function_add(c, &f)
 		return true
-	case "drop-shadow": return shadow_read(own, c, inside)
+	case "drop-shadow":
+		f = shadow_read(own, inside) or_return
+		function_add(c, &f)
+		return true
 	case "hue-rotate":
 		degrees, ok := angle_read(inside)
 		if !ok {
 			return false
 		}
-		step_add(c, .Matrix, source).numbers = hue_matrix(degrees)
+		f.kind, f.amount = .Hue_Rotate, f32(degrees)
+		function_add(c, &f)
 		return true
+	case "brightness": f.kind = .Brightness
+	case "contrast":   f.kind = .Contrast
+	case "invert":     f.kind = .Invert
+	case "opacity":    f.kind = .Opacity
+	case "saturate":   f.kind = .Saturate
+	case "grayscale":  f.kind = .Grayscale
+	case "sepia":      f.kind = .Sepia
+	case: return false
 	}
-	amount := f32(1)
 	if inside != "" {
 		reader := Reader{text = inside}
 		value, ok := number_next(&reader)
@@ -525,18 +647,35 @@ function_read :: proc "contextless" (own: ^State, c: ^Chain, name, inside: strin
 		if !ok || value < 0 || unit != "" && unit != "%" {
 			return false
 		}
-		amount = f32(value / 100 if unit == "%" else value)
+		f.amount = f32(value / 100 if unit == "%" else value)
 	}
-	part := min(amount, 1)
+	function_add(c, &f)
+	return true
+}
+
+// Adds the step of any function but url(). Its lengths are in the coordinates of the element.
+@(private)
+function_add :: proc "contextless" (c: ^Chain, f: ^css.Filter) {
+	source := c.previous
+	part := min(f.amount, 1)
 	numbers: [20]f32
-	switch name {
-	case "brightness": numbers = scale_matrix(amount, 0, 1)
-	case "contrast":   numbers = scale_matrix(amount, 0.5 - 0.5 * amount, 1)
-	case "invert":     numbers = scale_matrix(1 - 2 * part, part, 1)
-	case "opacity":    numbers = scale_matrix(1, 0, part)
-	case "saturate":   numbers = saturate_matrix(amount)
-	case "grayscale":  numbers = saturate_matrix(1 - part)
-	case "sepia":
+	#partial switch f.kind {
+	case .Blur:
+		step_add(c, .Blur, source).blur = f64(f.blur)
+		return
+	case .Drop_Shadow:
+		step := step_add(c, .Shadow, source)
+		step.by, step.blur, step.color = {f64(f.by.x), f64(f.by.y)}, f64(f.blur), f.color
+		step.is_tainted ||= f.is_tainted
+		return
+	case .Hue_Rotate: numbers = hue_matrix(f64(f.amount))
+	case .Brightness: numbers = scale_matrix(f.amount, 0, 1)
+	case .Contrast:   numbers = scale_matrix(f.amount, 0.5 - 0.5 * f.amount, 1)
+	case .Invert:     numbers = scale_matrix(1 - 2 * part, part, 1)
+	case .Opacity:    numbers = scale_matrix(1, 0, part)
+	case .Saturate:   numbers = saturate_matrix(f.amount)
+	case .Grayscale:  numbers = saturate_matrix(1 - part)
+	case .Sepia:
 		i := 1 - part
 		numbers = {
 			0.393 + 0.607 * i, 0.769 - 0.769 * i, 0.189 - 0.189 * i, 0, 0,
@@ -544,18 +683,16 @@ function_read :: proc "contextless" (own: ^State, c: ^Chain, name, inside: strin
 			0.272 - 0.272 * i, 0.534 - 0.534 * i, 0.131 + 0.869 * i, 0, 0,
 			0, 0, 0, 1, 0,
 		}
-	case: return false
 	}
 	step_add(c, .Matrix, source).numbers = numbers
-	return true
 }
 
 // Two or three lengths, and a color in front of them or behind.
 // https://www.w3.org/TR/filter-effects-1/#funcdef-filter-drop-shadow
 @(private = "file")
-shadow_read :: proc "contextless" (own: ^State, c: ^Chain, inside: string) -> bool {
-	color := own.color
-	lengths: [3]f64
+shadow_read :: proc "contextless" (own: ^State, inside: string) -> (f: css.Filter, ok: bool) {
+	color, is_tainted := own.color, true
+	lengths: [3]f32
 	count := 0
 	has_color := false
 	rest := inside
@@ -567,28 +704,25 @@ shadow_read :: proc "contextless" (own: ^State, c: ^Chain, inside: string) -> bo
 		}
 		word := rest[:end]
 		rest = strings.trim_controls(rest[end:])
-		if v, ok := length_read(word, own.letter); ok {
+		if v, is_length := length_read(word, own.letter); is_length {
 			if count == 3 || v.is_part {
-				return false
+				return
 			}
-			lengths[count] = v.number
+			lengths[count] = f32(v.number)
 			count += 1
 			continue
 		}
-		one, ok := css.color_parse(word)
-		is_current := same(word, "currentcolor")
-		if has_color || !(ok || is_current) || count > 0 && rest != "" {
-			return false
+		one, is_own, is_color := color_read(own, word)
+		if has_color || !is_color || count > 0 && rest != "" {
+			return
 		}
 		has_color = true
-		color = color if is_current else one
+		color, is_tainted = one, is_own
 	}
 	if count < 2 || lengths[2] < 0 {
-		return false
+		return
 	}
-	step := step_add(c, .Shadow, c.previous)
-	step.by, step.blur, step.color = lengths.xy, lengths[2], color
-	return true
+	return {kind = .Drop_Shadow, by = lengths.xy, blur = lengths[2], color = color, is_tainted = is_tainted}, true
 }
 
 // In degrees. https://www.w3.org/TR/css-values-4/#angles

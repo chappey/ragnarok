@@ -163,8 +163,10 @@ page_show :: proc "contextless" (l: ^Layout, root, owner: u32) {
 @(private)
 context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, one: Late) {
 	first := sh.count
+	start, frames := l.out_count, l.frame_count
 	group_show(l, sh, one, true)
 	back := sh.back
+	waits := true // for what comes after all in the flow
 	for { // they stay in the order of the page, and more of them can be found on the way
 		best := -1
 		for i in first ..< sh.count {
@@ -172,25 +174,62 @@ context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, on
 				best = i
 			}
 		}
+		if waits && (best < 0 || sh.later[best].order >= 0) {
+			waits = false
+			inlines_last(l, start, frames)
+		}
 		if best < 0 {
 			break
 		}
 		next := sh.later[best]
 		sh.later[best].order = DONE
-		start, waits := l.out_count, sh.count
+		begin, found := l.out_count, sh.count
 		if is_context(l, next.box) {
 			context_show(l, sh, next)
-			sh.count = waits
+			sh.count = found
 		} else {
 			group_show(l, sh, next, true)
-			waits_turn(sh, best + 1, waits) // those in it come right behind it
+			waits_turn(sh, best + 1, found) // those in it come right behind it
 		}
 		if next.order < FLOAT { // behind all others but the box itself, and before those that went there already
-			outs_move(l, start, back)
-			back += l.out_count - start
+			outs_move(l, begin, back)
+			back += l.out_count - begin
 		}
 	}
 	sh.count = first
+}
+
+// Moves what is in inline elements with filters behind all else since `start`, as they are stacking contexts. `frames` is how
+// many there were then. If there is no room, it stays where it is.
+@(private = "file")
+inlines_last :: proc "contextless" (l: ^Layout, start, frames: int) {
+	is_last :: proc "contextless" (l: ^Layout, frame: u16, frames: int) -> bool {
+		for at := frame; int(at) >= frames; at = l.frames[at].outer {
+			if l.frames[at].is_inline {
+				return true
+			}
+		}
+		return false
+	}
+	any := false
+	for &f in l.frames[min(frames, l.frame_count):l.frame_count] {
+		any ||= f.is_inline
+	}
+	rest := l.outs[l.out_count:]
+	if !any || len(rest) < l.out_count - start {
+		return
+	}
+	at, count := start, 0
+	for i in start ..< l.out_count {
+		if is_last(l, l.outs[i].frame, frames) {
+			rest[count] = l.outs[i]
+			count += 1
+		} else {
+			l.outs[at] = l.outs[i]
+			at += 1
+		}
+	}
+	copy(l.outs[at:], rest[:count])
 }
 
 @(private)
@@ -204,7 +243,7 @@ turn :: proc "contextless" (list: []$T) {
 @(private)
 is_context :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	s := style(l, box)
-	return !s.z_auto && is_layered(l, box) || s.word[.Position] == .Fixed || s.word[.Position] == .Sticky || s.opacity < 1 || moves(l, box)
+	return !s.z_auto && is_layered(l, box) || s.word[.Position] == .Fixed || s.word[.Position] == .Sticky || s.opacity < 1 || moves(l, box) || .Context in effects_of(l, box)
 }
 
 // Whether its z-index counts
@@ -265,7 +304,7 @@ extent_note :: proc "contextless" (l: ^Layout, frame: u16, r: Rect) {
 			f.all_h = max(f.all_h, r.y + r.h - f.y)
 			return
 		case .Fixed: return
-		case .Sticky, .Following:
+		case .Sticky, .Following, .Filtered:
 		case .Moved: r = rect_moved(css.flat_of(f.m), r)
 		}
 		if at == 0 {
@@ -339,6 +378,85 @@ moves :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	}
 	around := box_around(l, box)
 	return around != 0 && css.is_deep(l.c, style(l, around))
+}
+
+// Those of parts of a table are left out, as their backgrounds are drawn by the cells.
+@(private)
+effects_of :: proc "contextless" (l: ^Layout, box: u32) -> css.Effects {
+	b := &l.boxes[box]
+	return {} if b.kind == .Row || b.kind == .Group || b.kind == .Column || b.kind == .Lines else css.effects_of(l.c, style(l, box))
+}
+
+/*
+The frame for what an inline element has in it: that of the innermost one with filters around it, which is made with the first
+that is shown, or `outer`. `x` and `y` are where the box with all of its lines is.
+https://www.w3.org/TR/filter-effects-1/#FilterProperty
+*/
+@(private)
+inline_frame :: #force_no_inline proc "contextless" (l: ^Layout, item, holder: u32, x, y: f32, outer: u16) -> u16 {
+	frame := outer
+	last := u32(0)
+	for { // from the outermost one to the innermost
+		next := u32(0)
+		for at := item; at != last; at = l.items[at].above {
+			if s := &l.c.styles[l.items[at].style]; s.rare != 0 && .Root in css.effects_of(l.c, s) && !(last != 0 && l.items[at].node == l.items[last].node && l.items[at].style == l.items[last].style) {
+				next = at
+			}
+		}
+		if next == 0 {
+			return frame
+		}
+		last = next
+		node, style_ := l.items[next].node, l.items[next].style
+		made := u16(0)
+		for i := l.frame_count - 1; i > 0 && made == 0; i -= 1 {
+			if f := &l.frames[i]; f.kind == .Filtered && f.node == node && f.style == style_ && f.outer == frame {
+				made = u16(i)
+			}
+		}
+		if made == 0 {
+			r := inline_bounds(l, holder, next)
+			dx, dy := moved_by(l, next, holder)
+			r.x, r.y = r.x + x + dx, r.y + y + dy
+			if made = frame_add(l, {kind = .Filtered, outer = frame, node = node, style = style_, rect = r, is_inline = true}); made == frame {
+				return frame
+			}
+			out_add(l, {kind = .Filter, frame = made, style = style_, x = r.x, y = r.y, w = r.w, h = r.h})
+		}
+		frame = made
+	}
+}
+
+// Whether an inline element is, or is in, the one of another item. One that a block interrupts has several.
+@(private = "file")
+is_part_of :: proc "contextless" (l: ^Layout, item, whole: u32) -> bool {
+	for at := item; at != 0; at = l.items[at].above {
+		if l.items[at].node == l.items[whole].node && l.items[at].style == l.items[whole].style {
+			return true
+		}
+	}
+	return false
+}
+
+// Around all boxes of an inline element, with the blocks in it, from the corner of the box that holds it
+@(private)
+inline_bounds :: proc "contextless" (l: ^Layout, holder, item: u32) -> Rect {
+	area := AREA_NONE
+	for child := l.boxes[holder].first; child != 0; child = l.boxes[child].next {
+		b := &l.boxes[child]
+		if b.kind != .Lines {
+			if b.item != 0 && !b.floats && !b.out && is_part_of(l, b.item, item) {
+				area_add(&area, {b.x, b.y, b.x + b.w, b.y + b.h})
+			}
+			continue
+		}
+		for &frag in l.frags[b.frag_first:][:b.frag_count] {
+			if frag.kind == .Back && frag.node == l.items[item].node && frag.style == l.items[item].style {
+				area_add(&area, {b.x + frag.x, b.y + frag.y, b.x + frag.x + frag.w, b.y + frag.y + frag.h})
+			}
+		}
+	}
+	return {area.x0, area.y0, area.x1 - area.x0, area.y1 - area.y0} if area.x0 <= area.x1 else {}
 }
 
 // The frame of the box of an element, if that says how what is in it is seen, or 0
@@ -509,19 +627,21 @@ frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place
 	if frag.box != 0 {
 		return frag.box
 	}
-	dx, dy := moved_by(l, frag.above, l.boxes[place.box].parent)
+	lines := &l.boxes[place.box]
+	dx, dy := moved_by(l, frag.above, lines.parent)
+	frame := inline_frame(l, frag.above, lines.parent, place.x - lines.x, place.y - lines.y, place.frame)
 	if frag.kind == .Text && frag.text == "" { // what an end with dots has left out
 		return 0
 	}
 	if s := &l.c.styles[frag.style]; s.word[.Visibility] == .Visible && s.opacity >= 0.05 {
 		out_add(l, {
-			kind = frag.kind, ends = frag.ends, frame = place.frame, style = frag.style, node = frag.node,
+			kind = frag.kind, ends = frag.ends, frame = frame, style = frag.style, node = frag.node,
 			x = place.x + frag.x + dx, y = place.y + frag.y + dy, w = frag.w, h = frag.h, baseline = frag.ascent, text = frag.text,
 			turned = frag.kind == .Text && frag.level & 1 == 1, plain = frag.plain, apart_up = frag.apart_up, cut = frag.cut,
 			gap_x = place.x + dx if frag.cut != 0 else 0,
 		}, frag.hangs)
 		if frag.kind == .Back {
-			outline_show(l, frag.style, place.frame, {place.x + frag.x + dx, place.y + frag.y + dy, frag.w, frag.h})
+			outline_show(l, frag.style, frame, {place.x + frag.x + dx, place.y + frag.y + dy, frag.w, frag.h})
 		}
 	}
 	return 0
@@ -589,16 +709,28 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		}
 		l.whole, place.whole = true, true
 	}
-	is_moved := moves(l, place.box)
+	if b.item != 0 && !now && !is_out { // else it has that of the inline element already
+		holder, x, y := b.parent, place.x, place.y
+		if l.boxes[holder].kind == .Lines {
+			x, y = x - l.boxes[holder].x, y - l.boxes[holder].y
+			holder = l.boxes[holder].parent
+		}
+		place.frame = inline_frame(l, b.item, holder, x, y, place.frame)
+	}
+	is_moved, effects := moves(l, place.box), effects_of(l, place.box)
 	if !now && sh.count < len(sh.later) && b.kind != .Cell && b.kind != .Row {
-		is_late := position != .Static || is_moved || s.opacity < 1 || !s.z_auto && is_layered(l, place.box)
+		is_late := position != .Static || is_moved || .Context in effects || s.opacity < 1 || !s.z_auto && is_layered(l, place.box)
 		if is_late || b.floats {
 			if is_out { // nothing cuts it off between it and that box
 				holder, item := holder_of(l, place.box)
 				if item != 0 && is_left_out(l, holder, item) {
 					return
 				}
-				place.frame = l.boxes[holder].frame if holder != 0 else 0
+				place.frame = l.boxes[holder].frame if holder != 0 else l.root_frame
+				if item != 0 && .Root in css.effects_of(l.c, &l.c.styles[l.items[item].style]) {
+					corner, _ := box_place(l, holder)
+					place.frame = inline_frame(l, item, holder, corner.x, corner.y, place.frame)
+				}
 			} else if b.floats {
 				place.frame = float_frame(l, place.box, place.y, place.frame)
 			}
@@ -636,7 +768,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		}
 	}
 	frame := Frame{outer = place.frame, node = b.node, style = b.style, rect = {x, y, b.w, b.h}}
-	if position == .Fixed && place.frame == 0 { // else it is in one that is transformed
+	if position == .Fixed && place.frame == l.root_frame { // else it is in one that is transformed
 		frame.kind = .Fixed
 		place.frame = frame_add(l, frame)
 		frame.outer = place.frame
@@ -656,6 +788,17 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	}
 	if is_moved || l.frames[place.frame].is_away { // what is in something that shares its space can be seen without that
 		place.frame = moved_frame(l, place.box, place.frame, frame)
+		frame.outer = place.frame
+	}
+	if .Root in effects {
+		frame.kind = .Filtered
+		place.frame = frame_add(l, frame)
+		if place.frame != frame.outer {
+			out_add(l, {kind = .Filter, frame = place.frame, style = b.style, x = x, y = y, w = b.w, h = b.h, ground = l.group.level})
+			if b.node == l.d.html {
+				l.root_frame = place.frame
+			}
+		}
 		frame.outer = place.frame
 	}
 	own = place.frame

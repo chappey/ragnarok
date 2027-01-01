@@ -6,6 +6,7 @@ It has no network and no files; what it needs from there comes from the program 
 // [doc:services/64#64]
 package page
 
+import "lib:dsa"
 import "lib:encoding/charset"
 import "lib:web/css"
 import "lib:draw/font"
@@ -15,7 +16,7 @@ import "lib:web/layout"
 
 Id :: html.Id
 
-// Our choices: how much a page can have. Some 66 MiB of memory together. The standard of HTML in one
+// Our choices: how much a page can have. Some 88 MiB of memory together. The standard of HTML in one
 // page of 887 KB of text takes 15,000 styles and shows 300 KB
 NODES_MOST     :: 120_000
 ATTRS_MOST     :: 160_000
@@ -61,6 +62,8 @@ Page :: struct {
 	in_group: bool,
 	group_used: int, // pixels of `group` that hold what is drawn aside around this
 	group_depth: int,
+	layers:   dsa.Arena, // over what is free behind `outs`, while something is painted: see filter.odin
+	covers:   bool, // only the shape of a Filter in the list is drawn, in white
 	pieces:   [PIECES_MOST]Piece, // see scene.odin
 	piece_count: int,
 	spread:   int, // pixels that were blurred for shadows of text in this painting
@@ -312,7 +315,7 @@ out_at :: proc "contextless" (p: ^Page, x, y: f32, backs := false) -> (out: int,
 			at, there = local(p, frame, {x, y}, backs)
 		}
 		if there && at.x >= o.x && at.x < o.x + o.w && at.y >= o.y && at.y < o.y + o.h {
-			if (o.node != 0 || o.kind == .Text) && o.kind != .Bars && p.styles[o.style].word[.Pointer_Events] != .None && !is_inert(p, o.node) {
+			if (o.node != 0 || o.kind == .Text) && o.kind != .Bars && o.kind != .Filter && p.styles[o.style].word[.Pointer_Events] != .None && !is_inert(p, o.node) {
 				return i, true
 			}
 		}

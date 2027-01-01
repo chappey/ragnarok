@@ -539,7 +539,7 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 		if p.error != .None {
 			r.is_cut = true
 		}
-		if s.is_hidden || p.op_count == 0 {
+		if s.is_hidden && !r.sizing.is_on || p.op_count == 0 { // its box counts for a filter all the same
 			return
 		}
 		clip_apply(r, s, p)
