@@ -926,7 +926,11 @@ handler_get :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> Value {
 		}
 		scopes[2] = js.object_value(h)
 	}
-	f, error := js.vm_function(vm, name, params[:5 if is_error else 1], source, document_address(d, owner_of(d, id)), 1, scope, ..scopes[:])
+	// Names in `import()` count from the base of the document, whatever script has put the text there.
+	// https://html.spec.whatwg.org/multipage/webappapis.html#getting-the-current-value-of-the-event-handler
+	room: [url.BYTES_MOST]u8
+	base := text_value(vm, base_of(d, room[:], owner_of(d, id))) or_else js.UNDEFINED
+	f, error := js.vm_function(vm, name, params[:5 if is_error else 1], source, document_address(d, owner_of(d, id)), 1, scope, base, ..scopes[:])
 	if error != .None {
 		if error != .Thrown {
 			return js.NULL

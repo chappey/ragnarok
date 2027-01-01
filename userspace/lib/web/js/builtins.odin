@@ -1127,7 +1127,7 @@ function_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		put_string(&b, s)
 	}
 	params := builder_done(&b) or_return
-	result = function_from_text(vm, traits, "anonymous", as_string(params), body, "", 1, scope_running(vm)) or_return
+	result = function_from_text(vm, traits, "anonymous", as_string(params), body, "", 1, scope_running(vm), UNDEFINED) or_return
 	if vm.new_target != UNDEFINED && vm.new_target != object_value(vm.callee) { // super() in a class
 		usual := Proto.Function
 		if traits != {} {
@@ -1148,7 +1148,7 @@ may_evaluate :: proc "contextless" (vm: ^VM) -> bool {
 // `line` is that of the function itself, whose body begins two lines after it.
 // https://262.ecma-international.org/11.0/#sec-createdynamicfunction
 @(private)
-function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u16], name: string, params, body: ^String, source_name: string, line: u32, scope: ^Scope, scopes: ..Value) -> (result: Value, ok: bool) {
+function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u16], name: string, params, body: ^String, source_name: string, line: u32, scope: ^Scope, base: Value, scopes: ..Value) -> (result: Value, ok: bool) {
 	b := builder(vm)
 	put_text(&b, "(async function" if .Async in traits else "(function")
 	put_text(&b, "* " if .Generator in traits else " ")
@@ -1162,7 +1162,7 @@ function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u1
 	source := builder_done(&b) or_return
 	text := string_utf8(vm, as_string(source), true) or_return
 	size := string_bytes(body) if .Wide in body.flags else int(body.length)
-	f := function_from_source(vm, text, source_name, line, .Function, len(text) - len(END) - size - len("{\n"), len(scopes), scope = scope)
+	f := function_from_source(vm, text, source_name, line, .Function, len(text) - len(END) - size - len("{\n"), len(scopes), scope = scope, base = base)
 	(f != nil) or_return
 	return call(vm, object_value(f), object_value(scope.global), ..scopes)
 }

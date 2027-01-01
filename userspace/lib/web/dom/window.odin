@@ -190,9 +190,9 @@ base_of :: proc "contextless" (d: ^Dom, buffer: []u8, root := html.ROOT) -> stri
 		return document_base(d, buffer, root)
 	}
 	doc := doc(d)
-	for at := doc.nodes[doc.head].first if doc.head != 0 else 0; at != 0; at = doc.nodes[at].next {
+	for at := html.ROOT if doc.has_base else 0; at != 0; at = html.following(doc, at) {
 		spend(d, 1)
-		if n := &doc.nodes[at]; n.kind == .Element && n.tag == .Base {
+		if n := &doc.nodes[at]; n.kind == .Element && n.tag == .Base && n.space == .None {
 			if href, has := attr_of(d, at, "href"); has {
 				if whole, fine := resolve(d, buffer, d.address, href); fine && is_base(whole) {
 					return whole
@@ -458,8 +458,11 @@ timer_make :: proc "contextless" (vm: ^VM, args: []Value, repeats: bool) -> (res
 		delay = max(delay, 4)
 	}
 	list := js.UNDEFINED
-	if js.is_string(f) {
-		list = js.scope_value(js.scope_running(vm))
+	if js.is_string(f) { // https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps
+		base, owner := js.vm_origin_running(vm)
+		a := js.array_of(vm, js.scope_value(js.scope_running(vm)), base, js.int_value(i32(owner)))
+		(a != nil) or_return
+		list = js.object_value(a)
 	} else if len(args) > 2 {
 		a := js.array_of(vm, ..args[2:])
 		(a != nil) or_return
@@ -573,7 +576,7 @@ timer_run :: proc "contextless" (d: ^Dom, frames := true) -> (ran: bool) {
 	js.keep(vm, t.callback)
 	js.keep(vm, t.args)
 	args: []Value
-	if t.args != js.UNDEFINED && !js.is_string(t.callback) {
+	if t.args != js.UNDEFINED {
 		list := (^js.Array)(js.as_object(t.args))
 		args = list.items[:list.count]
 	}
@@ -585,7 +588,7 @@ timer_run :: proc "contextless" (d: ^Dom, frames := true) -> (ran: bool) {
 	eval_look(d)
 	if js.is_string(t.callback) {
 		if text, ok := js.string_utf8(vm, js.as_string(t.callback)); ok {
-			script_do(d, 0, text, d.address, (^js.Scope)(js.as_pointer(t.args)))
+			script_do(d, 0, text, d.address, (^js.Scope)(js.as_pointer(args[0])), args[1], u32(js.as_int(args[2])))
 		}
 	} else if _, caught, threw, ok := js.vm_call_guarded(vm, t.callback, js.vm_global_of(vm, t.callback), ..args); ok && threw {
 		complain(d, caught)
@@ -881,10 +884,32 @@ script_inline :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	return script_do(d, id, text, document_address(d, owner_of(d, id)))
 }
 
-// `text` is copied before any of it runs. False if the script has to end. One that is in no element belongs to the page, if `scope`
-// is nil.
+/*
+What names in `import()` count from in a script, if that is not its name: for one that stands in the page, the base of its document as
+it is now. The name of one with an address is that address, unless whoever brought it has another name for it.
+https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element
+*/
+@(private = "file")
+script_base :: proc "contextless" (d: ^Dom, id: Id, name: string) -> (base: Value, ok: bool) {
+	room: [url.BYTES_MOST]u8
+	src, has := attr_of(d, id, "src")
+	if !has {
+		return text_value(&d.vm, base_of(d, room[:], owner_of(d, id)))
+	}
+	if _, is_address := resolve(d, room[:], "", name); is_address || url.is_data(name) {
+		return js.UNDEFINED, true
+	}
+	whole, fine := address_in(d, room[:], id, src)
+	if !fine {
+		return js.UNDEFINED, true
+	}
+	return text_value(&d.vm, whole)
+}
+
+// `text` is copied before any of it runs. False if the script has to end. One that is in no element belongs to the page if `scope`
+// is nil, and has the `base` and the `owner` of js.vm_eval.
 @(private)
-script_do :: proc "contextless" (d: ^Dom, id: Id, text, name: string, scope: ^js.Scope = nil) -> bool {
+script_do :: proc "contextless" (d: ^Dom, id: Id, text, name: string, scope: ^js.Scope = nil, base := js.UNDEFINED, owner: u32 = 0) -> bool {
 	if d.ended != .None {
 		return false
 	}
@@ -903,16 +928,21 @@ script_do :: proc "contextless" (d: ^Dom, id: Id, text, name: string, scope: ^js
 		d.script = v if is_shown(d, id) else js.NULL
 	}
 	Source_Text :: struct {
+		id:         Id,
 		text, name: string,
-		nonce:      u16,
+		base:       Value,
+		owner:      u32,
 		scope:      ^js.Scope,
 	}
 	eval :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 		s := (^Source_Text)(data)
-		_, error := js.vm_eval(&d.vm, s.text, s.name, owner = u32(s.nonce), scope = s.scope)
+		if s.id != 0 {
+			s.base = script_base(d, s.id, s.name) or_return
+		}
+		_, error := js.vm_eval(&d.vm, s.text, s.name, owner = s.owner, scope = s.scope, base = s.base)
 		return error == .None
 	}
-	source := Source_Text{text, name, nonce_of(d, id) if id != 0 else 0, scope}
+	source := Source_Text{id, text, name, base, u32(nonce_of(d, id)) if id != 0 else owner, scope}
 	entry := d.entry
 	defer d.entry = entry
 	d.entry = vm.frame_count

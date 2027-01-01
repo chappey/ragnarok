@@ -336,6 +336,7 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		return
 	case .Source:
 		mark(vm, (^Source)(h).name)
+		mark(vm, (^Source)(h).base)
 		mark_block(vm, (^Source)(h).module)
 		mark_block(vm, (^Source)(h).scope)
 		return

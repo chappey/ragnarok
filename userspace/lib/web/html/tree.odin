@@ -66,7 +66,7 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, said := chars
 	d.quirks, d.cut = false, false
 	d.html, d.head, d.body = 0, 0, 0
 	d.free, d.dead, d.serial = 0, 0, 0
-	d.has_shadows, d.work = false, 0
+	d.has_shadows, d.has_base, d.work = false, false, 0
 	p^ = {}
 	p.d, p.shadows, p.top = d, true, ROOT
 	input_take(d, data, said)

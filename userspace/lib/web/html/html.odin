@@ -88,6 +88,7 @@ Document :: struct {
 	free, dead: Id, // of the lists of what can be used again, now and later
 	packed_used, packed_attrs: int, // how much there was after the last `compact`
 	has_shadows: bool, // some element has or had a shadow tree
+	has_base:   bool, // there is or was some <base>
 	work:       int, // grows with what was looked at for slots, so that a caller can say what something cost
 }
 

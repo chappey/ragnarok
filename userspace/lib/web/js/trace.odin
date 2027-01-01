@@ -20,6 +20,7 @@ TRACE_MOST  :: 200
 Source :: struct {
 	using header: Header,
 	name:         Value, // where it is from, as the host says: an address, or ""
+	base:         Value, // what names in `import()` count from: its name if the host says nothing else
 	line:         u32, // the number of its first line. For a function of the host that is not in the page, and so 0 or 2^32 - 1
 	length:       u32,
 	owner:        u32, // a number of the host, for `VM.on_import`. What a script evaluates has the one of that script
@@ -69,7 +70,7 @@ source_new :: proc "contextless" (vm: ^VM, text, name: string, line: u32) -> ^So
 	}
 	s := (^Source)(block_new(vm, .Source, size_of(Source) + len(text)))
 	if s != nil {
-		s.name, s.line, s.length, s.scope = string_value(of), line, u32(len(text)), vm.scope
+		s.name, s.base, s.line, s.length, s.scope = string_value(of), string_value(of), line, u32(len(text)), vm.scope
 		intrinsics.mem_copy_non_overlapping(rawptr(uintptr(s) + size_of(Source)), raw_data(text), len(text))
 		vm.fuel -= i64(len(text) >> 6)
 	}

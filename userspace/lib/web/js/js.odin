@@ -76,8 +76,8 @@ Random_Proc :: #type proc "contextless" (user_ptr: rawptr, into: []u8) -> bool
 Wait_Proc :: #type proc "contextless" (user_ptr: rawptr, milliseconds: f64) -> bool
 
 // A script asks for a module with `import()`. The host notes that, and does nothing else with the VM before it has returned: later it
-// calls `vm_import_run` or `vm_import_fail` with the promise, which it has to keep by `vm_retain`. `from` is the name of the script,
-// and `owner` the number that it was given.
+// calls `vm_import_run` or `vm_import_fail` with the promise, which it has to keep by `vm_retain`. `from` is the base of the script,
+// and `owner` the number that it was given. What a script evaluates has those of that script.
 // False only if there is no memory for the note.
 Import_Proc :: #type proc "contextless" (vm: ^VM, user_ptr: rawptr, from: Value, owner: u32, specifier, promise: Value) -> (ok: bool)
 
@@ -412,15 +412,18 @@ leave :: proc "contextless" (vm: ^VM, temps: int, result := UNDEFINED) -> (value
 /*
 Runs a script. The result is the value of its last expression. `name` and the number of its first line are for errors.
 
-That, like any Value that the host gets or makes, stays as it is until the next `vm_eval`, `vm_call` or
+`base` is a string, the address that names in `import()` count from, or UNDEFINED if that is `name`.
+
+The result, like any Value that the host gets or makes, stays as it is until the next `vm_eval`, `vm_call` or
 `vm_drain_microtasks` returns. After that it is only there if something that the VM keeps refers to it, or `vm_retain` was
 told. A host that makes hundreds of them between two calls sets `VM.temps_count` back itself, as natives do (heap.odin).
 */
-vm_eval :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1, owner: u32 = 0, scope: ^Scope = nil) -> (result: Value, error: Error) {
+vm_eval :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1, owner: u32 = 0, scope: ^Scope = nil, base := UNDEFINED) -> (result: Value, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
+	keep(vm, base)
 	scope := scope if scope != nil else vm.scope
-	f := function_from_source(vm, source, name, line, owner = owner, scope = scope)
+	f := function_from_source(vm, source, name, line, owner = owner, scope = scope, base = base)
 	if f != nil {
 		result, _ = call(vm, object_value(f), object_value(scope.global))
 	}
@@ -436,21 +439,24 @@ Goal :: enum u8 {
 	Module, // https://262.ecma-international.org/16.0/#prod-Module
 }
 
-// Of the script that runs, or 0
-@(private="file")
-owner_running :: proc "contextless" (vm: ^VM) -> u32 {
+// Base and owner of the script that runs, as for `vm_eval`, or UNDEFINED and 0. For a text that the host runs later for that script
+vm_origin_running :: proc "contextless" (vm: ^VM) -> (base: Value, owner: u32) {
 	if vm.frame_count == 0 {
-		return 0
+		return UNDEFINED, 0
 	}
 	code := vm.frames[vm.frame_count - 1].function.code
-	return code.source.owner if code != nil && code.source != nil else 0
+	if code == nil || code.source == nil {
+		return UNDEFINED, 0
+	}
+	return code.source.base, code.source.owner
 }
 
 // A script as a function, or nil if something is wrong with it, which was thrown then. A Function has its
 // body behind `brace`: whatever else the text is, it is none if there are others or it ends earlier. `around` is what a direct
-// `eval` is in. `module` gets what the text of one says about others.
+// `eval` is in. `module` gets what the text of one says about others. Without a `base`, that of `eval` and `new Function` is the one of the
+// script that runs, along with its owner, and any other text counts from its name.
 @(private)
-function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0, scopes := 0, around: ^Function = nil, module: ^Module = nil, owner: u32 = 0, scope: ^Scope = nil) -> ^Function {
+function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0, scopes := 0, around: ^Function = nil, module: ^Module = nil, owner: u32 = 0, scope: ^Scope = nil, base := UNDEFINED) -> ^Function {
 	if len(text) >= 1 << 31 {
 		abort(vm, .Out_Of_Memory)
 		return nil
@@ -465,13 +471,17 @@ function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u
 		return nil
 	}
 	source.owner = owner
+	if base != UNDEFINED {
+		source.base = base
+	} else if goal == .Eval || goal == .Function {
+		if of, number := vm_origin_running(vm); of != UNDEFINED {
+			source.base, source.owner = of, number
+		}
+	}
 	if scope != nil {
 		source.scope = scope
 	} else if around != nil {
 		source.scope = around.code.source.scope
-	}
-	if goal == .Eval || goal == .Function {
-		source.owner = owner_running(vm)
 	}
 	p := Parser{vm = vm, source = source_text(source), goal = goal, brace = brace, withs = scopes}
 	if module != nil {
@@ -524,20 +534,21 @@ function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u
 /*
 Makes a function from its body, as for `onclick="..."` in a page. This is for text of the page, so it does not need
 `can_evaluate`. `name` and `params` are names that the host has chosen, but nothing that is in the body can get out of it.
-`source_name` and `line` say where the body begins, for errors.
+`source_name` and `line` say where the body begins, for errors, and `base` is as for `vm_eval`.
 
 What the body does not declare itself is looked for in `scopes` before the global variables, from the last to the first. HTML
 wants the document, the form that the element belongs to, and the element. One that is no object, such as the form of an
 element without one, is passed over. `scope` has the global variables, or nil for those of the page.
 https://html.spec.whatwg.org/multipage/webappapis.html#getting-the-current-value-of-the-event-handler
 */
-vm_function :: proc "contextless" (vm: ^VM, name: string, params: []string, body: string, source_name := "", line: u32 = 1, scope: ^Scope = nil, scopes: ..Value) -> (result: Value, error: Error) {
+vm_function :: proc "contextless" (vm: ^VM, name: string, params: []string, body: string, source_name := "", line: u32 = 1, scope: ^Scope = nil, base := UNDEFINED, scopes: ..Value) -> (result: Value, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
 	if len(scopes) > WITHS_MOST {
 		throw_error(vm, .Range_Error, "Too many scopes")
 		return leave(vm, temps, UNDEFINED)
 	}
+	keep(vm, base)
 	for scope in scopes {
 		keep(vm, scope)
 	}
@@ -548,7 +559,7 @@ vm_function :: proc "contextless" (vm: ^VM, name: string, params: []string, body
 	}
 	if head, ok := builder_done(&list); ok {
 		if text := string_new(vm, body); text != nil {
-			result, _ = function_from_text(vm, {}, name, as_string(head), text, source_name, line - 2, scope if scope != nil else vm.scope, ..scopes) // The line can wrap.
+			result, _ = function_from_text(vm, {}, name, as_string(head), text, source_name, line - 2, scope if scope != nil else vm.scope, base, ..scopes) // The line can wrap.
 		}
 	}
 	return leave(vm, temps, result)

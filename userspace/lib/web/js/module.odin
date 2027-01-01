@@ -402,7 +402,7 @@ import_begin :: proc "contextless" (vm: ^VM, source: ^Source, specifier, options
 		if vm.on_import == nil {
 			return throw_type(vm, "import() is not possible here")
 		}
-		return vm.on_import(vm, vm.import_user_ptr, source.name, source.owner, string_value(s), object_value(p))
+		return vm.on_import(vm, vm.import_user_ptr, source.base, source.owner, string_value(s), object_value(p))
 	}
 	if !ask(vm, source, p, specifier, options) {
 		error, ok := exception_take(vm)
