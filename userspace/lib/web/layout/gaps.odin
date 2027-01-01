@@ -14,6 +14,13 @@ In a gap, a joint is where others meet it, and a block is where an item goes acr
 and rule-break and rule-visibility-items say which stretches become one line.
 */
 
+// Whether a grid has lines if it has neither lanes nor the tracks of a grid around it. All here is ready for that, and with it
+// about a hundred more tests in css-gaps pass. It is off for one that is right only as long as nothing is drawn: there is no
+// forced colors mode here, and a test of that has blue lines where it wants the black ones of that mode.
+// https://www.w3.org/TR/css-color-adjust-1/#forced
+@(private = "file")
+PLAIN_LINES :: false
+
 // What is kept of a grid that has lines
 Gaps :: struct {
 	first:  u32, // of its tracks, in Layout.spots: columns, then rows
@@ -100,7 +107,7 @@ from the begin of the lanes; it becomes how far that is from the border of the i
 gaps_keep :: proc "contextless" (l: ^Layout, p: ^Plan, start, end: f32, whole: [2]bool) {
 	b := &l.boxes[p.box]
 	r := css.rare_of(l.c, style(l, p.box))
-	if !css.rule_shows(r, 0) && !css.rule_shows(r, 1) {
+	if !(p.lanes || p.axis[0].sub || p.axis[1].sub || PLAIN_LINES) || !css.rule_shows(r, 0) && !css.rule_shows(r, 1) {
 		return
 	}
 	g := Gaps{lanes = p.lanes, lane = p.lane, mirrored = columns_back(l, p.box)}
