@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package dom
 
+import "lib:strings"
 import "lib:web/css"
 import "lib:web/html"
 import "lib:web/js"
@@ -817,7 +818,11 @@ rule_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	kind := kind_of(h)
 	what := Rule_Get(js.as_int(vm.callee.data[0]))
 	#partial switch what {
-	case .Text:   return text_value(vm, rule_text(this))
+	case .Text:
+		if kind == .Style {
+			return style_rule_text(d, this)
+		}
+		return text_value(vm, rule_text(this))
 	case .Type:   return js.int_value(RULE_TYPES[kind]), true
 	case .Parent: return slot(h, K_OWNER)^, true
 	case .Sheet:  return slot(h, K_SHEET)^, true
@@ -871,6 +876,32 @@ rule_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 		return js.UNDEFINED, true // it stays as it was
 	}
 	return js.UNDEFINED, rule_put(d, h, text, rule_parts(this).body)
+}
+
+// Of a style rule, with only those declarations that are valid. https://drafts.csswg.org/cssom/#serialize-a-css-rule
+// (Limit: one with a block in it, or with too much for `style`, stays as it was written.)
+@(private = "file")
+style_rule_text :: proc "contextless" (d: ^Dom, rule: Value) -> (v: Value, ok: bool) {
+	r := rule_parts(rule)
+	if !r.has_block || strings.contains_byte(r.body, '{') {
+		return text_value(&d.vm, rule_text(rule))
+	}
+	b := &d.block
+	css.block_open(b, &d.view.c, r.body)
+	text := css.block_text(b)
+	fits := css.block_fits(b)
+	if fits {
+		v, ok = text_join(&d.vm, r.head, " { ", text, " }" if text != "" else "}")
+	}
+	spend(d, b.work)
+	css.block_close(b)
+	if !fits {
+		return text_value(&d.vm, rule_text(rule))
+	}
+	if !ok {
+		return
+	}
+	return text_value(&d.vm, rule_text(v))
 }
 
 // The declarations of a rule, for `style`

@@ -518,6 +518,9 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if short == .Transition || short == .None && transition_is(property) {
 		return transition_read(c, property, short, from, to, s)
 	}
+	if short == .None && property == of_other(.Font_Family) && !families_fit(c, from, to) {
+		return false
+	}
 	pieces: [PIECES_MOST]Piece
 	anchors := Anchors{takes = anchors_taken(property, short)}
 	if s != nil && anchors.takes != {} {
@@ -1029,10 +1032,8 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		}
 		d = width_read(d) or_return
 	case .Font_Family:
-		family, behind, rule, ok := family_find(c, pieces)
-		if !ok && rule == 0 {
-			return false
-		}
+		family, behind, rule, ok := family_find(c, pieces) // names that nobody knows are valid as well
+		c.passed_over = false // families_fit has seen all of it, and pieces_read does not know generic()
 		d = {kind = .Number, number = f32(family) if ok else FAMILY_AROUND, color = u32(rule) | u32(behind) << 8}
 	case .Line_Height:
 		if d.kind == .Word && d.word == .Normal {
@@ -1565,6 +1566,47 @@ ratio_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 
 @(private)
 FAMILY_AROUND :: f32(-1) // in a Decl: that of what is around the element
+
+// Whether that is a list of names, each of them a string or words. A word alone cannot be one that all properties have.
+// https://www.w3.org/TR/css-fonts-4/#font-family-prop https://www.w3.org/TR/css-values-4/#custom-idents
+@(private)
+families_fit :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
+	r := Reader{c, from, to}
+	for {
+		first := next_solid(&r)
+		if first.kind == .Function && html.same(text_of(c, first.text), "generic") {
+			if script := next_solid(&r); script.kind != .Ident || !is_generic_script(text_of(c, script.text)) || next_solid(&r).kind != .Close {
+				return false
+			}
+		} else if first.kind != .String && first.kind != .Ident {
+			return false
+		}
+		words := 1
+		t := next_solid(&r)
+		for first.kind == .Ident && t.kind == .Ident {
+			words += 1
+			t = next_solid(&r)
+		}
+		if first.kind == .Ident && words == 1 {
+			name := text_of(c, first.text)
+			#partial switch word_find(name) {
+			case .Inherit, .Initial, .Unset, .Revert, .Revert_Layer: return false
+			}
+			if html.same(name, "default") {
+				return false
+			}
+		}
+		if t.kind != .Comma {
+			return t.kind == .End
+		}
+	}
+}
+
+// What can stand in generic(). https://drafts.csswg.org/css-fonts-4/#generic-font-families
+@(private = "file")
+is_generic_script :: proc "contextless" (name: string) -> bool {
+	return html.same(name, "fangsong") || html.same(name, "kai") || html.same(name, "khmer-mul") || html.same(name, "nastaliq")
+}
 
 // The first of the names that says which of the three fonts comes near, and Own_Font.rule if the page has some for that name or for one
 // before it that comes near none. If there is only such a rule, it is not `ok`. `behind` is for the letters that the rule is not for: what
@@ -2394,10 +2436,14 @@ font_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 	} else {
 		put(c, of_other(.Line_Height), {kind = .Number, number = LINE_NORMAL})
 	}
-	if at >= len(pieces) {
+	if at >= len(pieces) || pieces[at].comma || pieces[at].slash {
 		return false
 	}
-	other_read(c, .Font_Family, pieces[at:])
+	names := pieces_text(pieces[at:])
+	if !families_fit(c, int(names.at), int(names.at + names.count)) {
+		return false
+	}
+	other_read(c, .Font_Family, pieces[at:]) or_return
 	put(c, of_other(.Font_Width), width)
 	put(c, of_word(.Font_Style), style)
 	put(c, of_other(.Font_Weight), weight)
