@@ -28,7 +28,10 @@ border_image_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Re
 		return false
 	}
 	border := [4]f32{f32(border[.Top]), f32(border[.Right]), f32(border[.Bottom]), f32(border[.Left])}
-	is_cut := [4]bool{false, .Right not_in ends, false, .Left not_in ends} // it goes on in another line there
+	is_cut: [4]bool // it goes on in another line there
+	if s.word[.Box_Decoration_Break] != .Clone { // else each part looks like a box
+		is_cut[1], is_cut[3] = .Right not_in ends, .Left not_in ends
+	}
 	out: [4]int
 	for one, i in b.outset {
 		out[i] = 0 if is_cut[i] else int(min(one.px + one.times * border[i], 20_000) + 0.5)
