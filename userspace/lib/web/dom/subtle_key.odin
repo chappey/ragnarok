@@ -895,6 +895,9 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		algorithm, type := key_algorithm(key), key_type(key)
 		is_curve, is_okp, is_rsa := algorithm_is_curve(algorithm), algorithm_is_okp(algorithm), algorithm_is_rsa(algorithm)
 		is_pair := is_curve || is_okp || is_rsa
+		if algorithm == .Pbkdf2 || algorithm == .Hkdf { // these can be read, but never written
+			return js.UNDEFINED, throw_dom(d, .Not_Supported, "A key of this algorithm cannot be exported")
+		}
 		format = format_check(d, format, algorithm) or_return
 		if slot(key, K_EXPORTS)^ != js.TRUE {
 			return js.UNDEFINED, throw_dom(d, .Invalid_Access, "The key may not be exported")
