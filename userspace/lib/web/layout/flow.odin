@@ -855,6 +855,7 @@ page_place :: proc "contextless" (l: ^Layout, box: u32) -> (x, y: f32) {
 @(private)
 holder_of :: proc "contextless" (l: ^Layout, box: u32) -> (holder, item: u32) {
 	is_fixed := style(l, box).word[.Position] == .Fixed
+	is_spanned := false // it is in a box that spans columns, and so far no other one holds it
 	for inner := box; inner != 0; inner = holder {
 		holder = l.boxes[inner].parent
 		if l.boxes[holder].kind == .Lines {
@@ -867,6 +868,10 @@ holder_of :: proc "contextless" (l: ^Layout, box: u32) -> (holder, item: u32) {
 		}
 		if holder == 0 {
 			break
+		}
+		is_spanned = (is_spanned || l.boxes[inner].spans) && !is_multicol(l, holder)
+		if is_spanned { // it goes by the box with the columns. https://www.w3.org/TR/css-multicol-1/#column-span
+			continue
 		}
 		if s := style(l, holder); !is_fixed && s.word[.Position] != .Static || moves(l, holder) || .Holds in effects_of(l, holder) && l.boxes[holder].node != l.d.html || is_skipping(l, &l.boxes[holder]) {
 			return holder, 0

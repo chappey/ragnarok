@@ -1026,6 +1026,25 @@ clone_end :: proc "contextless" (k: ^Breaker, box: u32, at, h: f32) -> f32 {
 	return loose_end(k, at + pad[.Top], max(h - upright(pad), 0), false, repeated_of(k.l, box)) + pad[.Bottom]
 }
 
+// A box that says how high it is does not use that up for what spans the columns in it. Returns where it goes on behind the last
+// one of those between `y` and `end`, and how much of `h` is left there. https://www.w3.org/TR/css-multicol-1/#spanning-columns
+@(private)
+spanners_skip :: proc "contextless" (k: ^Breaker, y, h, end: f32) -> (from, rest: f32) {
+	l := k.l
+	from, rest = y, h
+	for at := slice_at(l, k.strip, y); at != 0; at = l.slices[at].next {
+		s := &l.slices[at]
+		if s.from >= end - NEAR {
+			break
+		}
+		if s.spanner != 0 && s.from >= from - NEAR {
+			rest = max(rest - max(s.from - from, 0), 0)
+			from = s.to
+		}
+	}
+	return
+}
+
 // How high a box gets if what is in it ends at `new` instead of `was`
 @(private)
 height_break :: proc "contextless" (k: ^Breaker, box: u32, at, was, new, h: f32) -> (high: f32) {
@@ -1035,7 +1054,8 @@ height_break :: proc "contextless" (k: ^Breaker, box: u32, at, was, new, h: f32)
 	is_part := b.kind == .Row || b.kind == .Group || b.kind == .Table || b.kind == .Cell
 	is_empty := was <= above + NEAR && new <= above + NEAR
 	if !is_part && !follows(l, box) || is_empty && h > above + below {
-		high = loose_end(k, at + above, max(h - above - below, 0), k.goes_out, repeated_of(l, box)) - at + below
+		from, rest := spanners_skip(k, at + above, max(h - above - below, 0), at + new)
+		high = loose_end(k, from, rest, k.goes_out, repeated_of(l, box)) - at + below
 	} else {
 		high = h + new - was
 		if around := l.boxes[b.parent].kind; new > was && (b.kind == .Cell || around == .Grid || around == .Flex) { // what it was stretched by is used first
@@ -1113,9 +1133,11 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 		s := style(l, child)
 		is_cleared := c.kind != .Lines && top - b.pushed + old >= floats.old - NEAR && (s.word[.Clear] != .None || is_apart(l, child))
 		if c.spans {
+			if floats != nil { // all that is before it in the page is above it
+				k.ended = max(k.ended, floats.new)
+			}
 			if is_cleared {
 				y = max(y, floats.new - top)
-				k.ended = max(k.ended, floats.new)
 			}
 			y = spanner_put(k, child, last, top, y)
 			was, begun = old + h, y
@@ -1227,7 +1249,7 @@ outer_next :: proc "contextless" (l: ^Layout, t: ^Strip, outer: ^u32, y, row: ^f
 spanner_put :: proc "contextless" (k: ^Breaker, box, before: u32, top, y: f32) -> f32 {
 	l := k.l
 	t, b := &l.strips[k.strip], &l.boxes[box]
-	from := top + y
+	from := max(top + y, k.ended if b.margin[.Top] >= 0 else 0) // what goes out of a box above it is there as well
 	margin := max(b.margin[.Bottom], 0)
 	last := slice_at(l, k.strip, max(k.ended - 2 * NEAR, 0))
 	row_end(l, t, last, k.ended, true)
