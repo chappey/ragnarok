@@ -974,7 +974,7 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 			b.first = first
 		}
 		most = max(least, most)
-		if is_multicol(l, box) {
+		if !known && is_multicol(l, box) { // a size that is given is that of all columns. https://www.w3.org/TR/css-sizing-4/#intrinsic-size-override
 			least, most = columns_widths(l, s, least, most)
 		}
 	}
@@ -1107,8 +1107,8 @@ picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_arou
 					own_h, _ = inner_size(l, b, 1)
 				}
 			case .Select:
-				own_w, _ = inner_size(l, b, 0)
-				own_w += SELECT_ARROW
+				wide, is_given := inner_size(l, b, 0)
+				own_w = wide if is_given else SELECT_ARROW
 				if high, known := inner_size(l, b, 1); known && keeps == .Both {
 					own_h = high
 				}
