@@ -64,7 +64,8 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Flex_Direction: return .Row
 	case .Flex_Wrap: return .Nowrap
 	case .Justify_Content, .Align_Items, .Align_Content, .Font_Style, .White_Space, .Overflow_Wrap, .Word_Break, .Text_Autospace: return .Normal
-	case .Align_Self, .Table_Layout, .Text_Align_Last, .Text_Justify, .Line_Break, .Wrap_Inside: return .Auto
+	case .Align_Self, .Table_Layout, .Text_Align_Last, .Text_Justify, .Line_Break, .Wrap_Inside, .Text_Wrap_Style: return .Auto
+	case .Text_Wrap_Mode: return .Wrap
 	case .Justify_Items: return .Normal
 	case .Justify_Self: return .Auto
 	case .Grid_Flow: return .Row
@@ -280,7 +281,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 marker_settle :: proc "contextless" (c: ^Sheets) {
 	WORDS :: bit_set[Words; u128] {
 		.Font_Style, .Font_Caps, .Font_Position, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
-		.White_Space, .Text_Transform, .Overflow_Wrap, .Word_Break, .Line_Break, .Direction, .Unicode_Bidi,
+		.White_Space, .Text_Wrap_Mode, .Text_Wrap_Style, .Text_Transform, .Overflow_Wrap, .Word_Break, .Line_Break, .Direction, .Unicode_Bidi,
 	}
 	for &d, at in c.winners {
 		takes := false
@@ -695,6 +696,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		}
 	}
 	transitions_take(c, s, from, &sizes)
+	white_settle(s)
 	custom_note(c, s)
 	for side in Side { // https://www.w3.org/TR/css-backgrounds-3/#border-width
 		style := s.word[Words(int(Words.Border_Top_Style) + int(side))]

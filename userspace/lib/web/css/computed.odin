@@ -389,6 +389,18 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 	case .Intrinsic_Size: pair_put(c, s, &t, P_OTHERS + int(Others.Intrinsic_Width), P_OTHERS + int(Others.Intrinsic_Height))
 	case .Decoration_Inset: pair_put(c, s, &t, P_OTHERS + int(Others.Line_Inset_Start), P_OTHERS + int(Others.Line_Inset_End))
 	case .Text_Decoration: property_put(c, s, &t, Property(P_OTHERS + int(Others.Decoration)), w, h)
+	case .White_Space:
+		white := s.word[.White_Space]
+		is_apart := s.word[.Text_Wrap_Mode] == .Nowrap && (white == .Pre_Line || white == .Break_Spaces) // no one word says both
+		put(&t, collapse_name(white) if is_apart else word_names[white])
+		put(&t, " nowrap" if is_apart else "")
+	case .Text_Wrap:
+		mode, look := s.word[.Text_Wrap_Mode], s.word[.Text_Wrap_Style]
+		if mode == .Nowrap || look == .Auto {
+			put(&t, word_names[mode])
+			put(&t, " " if look != .Auto else "")
+		}
+		put(&t, word_names[look] if look != .Auto else "")
 	case .Text_Emphasis:
 		property_put(c, s, &t, of_other(.Emphasis_Style), w, h)
 		put(&t, " ")
@@ -506,6 +518,10 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	}
 	if at < P_COLORS {
 		word := s.word[Words(at - P_WORDS)]
+		if at == int(of_word(.White_Space)) {
+			put(t, collapse_name(word))
+			return
+		}
 		put(t, word_names[word] if word != .None_Such else "none")
 		if at == int(of_word(.Font_Style)) && word == .Oblique && s.lean != LEAN_USUAL {
 			put(t, " ")

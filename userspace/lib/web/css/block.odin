@@ -1025,7 +1025,7 @@ out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
 	case .Initial: out(b, "initial")
 	case .Unset:   out(b, word_names[d.word])
 	case .Word:
-		out(b, word_names[d.word])
+		out(b, word_names[d.word] if d.property != of_word(.White_Space) else collapse_name(d.word))
 		if d.property == of_word(.Font_Style) && d.word == .Oblique && d.number != LEAN_USUAL {
 			out(b, " ")
 			out_number(b, d.number)

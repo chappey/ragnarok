@@ -18,7 +18,7 @@ Short :: enum u8 {
 	Row_Insets, Row_Insets_Start, Row_Insets_End, Row_Insets_Cap, Row_Insets_Junction,
 	Both_Insets, Both_Insets_Start, Both_Insets_End, Both_Insets_Cap, Both_Insets_Junction,
 	Both_Cap_Start, Both_Cap_End, Both_Junction_Start, Both_Junction_End,
-	Transition, Baseline_Shift, Text_Emphasis, Corner_Shape, Border_Image, Mask_Border,
+	Transition, Baseline_Shift, Text_Emphasis, Corner_Shape, Border_Image, Mask_Border, White_Space, Text_Wrap,
 }
 
 @(private)
@@ -435,6 +435,9 @@ KNOWN := [?]Known {
 	{"text-shadow", Property(P_OTHERS + int(Others.Text_Shadow)), .None},
 	{"text-transform", Property(P_WORDS + int(Words.Text_Transform)), .None},
 	{"text-underline-offset", Property(P_OTHERS + int(Others.Underline_Offset)), .None},
+	{"text-wrap", 0, .Text_Wrap},
+	{"text-wrap-mode", Property(P_WORDS + int(Words.Text_Wrap_Mode)), .None},
+	{"text-wrap-style", Property(P_WORDS + int(Words.Text_Wrap_Style)), .None},
 	{"top", Property(Lengths.Top), .None},
 	{"transform", Property(P_OTHERS + int(Others.Transform)), .None},
 	{"transform-box", Property(P_WORDS + int(Words.Transform_Box)), .None},
@@ -451,7 +454,8 @@ KNOWN := [?]Known {
 	{"vertical-align", 0, .Vertical_Align},
 	{"view-transition-name", Property(P_OTHERS + int(Others.View_Transition_Name)), .None},
 	{"visibility", Property(P_WORDS + int(Words.Visibility)), .None},
-	{"white-space", Property(P_WORDS + int(Words.White_Space)), .None},
+	{"white-space", 0, .White_Space},
+	{"white-space-collapse", Property(P_WORDS + int(Words.White_Space)), .None},
 	{"widows", Property(P_OTHERS + int(Others.Widows)), .None},
 	{"width", Property(Lengths.Width), .None},
 	{"will-change", Property(P_OTHERS + int(Others.Will_Change)), .None},
@@ -559,6 +563,8 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Text_Align: return w == .Left || w == .Right || w == .Center || w == .Justify || w == .Start || w == .End
 	case .Text_Transform: return w == .None || w == .Capitalize || w == .Uppercase || w == .Lowercase
 	case .White_Space: return w == .Normal || w == .Pre || w == .Nowrap || w == .Pre_Wrap || w == .Pre_Line || w == .Break_Spaces
+	case .Text_Wrap_Mode: return w == .Wrap || w == .Nowrap
+	case .Text_Wrap_Style: return w == .Auto || w == .Balance || w == .Stable || w == .Pretty
 	case .Overflow_Wrap: return w == .Normal || w == .Break_Word || w == .Anywhere
 	case .Word_Break: return w == .Normal || w == .Break_All || w == .Keep_All || w == .Break_Word
 	case .Wrap_Inside: return w == .Auto || w == .Avoid

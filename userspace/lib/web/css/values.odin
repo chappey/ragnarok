@@ -697,6 +697,80 @@ flex_wrap_read :: proc "contextless" (pieces: []Piece) -> (word: Word, ok: bool)
 	return
 }
 
+// collapse | preserve | preserve-breaks | break-spaces, as the word for white-space that wraps, or .None_Such. Left out: discard and
+// preserve-spaces. https://drafts.csswg.org/css-text-4/#white-space-collapsing
+@(private = "file")
+collapse_find :: proc "contextless" (name: string) -> Word {
+	switch {
+	case html.same(name, "collapse"):        return .Normal
+	case html.same(name, "preserve"):        return .Pre_Wrap
+	case html.same(name, "preserve-breaks"): return .Pre_Line
+	case html.same(name, "break-spaces"):    return .Break_Spaces
+	}
+	return .None_Such
+}
+
+// The other way around
+@(private)
+collapse_name :: proc "contextless" (white: Word) -> string {
+	#partial switch white {
+	case .Pre, .Pre_Wrap: return "preserve"
+	case .Pre_Line:       return "preserve-breaks"
+	case .Break_Spaces:   return "break-spaces"
+	}
+	return "collapse"
+}
+
+// The word for white-space says the same as text-wrap-mode, which can come from another declaration. Two kinds of spaces
+// have no word for lines that are not broken, so that only text-wrap-mode says it.
+@(private)
+white_settle :: proc "contextless" (s: ^Style) {
+	nowrap := s.word[.Text_Wrap_Mode] == .Nowrap
+	#partial switch s.word[.White_Space] {
+	case .Normal, .Nowrap: s.word[.White_Space] = .Nowrap if nowrap else .Normal
+	case .Pre, .Pre_Wrap:  s.word[.White_Space] = .Pre if nowrap else .Pre_Wrap
+	}
+}
+
+// Left out: white-space-trim. https://drafts.csswg.org/css-text-4/#white-space-property
+@(private = "file")
+white_space_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
+	white, mode := Word.None_Such, Word.None_Such
+	for piece in pieces {
+		word := piece.d.word
+		kind := collapse_find(text_of(c, piece.name))
+		switch {
+		case piece.d.kind != .Word && kind == .None_Such || piece.comma || piece.slash: return false
+		case len(pieces) == 1 && word_fits(.White_Space, word) && word != .Nowrap:
+			white, mode = word, .Nowrap if word == .Pre else .Wrap
+		case kind != .None_Such && white == .None_Such: white = kind
+		case word_fits(.Text_Wrap_Mode, word) && mode == .None_Such: mode = word
+		case: return false
+		}
+	}
+	put(c, of_word(.White_Space), {kind = .Word, word = white if white != .None_Such else .Normal})
+	put(c, of_word(.Text_Wrap_Mode), {kind = .Word, word = mode if mode != .None_Such else .Wrap})
+	return true
+}
+
+// https://drafts.csswg.org/css-text-4/#text-wrap-shorthand
+@(private = "file")
+text_wrap_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
+	mode, look := Word.None_Such, Word.None_Such
+	for piece in pieces {
+		word := piece.d.word
+		switch {
+		case piece.d.kind != .Word || piece.comma || piece.slash: return false
+		case word_fits(.Text_Wrap_Mode, word) && mode == .None_Such:  mode = word
+		case word_fits(.Text_Wrap_Style, word) && look == .None_Such: look = word
+		case: return false
+		}
+	}
+	put(c, of_word(.Text_Wrap_Mode), {kind = .Word, word = mode if mode != .None_Such else .Wrap})
+	put(c, of_word(.Text_Wrap_Style), {kind = .Word, word = look if look != .None_Such else .Auto})
+	return true
+}
+
 // normal | [ row | column ] [ fill-reverse || track-reverse ]?: https://drafts.csswg.org/css-grid-3/#grid-lanes-direction
 @(private)
 lanes_direction_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (word: Word, ok: bool) {
@@ -767,6 +841,14 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 	if property == of_word(.Flex_Wrap) {
 		word := flex_wrap_read(pieces) or_return
 		put(c, property, {kind = .Word, word = word})
+		return true
+	}
+	if property == of_word(.White_Space) {
+		white := collapse_find(text_of(c, pieces[0].name))
+		if len(pieces) > 1 || white == .None_Such {
+			return false
+		}
+		put(c, property, {kind = .Word, word = white})
 		return true
 	}
 	if len(pieces) == 2 && in_four(.Radius_Top_Left, property) { // across and down
@@ -1761,6 +1843,8 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Font_Synthesis: return p >= of_word(.Synthesis_Weight) && p <= of_word(.Synthesis_Position)
 	case .List_Style:     return p == of_word(.List_Style_Type) || p == of_word(.List_Style_Position)
 	case .Flex:           return p == of_other(.Flex_Grow) || p == of_other(.Flex_Shrink) || p == of_length(.Flex_Basis)
+	case .White_Space:    return p == of_word(.White_Space) || p == of_word(.Text_Wrap_Mode)
+	case .Text_Wrap:      return p == of_word(.Text_Wrap_Mode) || p == of_word(.Text_Wrap_Style)
 	case .Flex_Flow:      return p == of_word(.Flex_Direction) || p == of_word(.Flex_Wrap)
 	case .Gap:            return p == of_length(.Row_Gap) || p == of_length(.Column_Gap)
 	case .Overflow:       return p == of_word(.Overflow_X) || p == of_word(.Overflow_Y)
@@ -1968,6 +2052,8 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 	case .Font: return font_read(c, pieces)
 	case .Font_Variant: return variant_read(c, pieces)
 	case .Font_Synthesis: return synthesis_read(c, pieces)
+	case .White_Space: return white_space_read(c, pieces)
+	case .Text_Wrap: return text_wrap_read(c, pieces)
 	case .List_Style: // https://www.w3.org/TR/css-lists-3/#list-style-property
 		type, position := Word.Disc, Word.Outside
 		for piece in pieces {

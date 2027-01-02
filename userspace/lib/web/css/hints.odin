@@ -83,6 +83,7 @@ hints_add :: proc "contextless" (c: ^Sheets, id: Id) {
 		case "nowrap":
 			if n.tag == .Td || n.tag == .Th {
 				put(c, of_word(.White_Space), {kind = .Word, word = .Nowrap})
+				put(c, of_word(.Text_Wrap_Mode), {kind = .Word, word = .Nowrap})
 			}
 		case "cellspacing":
 			if n.tag == .Table {

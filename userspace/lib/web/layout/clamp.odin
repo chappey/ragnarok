@@ -142,6 +142,9 @@ line_close :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fits: ^Mark
 	line_end(l, box, line, forced, above)
 	c.lines -= 1
 	ends := has_more && clamp_point(l, top + line.y)
+	if ends && line.rest == PLACE_END {
+		line.rest = {number, at}
+	}
 	if ends || left_out {
 		rest_hide(l, box, rest, line.y)
 	}
@@ -214,7 +217,7 @@ dots_wide :: proc "contextless" (l: ^Layout, s: ^css.Style) -> f32 {
 // Whether the dots fit behind what is in the line so far
 @(private)
 has_room :: proc "contextless" (line: ^Line, dots: f32) -> bool {
-	return dots > 0 && line.filled && line.x - line.spaces + dots <= line.right - line.left + SLACK
+	return dots > 0 && line.filled && line.x - line.spaces + dots <= line.right - line.left - line.inset + SLACK
 }
 
 // Puts the dots at the end of a line, right in the block around it. What is in their way goes: from the last place on where the line
@@ -224,13 +227,15 @@ dots_add :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fits: ^Mark, 
 	own := style(l, box)
 	above := above
 	wide := l.measure(l.user_ptr, own, text)
-	room := line.right - line.left
+	room := line.right - line.left - line.inset
 	if line.x - line.spaces + wide > room + SLACK {
 		if fits.item != 0 {
 			mark_return(l, line, fits)
 			above, left_out = fits.above, true
+			line.rest = {fits.item, fits.at}
 		} else {
 			above = letters_leave(l, line, room - wide, above)
+			line.rest = line.from
 		}
 	}
 	if line.spaces > 0 {
