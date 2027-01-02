@@ -147,6 +147,9 @@ inside_around :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
 	if l.boxes[above].kind == .Lines {
 		above = l.boxes[above].parent
 	}
+	if l.boxes[above].aside && !b.aside { // its lines run down, and are as long as it is high
+		return across_inside(&l.boxes[above])
+	}
 	return l.boxes[above].inside if above != 0 else l.height
 }
 

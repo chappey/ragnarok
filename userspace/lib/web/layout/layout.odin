@@ -52,6 +52,8 @@ Box :: struct {
 	kind:    Kind,
 	solid:   bool, // Lines: there is something in it to see
 	axes:    css.Flow_Axes, // which way it is laid out, which is not always what its style asks for: see axes.odin
+	aside:   bool, // its style, size, margins and place are on the axes of the flow around it right now, and not on those of the page: see aside.odin
+	twin:    u32, // the style that it has on the other ones of both, or 0 if it never needs that
 	turned:  bool, // Lines: some of it can run from right to left, so each line is put in order: see bidi_make
 	from_right: bool, // Lines: they begin at the right
 	noted:   bool, // Lines: there are annotations in it, see ruby.odin
@@ -523,6 +525,9 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.c.used = used
 	for box in 1 ..< u32(l.box_count) {
 		l.boxes[box].axes = axes_find(l, box)
+		if l.boxes[box].axes.down || l.boxes[l.boxes[box].parent].axes.down {
+			twin_make(l, box)
+		}
 		if l.boxes[box].kind == .Lines {
 			bidi_make(l, box)
 			if l.has_notes {
@@ -660,10 +665,18 @@ height_of :: proc "contextless" (v: css.Len, of: f32) -> (h: f32, ok: bool) {
 @(private)
 edges_make :: proc "contextless" (l: ^Layout, box: u32, around: f32) {
 	b := &l.boxes[box]
+	if is_crossed(b) {
+		crossed_edges(l, box, around)
+		return
+	}
 	s := style(l, box)
 	b.margin, b.pad = {}, {}
 	if b.kind == .Lines {
 		return
+	}
+	around := around
+	if l.boxes[b.parent].aside && !b.aside && !b.out {
+		around = across_inside(&l.boxes[b.parent]) // https://www.w3.org/TR/css-writing-modes-4/#dimension-mapping
 	}
 	is_collapsed := b.kind == .Table && s.word[.Border_Collapse] == .Collapse
 	if is_collapsed && !b.shared {
@@ -679,11 +692,15 @@ edges_make :: proc "contextless" (l: ^Layout, box: u32, around: f32) {
 	}
 	// Our choice: only the children of a block, and not what is first or last in those.
 	if trim := style(l, b.parent).word[.Margin_Trim]; trim != .None && b.parent != 0 && l.boxes[b.parent].kind == .Block && !b.out && !b.floats {
+		sides := [css.Side]css.Side{.Top = .Top, .Right = .Right, .Bottom = .Bottom, .Left = .Left}
+		if l.boxes[b.parent].axes.down && !b.aside {
+			sides = css.flow_sides(style(l, b.parent))
+		}
 		if trim != .Block_End && flow_next(l, l.boxes[b.parent].first) == box {
-			b.margin[.Top] = 0
+			b.margin[sides[.Top]] = 0
 		}
 		if trim != .Block_Start && flow_next(l, b.next) == 0 {
-			b.margin[.Bottom] = 0
+			b.margin[sides[.Bottom]] = 0
 		}
 	}
 	if b.kind == .Row || b.kind == .Group {

@@ -74,7 +74,7 @@ is_own_flow :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	// That of the body is for the window. https://www.w3.org/TR/css-overflow-3/#overflow-propagation
 	is_cut := scrolls(s.word[.Overflow_X]) || scrolls(s.word[.Overflow_Y])
 	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body || !body_is_page(l)) || is_fieldset(l, box) ||
-		s.word[.Display] == .Flow_Root || b.axes.down || s.clamps || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
+		s.word[.Display] == .Flow_Root || is_orthogonal(l, box) || s.clamps || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
 		s.rare != 0 && b.kind == .Block && (css.has_columns(l.c, s) || css.keeps_of(l.c, s) & {.Layout, .Paint} != {})
 }
 
@@ -89,6 +89,10 @@ is_fieldset :: #force_inline proc "contextless" (l: ^Layout, box: u32) -> bool {
 @(private)
 lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1), h := f32(-1), height_around := f32(-1)) {
 	b := &l.boxes[box]
+	if is_crossed(b) {
+		crossed_lay(l, box, around, w, h, height_around)
+		return
+	}
 	l.laid += 1
 	around_clamp := l.clamp
 	l.clamp = {}
@@ -176,7 +180,8 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	f.width = wide
 	clamped := is_clamped(l, box)
 	if strip == 0 && b.axes.down {
-		aside_lay(l, box, &f, inside)
+		aside_lay(l, box, inside)
+		f.y = inside
 	} else if clamped {
 		clamped_lay(l, box, &f, inside, height_around)
 	} else {
@@ -213,51 +218,6 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	if b.kind == .Block && strip == 0 && style(l, box).word[.Align_Content] != .Normal && (is_whole(l, box) || strip_of(l, box) == 0) { // our choice: what can be cut stays at the top
 		content_align(l, box, b.h - l.content_h)
 	}
-}
-
-// Lays out a block whose boxes stand beside each other. See block_runs_down for what can be in it.
-@(private = "file")
-aside_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, inside: f32) {
-	b := &l.boxes[box]
-	b.baseline, b.last_line = -1, -1
-	from_end, from_bottom := b.axes.back.x, b.axes.back.y
-	at: Flow // from the side where the first box is
-	for child := b.first; child != 0; child = l.boxes[child].next {
-		k := &l.boxes[child]
-		k.hidden, k.is_flat = false, false
-		if k.out || k.kind == .Lines {
-			x := at.y + at.more + at.less
-			k.x, k.y = b.pad[.Left] + (f.width - x if from_end else x), b.pad[.Top] + (inside if from_bottom else 0)
-			if k.out {
-				wait(l, child)
-			} else {
-				lines_lay(l, child, f, 0, f.width, inside)
-				k.w, k.h = 0, 0
-			}
-			continue
-		}
-		edges_make(l, child, inside) // a part is one of the height here
-		w, ok := width_from(l, child, .Width, inside)
-		if !ok {
-			w, _ = width_ratio(l, child, -1, inside, inside)
-		}
-		lay_alone(l, child, inside, width_limit(l, child, w, f.width), height_around = inside)
-		margin_add(&at, k.margin[.Right if from_end else .Left])
-		at.y += at.more + at.less
-		at.more, at.less = 0, 0
-		k.x = b.pad[.Left] + (f.width - at.y - k.w if from_end else at.y)
-		at.y += k.w
-		margin_add(&at, k.margin[.Left if from_end else .Right])
-		margins := style(l, child).length
-		spare := inside - k.h - upright(k.margin)
-		top := k.margin[.Top]
-		switch top_auto, bottom_auto := margins[.Margin_Top].kind == .Auto, margins[.Margin_Bottom].kind == .Auto; {
-		case spare > 0 && top_auto: top = spare / 2 if bottom_auto else spare
-		case from_bottom && !(spare > 0 && bottom_auto): top += spare
-		}
-		k.y = b.pad[.Top] + top
-	}
-	f.y = inside
 }
 
 // Moves all that is in a block, as it leaves `spare` free. Without `unsafe` nothing gets out of it above.
@@ -334,7 +294,7 @@ children_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, w, inside
 child_lay :: proc "contextless" (l: ^Layout, box, child: u32, f: ^Flow, x, w, inside: f32) {
 	b, k := &l.boxes[box], &l.boxes[child]
 	if k.out {
-		k.x, k.y = b.pad[.Left] + (w if b.axes.back.x else 0), f.y + f.more + f.less
+		k.x, k.y = b.pad[.Left] + (w if from_right(style(l, box)) else 0), f.y + f.more + f.less
 		wait(l, child)
 	} else if k.floats {
 		lay_alone(l, child, w, height_around = inside)
@@ -391,21 +351,29 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	}
 	margin_add(f, b.margin[.Top])
 	apart := is_apart(l, box)
-	w, sized := width_from(l, box, .Width, around)
+	w: f32
+	sized := false
+	crossed := is_crossed(b)
+	if crossed { // how long it is here is how high it is, so that is only known behind it. https://www.w3.org/TR/css-writing-modes-4/#orthogonal-auto
+		lay_alone(l, box, around, height_around = height_around)
+		w, sized = b.w, true
+	} else {
+		w, sized = width_from(l, box, .Width, around)
+	}
 	if !sized {
 		w, sized = width_ratio(l, box, -1, height_around, around)
 	}
 	place_x, room := x, around
 	is_beside := false
 	least := f32(0)
-	fills := s.length[.Width].kind == .Stretch
+	fills := s.length[.Width].kind == .Stretch && !crossed
 	outer_room := l.room
 	defer l.room = outer_room
 	if apart { // it stands beside floats. https://www.w3.org/TR/CSS22/visuren.html#bfc-next-to-float
 		sized &&= !fills
 		l.room = {box, 0, -1} // what fills the room can be as narrow as that makes it
 		if sized {
-			least = width_limit(l, box, w, around)
+			least = width_limit(l, box, w, around) if !crossed else w
 		} else if b.kind == .Table || b.kind == .Flex || b.kind == .Grid || b.kind == .Picture || b.kind == .Control {
 			widths_find(l, box)
 			edges_make(l, box, around)
@@ -433,10 +401,10 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			w = width_own(l, box, w, around)
 		}
 	}
-	if b.kind == .Picture || b.kind == .Control {
-		w, _ = picture_measure(l, box, around, height_around)
-	} else {
-		w = width_limit(l, box, ratio_limit(l, box, w, height_around), around)
+	switch {
+	case crossed: // it is laid out
+	case b.kind == .Picture || b.kind == .Control: w, _ = picture_measure(l, box, around, height_around)
+	case: w = width_limit(l, box, ratio_limit(l, box, w, height_around), around)
 	}
 	spare := (room if is_beside else around) - w - across(b.margin)
 	left_auto, right_auto := s.length[.Margin_Left].kind == .Auto, s.length[.Margin_Right].kind == .Auto
@@ -455,7 +423,9 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	}
 	if apart {
 		frags := l.frag_count
-		lay_alone(l, box, around, w, height_around = height_around)
+		if !crossed {
+			lay_alone(l, box, around, w, height_around = height_around)
+		}
 		for tries := 0; tries < 8 && l.float_count > f.floats; tries += 1 { // our choice. A float further down can be in its way
 			left, room_now, y, narrow := gap_take(l, f, b, f.y, b.h, w if sized else least, sized, x, around)
 			if y == f.y && (!narrow || left <= b.x && left + room_now >= b.x + b.w) {
@@ -937,7 +907,7 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 		static = {px + parent.pad[.Left], py + parent.pad[.Top], parent.w - across(parent.pad), parent.h - upright(parent.pad)}
 		word, back = static_words(l, b.parent, box)
 	} else {
-		back = parent.from_right if parent.kind == .Lines else parent.axes.back.x
+		back = parent.from_right if parent.kind == .Lines && !parent.axes.down else parent.axes.back.x
 		word[1] = .End if parent.axes.back.y else .Start
 	}
 	if b.fixed { // the holder is a grid: see areas_give

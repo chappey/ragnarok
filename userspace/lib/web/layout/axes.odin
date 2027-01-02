@@ -15,6 +15,9 @@ size. Whatever lays a box out goes by Box.axes, and only what speaks of the styl
 axes_find :: proc "contextless" (l: ^Layout, box: u32) -> css.Flow_Axes {
 	b, s := &l.boxes[box], style(l, box)
 	across := css.Flow_Axes{back = {from_right(s), false}}
+	if b.kind == .Lines {
+		return l.boxes[b.parent].axes if l.boxes[b.parent].kind == .Block else across
+	}
 	above := style(l, b.parent)
 	if b.kind == .Grid && l.boxes[b.parent].kind == .Grid {
 		// Its columns are the rows of the grid around it if only one of both has vertical writing. They are counted from the top then.
@@ -42,8 +45,9 @@ is_turned :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	return (b.kind == .Grid || b.kind == .Flex) && b.axes.down
 }
 
-// Our choice: only without text, if nothing floats, and if the block and all in it have a size of their own.
-// So has a positioned box that goes by where it would have stood: see waiting_lay.
+// Our choice: only without text, and if the block has a size of its own. So has all in it that asks for vertical writing but does not
+// get it, as it would be as large as if its lines ran down, and a positioned box that goes by where it would have stood: see waiting_lay.
+// All else can be laid out like that: see aside.odin.
 @(private = "file")
 block_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	is_held :: proc "contextless" (l: ^Layout, s: ^css.Style) -> bool {
@@ -54,6 +58,9 @@ block_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 			}
 		}
 		return false
+	}
+	can_stand :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+		return !css.is_upright(style(l, box)) || is_sized(l, box) || is_sized_by_ratio(l, box)
 	}
 	b, s := &l.boxes[box], style(l, box)
 	if b.has_legend || s.clamps || !is_sized(l, box) || s.rare != 0 && css.has_columns(l.c, s) {
@@ -69,13 +76,20 @@ block_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 			}
 			continue
 		}
-		if k.kind == .Lines && !k.solid {
+		if k.kind != .Lines {
+			can_stand(l, child) or_return
+			has_some = true
 			continue
 		}
-		if k.floats || k.kind == .Lines || !is_sized(l, child) && !is_sized_by_ratio(l, child) {
+		if k.solid {
 			return false
 		}
-		has_some = true
+		for inner := k.first; inner != 0; inner = l.boxes[inner].next { // only floats and what is positioned
+			if !l.boxes[inner].out {
+				can_stand(l, inner) or_return
+				has_some = true
+			}
+		}
 	}
 	return has_some
 }

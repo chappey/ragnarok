@@ -26,6 +26,47 @@ flow_axes :: proc "contextless" (s: ^Style) -> Flow_Axes {
 	return {true, {mode == .Vertical_Rl || mode == .Sideways_Rl, from_right(s) != (mode == .Sideways_Lr)}}
 }
 
+// Where the sides of a flow are on the page. Its own ones are named as if its lines ran across and its blocks down, so .Left is where
+// a line begins that runs from left to right, and .Top is where the first block is.
+// https://www.w3.org/TR/css-writing-modes-4/#logical-to-physical
+flow_sides :: proc "contextless" (s: ^Style) -> [Side]Side {
+	if !is_upright(s) {
+		return {.Top = .Top, .Right = .Right, .Bottom = .Bottom, .Left = .Left}
+	}
+	sides := [Side]Side{.Top = .Left, .Right = .Bottom, .Bottom = .Right, .Left = .Top}
+	if flow_axes(s).back.x {
+		sides[.Top], sides[.Bottom] = .Right, .Left
+	}
+	if s.word[.Writing_Mode] == .Sideways_Lr {
+		sides[.Left], sides[.Right] = .Bottom, .Top
+	}
+	return sides
+}
+
+/*
+Adds a style that says on the axes of a flow whose lines run down what another one says on those of the page: its Width is the
+height. Only what places boxes is turned, and nothing that is only drawn. If there is no room, it is the same style.
+*/
+style_turn :: proc "contextless" (c: ^Sheets, style: u32, sides: [Side]Side) -> (turned: u32, ok: bool) {
+	if c.style_count == len(c.styles) {
+		return style, false
+	}
+	turned = u32(c.style_count)
+	c.style_count += 1
+	from, to := &c.styles[style], &c.styles[turned]
+	to^ = from^
+	for first in ([?]Lengths{.Top, .Margin_Top, .Padding_Top, .Border_Top_Width}) {
+		for of_page, side in sides {
+			to.length[first + Lengths(side)] = from.length[first + Lengths(of_page)]
+		}
+	}
+	for pair in ([?][2]Lengths{{.Width, .Height}, {.Min_Width, .Min_Height}, {.Max_Width, .Max_Height}}) {
+		to.length[pair[0]], to.length[pair[1]] = from.length[pair[1]], from.length[pair[0]]
+	}
+	to.word[.Overflow_X], to.word[.Overflow_Y] = from.word[.Overflow_Y], from.word[.Overflow_X]
+	return turned, true
+}
+
 // Whether lines run down
 is_upright :: #force_inline proc "contextless" (s: ^Style) -> bool {
 	return s.word[.Writing_Mode] != .Horizontal_Tb && s.word[.Writing_Mode] != .None_Such
