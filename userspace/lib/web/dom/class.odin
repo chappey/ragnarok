@@ -1092,6 +1092,7 @@ BLOB_METHODS := [?]js.Method{{"arrayBuffer", blob_buffer, 0}, {"bytes", blob_vie
 SUBTLE_METHODS := [?]js.Method {
 	{"digest", subtle_digest, 2}, {"encrypt", subtle_encrypt, 3}, {"decrypt", subtle_decrypt, 3}, {"sign", subtle_sign, 3}, {"verify", subtle_verify, 4},
 	{"generateKey", subtle_generate, 3}, {"importKey", subtle_import, 5}, {"exportKey", subtle_export, 2},
+	{"wrapKey", subtle_wrap, 4}, {"unwrapKey", subtle_unwrap, 7},
 	{"deriveBits", subtle_derive_bits, 2}, {"deriveKey", subtle_derive_key, 5},
 	{"encapsulateKey", subtle_encapsulate_key, 5}, {"encapsulateBits", subtle_encapsulate_bits, 2},
 	{"decapsulateKey", subtle_decapsulate_key, 6}, {"decapsulateBits", subtle_decapsulate_bits, 3},

@@ -333,7 +333,7 @@ subtle_generate :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 @(private)
 Key_Format :: enum u8 {Raw, Raw_Secret, Raw_Public, Raw_Seed, Pkcs8, Spki, Jwk}
 
-@(private="file")
+@(private)
 format_take :: proc "contextless" (vm: ^VM, v: Value) -> (format: Key_Format, ok: bool) {
 	s := js.to_string(vm, v) or_return
 	js.keep(vm, js.string_value(s))
@@ -387,91 +387,97 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		exports := js.to_boolean(args[3])
 		uses := uses_take(vm, args[4]) or_return
 		p := params_take(d, args[2], .Import) or_return
-		is_curve, is_okp, is_rsa := algorithm_is_curve(p.algorithm), algorithm_is_okp(p.algorithm), algorithm_is_rsa(p.algorithm)
-		is_kem := algorithm_is_kem(p.algorithm)
-		is_pair := is_curve || is_okp || is_rsa || is_kem
-		format = format_check(d, format, p.algorithm) or_return
-		if format == .Jwk {
-			if is_curve {
-				return key_import_curve_jwk(d, p, args[1], exports, uses)
-			}
-			if is_okp {
-				return key_import_okp_jwk(d, p, args[1], exports, uses)
+		return key_import(d, format, p, args[1], bytes_of(args[1]), exports, uses)
+	}
+}
+
+// From `o` if the format is Jwk, else from `bytes`
+@(private)
+key_import :: proc "contextless" (d: ^Dom, format: Key_Format, p: Crypto_Params, o: Value, bytes: []u8, exports: bool, uses: Key_Uses) -> (key: Value, ok: bool) {
+	is_curve, is_okp, is_rsa := algorithm_is_curve(p.algorithm), algorithm_is_okp(p.algorithm), algorithm_is_rsa(p.algorithm)
+	is_kem := algorithm_is_kem(p.algorithm)
+	is_pair := is_curve || is_okp || is_rsa || is_kem
+	format := format
+	format = format_check(d, format, p.algorithm) or_return
+	if format == .Jwk {
+		if is_curve {
+			return key_import_curve_jwk(d, p, o, exports, uses)
+		}
+		if is_okp {
+			return key_import_okp_jwk(d, p, o, exports, uses)
+		}
+		if is_rsa {
+			return key_import_rsa_jwk(d, p, o, exports, uses)
+		}
+		if is_kem {
+			return key_import_kem_jwk(d, p, o, exports, uses)
+		}
+		return key_import_jwk(d, p, o, exports, uses)
+	}
+	if !is_pair {
+		return key_import_raw(d, p, bytes, exports, uses)
+	}
+	about_wanted := about_of(p.algorithm, p.curve)
+	switch format {
+	case .Raw, .Raw_Secret, .Raw_Public, .Jwk:
+		return key_import_point(d, p, bytes, exports, uses)
+	case .Raw_Seed:
+		return key_import_number(d, p, bytes, nil, exports, uses)
+	case .Spki: // [spec:rfc-5480#2]
+		outer := certificate.Der{data = bytes}
+		inner := certificate.Der{data = certificate.der_read(&outer, certificate.SEQUENCE)}
+		about := certificate.der_read(&inner, certificate.SEQUENCE)
+		point := certificate.der_bytes(&inner)
+		if !certificate.der_done(&outer) || !certificate.der_done(&inner) || string(about) != about_wanted {
+			return js.UNDEFINED, key_refuse(d)
+		}
+		if is_rsa {
+			return key_import_rsa(d, p, .Public, point, exports, uses)
+		}
+		return key_import_point(d, p, point, exports, uses)
+	case .Pkcs8: // https://www.rfc-editor.org/rfc/rfc5208.html#section-5 around https://www.rfc-editor.org/rfc/rfc5915.html#section-3
+		outer := certificate.Der{data = bytes}
+		inner := certificate.Der{data = certificate.der_read(&outer, certificate.SEQUENCE)}
+		version := certificate.der_unsigned(&inner)
+		about := certificate.der_read(&inner, certificate.SEQUENCE)
+		text := certificate.Der{data = certificate.der_read(&inner, certificate.OCTET_STRING)}
+		if !is_curve {
+			if !certificate.der_done(&outer) || inner.failed || string(about) != about_wanted || len(version) != 1 || version[0] != 0 {
+				return js.UNDEFINED, key_refuse(d)
 			}
 			if is_rsa {
-				return key_import_rsa_jwk(d, p, args[1], exports, uses)
+				return key_import_rsa(d, p, .Private, text.data, exports, uses)
 			}
 			if is_kem {
-				return key_import_kem_jwk(d, p, args[1], exports, uses)
+				return key_import_kem_der(d, p, text, exports, uses)
 			}
-			return key_import_jwk(d, p, args[1], exports, uses)
-		}
-		bytes := bytes_of(args[1])
-		if !is_pair {
-			return key_import_raw(d, p, bytes, exports, uses)
-		}
-		about_wanted := about_of(p.algorithm, p.curve)
-		switch format {
-		case .Raw, .Raw_Secret, .Raw_Public, .Jwk:
-			return key_import_point(d, p, bytes, exports, uses)
-		case .Raw_Seed:
-			return key_import_number(d, p, bytes, nil, exports, uses)
-		case .Spki: // [spec:rfc-5480#2]
-			outer := certificate.Der{data = bytes}
-			inner := certificate.Der{data = certificate.der_read(&outer, certificate.SEQUENCE)}
-			about := certificate.der_read(&inner, certificate.SEQUENCE)
-			point := certificate.der_bytes(&inner)
-			if !certificate.der_done(&outer) || !certificate.der_done(&inner) || string(about) != about_wanted {
+			number := certificate.der_read(&text, certificate.OCTET_STRING) // https://www.rfc-editor.org/rfc/rfc8410.html#section-7
+			if !certificate.der_done(&text) {
 				return js.UNDEFINED, key_refuse(d)
 			}
-			if is_rsa {
-				return key_import_rsa(d, p, .Public, point, exports, uses)
-			}
-			return key_import_point(d, p, point, exports, uses)
-		case .Pkcs8: // https://www.rfc-editor.org/rfc/rfc5208.html#section-5 around https://www.rfc-editor.org/rfc/rfc5915.html#section-3
-			outer := certificate.Der{data = bytes}
-			inner := certificate.Der{data = certificate.der_read(&outer, certificate.SEQUENCE)}
-			version := certificate.der_unsigned(&inner)
-			about := certificate.der_read(&inner, certificate.SEQUENCE)
-			text := certificate.Der{data = certificate.der_read(&inner, certificate.OCTET_STRING)}
-			if !is_curve {
-				if !certificate.der_done(&outer) || inner.failed || string(about) != about_wanted || len(version) != 1 || version[0] != 0 {
-					return js.UNDEFINED, key_refuse(d)
-				}
-				if is_rsa {
-					return key_import_rsa(d, p, .Private, text.data, exports, uses)
-				}
-				if is_kem {
-					return key_import_kem_der(d, p, text, exports, uses)
-				}
-				number := certificate.der_read(&text, certificate.OCTET_STRING) // https://www.rfc-editor.org/rfc/rfc8410.html#section-7
-				if !certificate.der_done(&text) {
-					return js.UNDEFINED, key_refuse(d)
-				}
-				return key_import_number(d, p, number, nil, exports, uses)
-			}
-			key := certificate.Der{data = certificate.der_read(&text, certificate.SEQUENCE)}
-			key_version := certificate.der_unsigned(&key)
-			number := certificate.der_read(&key, certificate.OCTET_STRING)
-			if certificate.der_is(&key, certificate.CONTEXT | certificate.CONSTRUCTED) { // the curve once more
-				again := certificate.Der{data = certificate.der_read(&key, certificate.CONTEXT | certificate.CONSTRUCTED)}
-				certificate.der_read(&again, certificate.OID)
-				key.failed |= !certificate.der_done(&again)
-			}
-			point: []u8
-			if certificate.der_is(&key, certificate.CONTEXT | certificate.CONSTRUCTED | 1) {
-				shown := certificate.Der{data = certificate.der_read(&key, certificate.CONTEXT | certificate.CONSTRUCTED | 1)}
-				point = certificate.der_bytes(&shown)
-				key.failed |= !certificate.der_done(&shown)
-			}
-			if outer.failed || inner.failed || !certificate.der_done(&text) || !certificate.der_done(&key) || string(about) != about_wanted ||
-			   len(version) != 1 || version[0] != 0 || len(key_version) != 1 || key_version[0] != 1 {
-				return js.UNDEFINED, key_refuse(d)
-			}
-			return key_import_number(d, p, number, point, exports, uses)
+			return key_import_number(d, p, number, nil, exports, uses)
 		}
-		return
+		inside := certificate.Der{data = certificate.der_read(&text, certificate.SEQUENCE)}
+		key_version := certificate.der_unsigned(&inside)
+		number := certificate.der_read(&inside, certificate.OCTET_STRING)
+		if certificate.der_is(&inside, certificate.CONTEXT | certificate.CONSTRUCTED) { // the curve once more
+			again := certificate.Der{data = certificate.der_read(&inside, certificate.CONTEXT | certificate.CONSTRUCTED)}
+			certificate.der_read(&again, certificate.OID)
+			inside.failed |= !certificate.der_done(&again)
+		}
+		point: []u8
+		if certificate.der_is(&inside, certificate.CONTEXT | certificate.CONSTRUCTED | 1) {
+			shown := certificate.Der{data = certificate.der_read(&inside, certificate.CONTEXT | certificate.CONSTRUCTED | 1)}
+			point = certificate.der_bytes(&shown)
+			inside.failed |= !certificate.der_done(&shown)
+		}
+		if outer.failed || inner.failed || !certificate.der_done(&text) || !certificate.der_done(&inside) || string(about) != about_wanted ||
+		   len(version) != 1 || version[0] != 0 || len(key_version) != 1 || key_version[0] != 1 {
+			return js.UNDEFINED, key_refuse(d)
+		}
+		return key_import_number(d, p, number, point, exports, uses)
 	}
+	return
 }
 
 // Bytes that are the key as they are
@@ -588,7 +594,7 @@ okp_bytes :: proc "contextless" (algorithm: Algorithm) -> int {
 // -- RSA --
 
 // What a key is made of, in the order of [spec:rfc-8017#A.1.2]. A public one has the first two.
-@(private="file")
+@(private)
 Rsa_Part :: enum u8 {Modulus, Exponent, Secret, Prime_1, Prime_2, Exponent_1, Exponent_2, Coefficient}
 
 // Their names in https://www.rfc-editor.org/rfc/rfc7518.html#section-6.3
@@ -597,7 +603,7 @@ RSA_NAMES := [Rsa_Part]string {
 	.Modulus = "n", .Exponent = "e", .Secret = "d", .Prime_1 = "p", .Prime_2 = "q", .Exponent_1 = "dp", .Exponent_2 = "dq", .Coefficient = "qi",
 }
 
-@(private="file")
+@(private)
 algorithm_is_rsa :: proc "contextless" (algorithm: Algorithm) -> bool {
 	return algorithm == .Rsa_Oaep || algorithm == .Rsa_Pss || algorithm == .Rsa_Pkcs1
 }
@@ -607,9 +613,9 @@ rsa_last :: proc "contextless" (type: Key_Type) -> Rsa_Part {
 	return .Coefficient if type == .Private else .Exponent
 }
 
-// An RSAPublicKey or RSAPrivateKey with two primes. Whether the numbers of a private key belong together is not checked, as nothing
-// here computes with them yet.
-@(private="file")
+// An RSAPublicKey or RSAPrivateKey with two primes. Whether the numbers of a private key belong together is only found out
+// when it is used.
+@(private)
 rsa_read :: proc "contextless" (bytes: []u8, type: Key_Type) -> (parts: [Rsa_Part][]u8, ok: bool) {
 	outer := certificate.Der{data = bytes}
 	list := certificate.Der{data = certificate.der_read(&outer, certificate.SEQUENCE)}
@@ -938,110 +944,116 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		d := of(vm)
 		need(vm, args, 2) or_return
 		format := format_take(vm, args[0]) or_return
-		key := key_given(vm, args[1]) or_return
-		algorithm, type := key_algorithm(key), key_type(key)
-		is_curve, is_okp, is_rsa := algorithm_is_curve(algorithm), algorithm_is_okp(algorithm), algorithm_is_rsa(algorithm)
-		is_kem := algorithm_is_kem(algorithm)
-		is_pair := is_curve || is_okp || is_rsa || is_kem
-		if algorithm == .Pbkdf2 || algorithm == .Hkdf { // these can be read, but never written
-			return js.UNDEFINED, throw_dom(d, .Not_Supported, "A key of this algorithm cannot be exported")
-		}
-		format = format_check(d, format, algorithm) or_return
-		if slot(key, K_EXPORTS)^ != js.TRUE {
-			return js.UNDEFINED, throw_dom(d, .Invalid_Access, "The key may not be exported")
-		}
-		if is_pair && format != .Jwk && (format == .Pkcs8 || format == .Raw_Seed) != (type == .Private) {
-			return js.UNDEFINED, throw_dom(d, .Invalid_Access, "The other key of the pair has this format")
-		}
-		bytes := bytes_of(slot(key, K_BYTES)^)
-		w := Der_Back{at = len(Der_Back{}.room)}
-		defer secret.wipe(&w)
-		end := w.at
-		about := about_of(algorithm, key_curve(key))
-		switch format {
-		case .Raw, .Raw_Secret, .Raw_Public, .Raw_Seed:
-			return buffer_from(d, bytes)
-		case .Spki:
-			der_put(&w, string(bytes))
-			der_put(&w, "\x00") // no bit is left over
-			der_head(&w, certificate.BIT_STRING, end)
-			about_put(&w, about)
-			der_head(&w, certificate.SEQUENCE, end)
-			return buffer_from(d, w.room[w.at:])
-		case .Pkcs8:
-			if is_rsa {
-				der_put(&w, string(bytes))
-			} else if is_okp {
-				der_put(&w, string(bytes))
-				der_head(&w, certificate.OCTET_STRING, end)
-			} else if is_kem {
-				der_put(&w, string(bytes))
-				der_head(&w, certificate.CONTEXT, end)
-			} else {
-				der_put(&w, string(bytes_of(slot(key, K_POINT)^)))
-				der_put(&w, "\x00")
-				der_head(&w, certificate.BIT_STRING, end)
-				der_head(&w, certificate.CONTEXT | certificate.CONSTRUCTED | 1, end)
-				middle := w.at
-				der_put(&w, string(bytes))
-				der_head(&w, certificate.OCTET_STRING, middle)
-				der_put(&w, "\x02\x01\x01")
-				der_head(&w, certificate.SEQUENCE, end)
-			}
-			der_head(&w, certificate.OCTET_STRING, end)
-			about_put(&w, about)
-			der_put(&w, "\x02\x01\x00")
-			der_head(&w, certificate.SEQUENCE, end)
-			return buffer_from(d, w.room[w.at:])
-		case .Jwk:
-			o := js.plain_new(vm)
-			(o != nil) or_return
-			js.keep(vm, js.object_value(o))
-			if is_rsa {
-				text_put(vm, o, "kty", "RSA") or_return
-				text_put(vm, o, "alg", jwk_algorithm(algorithm, key_hash(key), 0)) or_return
-				parts, _ := rsa_read(bytes, type)
-				for part in Rsa_Part.Modulus ..= rsa_last(type) {
-					value_put(vm, o, RSA_NAMES[part], js.base64_text(vm, parts[part], true, true) or_return) or_return
-				}
-			} else if is_okp {
-				text_put(vm, o, "kty", "OKP") or_return
-				text_put(vm, o, "crv", ALGORITHM_NAMES[algorithm]) or_return
-				if algorithm == .Ed25519 || algorithm == .Ed448 {
-					text_put(vm, o, "alg", ALGORITHM_NAMES[algorithm]) or_return
-				}
-				point := bytes if type == .Public else bytes_of(slot(key, K_POINT)^)
-				value_put(vm, o, "x", js.base64_text(vm, point, true, true) or_return) or_return
-				if type == .Private {
-					value_put(vm, o, "d", js.base64_text(vm, bytes, true, true) or_return) or_return
-				}
-			} else if is_kem {
-				text_put(vm, o, "kty", "AKP") or_return
-				text_put(vm, o, "alg", ALGORITHM_NAMES[algorithm]) or_return
-				point := bytes if type == .Public else bytes_of(slot(key, K_POINT)^)
-				value_put(vm, o, "pub", js.base64_text(vm, point, true, true) or_return) or_return
-				if type == .Private {
-					value_put(vm, o, "priv", js.base64_text(vm, bytes, true, true) or_return) or_return
-				}
-			} else if !is_curve {
-				text_put(vm, o, "kty", "oct") or_return
-				value_put(vm, o, "k", js.base64_text(vm, bytes, true, true) or_return) or_return
-				text_put(vm, o, "alg", jwk_algorithm(algorithm, key_hash(key), len(bytes))) or_return
-			} else {
-				text_put(vm, o, "kty", "EC") or_return
-				text_put(vm, o, "crv", CURVE_NAMES[key_curve(key)]) or_return
-				point := (bytes if type == .Public else bytes_of(slot(key, K_POINT)^))[1:]
-				value_put(vm, o, "x", js.base64_text(vm, point[:len(point) / 2], true, true) or_return) or_return
-				value_put(vm, o, "y", js.base64_text(vm, point[len(point) / 2:], true, true) or_return) or_return
-				if type == .Private {
-					value_put(vm, o, "d", js.base64_text(vm, bytes, true, true) or_return) or_return
-				}
-			}
-			value_put(vm, o, "key_ops", uses_list(vm, key_uses(key)) or_return) or_return
-			return js.object_value(o), value_put(vm, o, "ext", js.TRUE)
-		}
-		return
+		return key_export(d, format, key_given(vm, args[1]) or_return)
 	}
+}
+
+@(private)
+key_export :: proc "contextless" (d: ^Dom, format: Key_Format, key: ^js.Host) -> (result: Value, ok: bool) {
+	vm := &d.vm
+	algorithm, type := key_algorithm(key), key_type(key)
+	is_curve, is_okp, is_rsa := algorithm_is_curve(algorithm), algorithm_is_okp(algorithm), algorithm_is_rsa(algorithm)
+	is_kem := algorithm_is_kem(algorithm)
+	is_pair := is_curve || is_okp || is_rsa || is_kem
+	if algorithm == .Pbkdf2 || algorithm == .Hkdf { // these can be read, but never written
+		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A key of this algorithm cannot be exported")
+	}
+	format := format
+	format = format_check(d, format, algorithm) or_return
+	if slot(key, K_EXPORTS)^ != js.TRUE {
+		return js.UNDEFINED, throw_dom(d, .Invalid_Access, "The key may not be exported")
+	}
+	if is_pair && format != .Jwk && (format == .Pkcs8 || format == .Raw_Seed) != (type == .Private) {
+		return js.UNDEFINED, throw_dom(d, .Invalid_Access, "The other key of the pair has this format")
+	}
+	bytes := bytes_of(slot(key, K_BYTES)^)
+	w := Der_Back{at = len(Der_Back{}.room)}
+	defer secret.wipe(&w)
+	end := w.at
+	about := about_of(algorithm, key_curve(key))
+	switch format {
+	case .Raw, .Raw_Secret, .Raw_Public, .Raw_Seed:
+		return buffer_from(d, bytes)
+	case .Spki:
+		der_put(&w, string(bytes))
+		der_put(&w, "\x00") // no bit is left over
+		der_head(&w, certificate.BIT_STRING, end)
+		about_put(&w, about)
+		der_head(&w, certificate.SEQUENCE, end)
+		return buffer_from(d, w.room[w.at:])
+	case .Pkcs8:
+		if is_rsa {
+			der_put(&w, string(bytes))
+		} else if is_okp {
+			der_put(&w, string(bytes))
+			der_head(&w, certificate.OCTET_STRING, end)
+		} else if is_kem {
+			der_put(&w, string(bytes))
+			der_head(&w, certificate.CONTEXT, end)
+		} else {
+			der_put(&w, string(bytes_of(slot(key, K_POINT)^)))
+			der_put(&w, "\x00")
+			der_head(&w, certificate.BIT_STRING, end)
+			der_head(&w, certificate.CONTEXT | certificate.CONSTRUCTED | 1, end)
+			middle := w.at
+			der_put(&w, string(bytes))
+			der_head(&w, certificate.OCTET_STRING, middle)
+			der_put(&w, "\x02\x01\x01")
+			der_head(&w, certificate.SEQUENCE, end)
+		}
+		der_head(&w, certificate.OCTET_STRING, end)
+		about_put(&w, about)
+		der_put(&w, "\x02\x01\x00")
+		der_head(&w, certificate.SEQUENCE, end)
+		return buffer_from(d, w.room[w.at:])
+	case .Jwk:
+		o := js.plain_new(vm)
+		(o != nil) or_return
+		js.keep(vm, js.object_value(o))
+		if is_rsa {
+			text_put(vm, o, "kty", "RSA") or_return
+			text_put(vm, o, "alg", jwk_algorithm(algorithm, key_hash(key), 0)) or_return
+			parts, _ := rsa_read(bytes, type)
+			for part in Rsa_Part.Modulus ..= rsa_last(type) {
+				value_put(vm, o, RSA_NAMES[part], js.base64_text(vm, parts[part], true, true) or_return) or_return
+			}
+		} else if is_okp {
+			text_put(vm, o, "kty", "OKP") or_return
+			text_put(vm, o, "crv", ALGORITHM_NAMES[algorithm]) or_return
+			if algorithm == .Ed25519 || algorithm == .Ed448 {
+				text_put(vm, o, "alg", ALGORITHM_NAMES[algorithm]) or_return
+			}
+			point := bytes if type == .Public else bytes_of(slot(key, K_POINT)^)
+			value_put(vm, o, "x", js.base64_text(vm, point, true, true) or_return) or_return
+			if type == .Private {
+				value_put(vm, o, "d", js.base64_text(vm, bytes, true, true) or_return) or_return
+			}
+		} else if is_kem {
+			text_put(vm, o, "kty", "AKP") or_return
+			text_put(vm, o, "alg", ALGORITHM_NAMES[algorithm]) or_return
+			point := bytes if type == .Public else bytes_of(slot(key, K_POINT)^)
+			value_put(vm, o, "pub", js.base64_text(vm, point, true, true) or_return) or_return
+			if type == .Private {
+				value_put(vm, o, "priv", js.base64_text(vm, bytes, true, true) or_return) or_return
+			}
+		} else if !is_curve {
+			text_put(vm, o, "kty", "oct") or_return
+			value_put(vm, o, "k", js.base64_text(vm, bytes, true, true) or_return) or_return
+			text_put(vm, o, "alg", jwk_algorithm(algorithm, key_hash(key), len(bytes))) or_return
+		} else {
+			text_put(vm, o, "kty", "EC") or_return
+			text_put(vm, o, "crv", CURVE_NAMES[key_curve(key)]) or_return
+			point := (bytes if type == .Public else bytes_of(slot(key, K_POINT)^))[1:]
+			value_put(vm, o, "x", js.base64_text(vm, point[:len(point) / 2], true, true) or_return) or_return
+			value_put(vm, o, "y", js.base64_text(vm, point[len(point) / 2:], true, true) or_return) or_return
+			if type == .Private {
+				value_put(vm, o, "d", js.base64_text(vm, bytes, true, true) or_return) or_return
+			}
+		}
+		value_put(vm, o, "key_ops", uses_list(vm, key_uses(key)) or_return) or_return
+		return js.object_value(o), value_put(vm, o, "ext", js.TRUE)
+	}
+	return
 
 	about_put :: proc "contextless" (w: ^Der_Back, about: string) {
 		end := w.at

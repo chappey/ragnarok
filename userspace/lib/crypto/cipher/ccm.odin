@@ -125,3 +125,26 @@ key_unwrap :: proc "contextless" (k: ^Key, data: []u8) -> (key: []u8, ok: bool) 
 	secret.wipe_bytes(data[n * 8:])
 	return data[:n * 8], true
 }
+
+// The other way around: wraps `key`, at least 16 bytes and a multiple of 8, into `into`, which has 8 more. False if a length is
+// wrong. RFC 3394, section 2.2.1, by indexes
+key_wrap :: proc "contextless" (k: ^Key, key, into: []u8) -> bool {
+	n := len(key) / 8
+	if len(key) % 8 != 0 || n < 2 || len(into) != len(key) + 8 {
+		return false
+	}
+	copy(into[8:], key)
+	a := u64(0xA6A6A6A6A6A6A6A6)
+	for j in 0 ..< 6 {
+		for i in 1 ..= n {
+			r := (^u64)(&into[i * 8])
+			block := [1]Block{transmute(Block)[2]u64{a, intrinsics.unaligned_load(r)}}
+			aes_encrypt(k, &block)
+			b := transmute([2]u64)block[0]
+			a = b[0] ~ intrinsics.byte_swap(u64(n * j + i))
+			intrinsics.unaligned_store(r, b[1])
+		}
+	}
+	intrinsics.unaligned_store((^u64)(&into[0]), a)
+	return true
+}

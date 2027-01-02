@@ -14,8 +14,9 @@ import "lib:web/js"
 promises that come back are already decided. Keys and how they are written are in subtle_key.odin.
 https://w3c.github.io/webcrypto/
 
-Left out: `wrapKey` and `unwrapKey`, so keys of AES-KW can only be made, read and written, all of RSA but reading and writing
-its keys, P-521, tags of AES-GCM below 128 bits and nonces of it that do not have 96. Of https://wicg.github.io/webcrypto-modern-algos/
+`wrapKey` and `unwrapKey` are in subtle_wrap.odin, and what RSA does in subtle_rsa.odin.
+
+Left out: making keys of RSA, and P-521. Of https://wicg.github.io/webcrypto-modern-algos/
 only AES-OCB, ChaCha20-Poly1305 and ML-KEM, alone or with a curve, are here. A key cannot be cloned, so none can be in a database or a message.
 */
 
@@ -42,19 +43,20 @@ ALGORITHM_NAMES := [Algorithm]string {
 }
 
 // What an algorithm is asked for. Decrypting is Encrypt here, verifying Sign, and decapsulating Encapsulate, as they take the same.
+// Wrap is only for what cannot encrypt anything else: who asks for it gets Encrypt from all others.
 @(private)
-Crypto_Op :: enum u8 {Digest, Generate, Import, Encrypt, Sign, Derive, Length, Encapsulate}
+Crypto_Op :: enum u8 {Digest, Generate, Import, Encrypt, Sign, Derive, Length, Encapsulate, Wrap}
 
 @(private, rodata)
 ALGORITHM_OPS := [Algorithm]bit_set[Crypto_Op] {
 	.None = {}, .Sha1 = {.Digest}, .Sha256 = {.Digest}, .Sha384 = {.Digest}, .Sha512 = {.Digest},
 	.Aes_Cbc = {.Generate, .Import, .Encrypt, .Length}, .Aes_Ctr = {.Generate, .Import, .Encrypt, .Length}, .Aes_Gcm = {.Generate, .Import, .Encrypt, .Length},
-	.Aes_Kw = {.Generate, .Import, .Length}, .Aes_Ocb = {.Generate, .Import, .Encrypt, .Length}, .Chacha20_Poly1305 = {.Generate, .Import, .Encrypt, .Length},
+	.Aes_Kw = {.Generate, .Import, .Length, .Wrap}, .Aes_Ocb = {.Generate, .Import, .Encrypt, .Length}, .Chacha20_Poly1305 = {.Generate, .Import, .Encrypt, .Length},
 	.Hmac = {.Generate, .Import, .Sign, .Length}, .Pbkdf2 = {.Import, .Derive, .Length}, .Hkdf = {.Import, .Derive, .Length},
 	.Ecdsa = {.Generate, .Import, .Sign}, .Ecdh = {.Generate, .Import, .Derive},
 	.Ed25519 = {.Generate, .Import, .Sign}, .X25519 = {.Generate, .Import, .Derive},
 	.Ed448 = {.Generate, .Import, .Sign}, .X448 = {.Generate, .Import, .Derive},
-	.Rsa_Oaep = {.Import}, .Rsa_Pss = {.Import}, .Rsa_Pkcs1 = {.Import},
+	.Rsa_Oaep = {.Import, .Encrypt}, .Rsa_Pss = {.Import, .Sign}, .Rsa_Pkcs1 = {.Import, .Sign},
 	.Ml_Kem_512 = {.Generate, .Import, .Encapsulate}, .Ml_Kem_768 = {.Generate, .Import, .Encapsulate}, .Ml_Kem_1024 = {.Generate, .Import, .Encapsulate},
 	.Mlkem768_P256 = {.Generate, .Import, .Encapsulate}, .Mlkem768_X25519 = {.Generate, .Import, .Encapsulate}, .Mlkem1024_P384 = {.Generate, .Import, .Encapsulate},
 }
@@ -64,10 +66,10 @@ ALGORITHM_OPS := [Algorithm]bit_set[Crypto_Op] {
 Crypto_Params :: struct {
 	algorithm, hash: Algorithm,
 	curve:      curve.Curve,
-	length:     int, // in bits, or -1
+	length:     int, // in bits, or -1. Of the salt of RSA-PSS in bytes
 	iterations: int,
 	first:      Value, // `iv`, `counter` or `salt`
-	extra:      Value, // `additionalData`, `info` or `context`, or UNDEFINED
+	extra:      Value, // `additionalData`, `info`, `context` or `label`, or UNDEFINED
 	public:     ^js.Host,
 }
 
@@ -150,6 +152,10 @@ params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Cryp
 	vm := &d.vm
 	p.length = -1
 	p.algorithm = algorithm_take(vm, v) or_return
+	op := op
+	if op == .Wrap && op not_in ALGORITHM_OPS[p.algorithm] {
+		op = .Encrypt
+	}
 	if op not_in ALGORITHM_OPS[p.algorithm] {
 		return p, unknown_algorithm(d)
 	}
@@ -213,7 +219,13 @@ params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Cryp
 			p.public = public_take(vm, v) or_return
 		}
 	case .Rsa_Oaep, .Rsa_Pss, .Rsa_Pkcs1:
-		p.hash = hash_take(d, v) or_return
+		if op == .Import {
+			p.hash = hash_take(d, v) or_return
+		} else if p.algorithm == .Rsa_Oaep {
+			p.extra = bytes_take(vm, v, "label", false) or_return
+		} else if p.algorithm == .Rsa_Pss {
+			p.length = number_take(vm, v, "saltLength", int(max(u32))) or_return
+		}
 	}
 	return p, true
 }
@@ -317,7 +329,7 @@ hash_kind :: proc "contextless" (which: Algorithm) -> (kind: hash.Kind, is_there
 	return
 }
 
-@(private="file")
+@(private)
 digest_make :: proc "contextless" (which: Algorithm, data: []u8, into: ^[hash.DIGEST_BYTES_MOST]u8) -> []u8 {
 	kind, is_there := hash_kind(which)
 	if !is_there {
@@ -378,18 +390,35 @@ cipher_run :: proc "contextless" (vm: ^VM, args: []Value, use: Key_Use) -> (resu
 	data_check(vm, args[2]) or_return
 	p := params_take(d, args[0], .Encrypt) or_return
 	key_check(d, key, p.algorithm, use) or_return
-	js.burn(vm, len(bytes_of(args[2])) >> 3) or_return
+	return cipher_make(d, p, key, args[2], use)
+}
+
+@(private)
+aes_kind :: proc "contextless" (raw: []u8) -> cipher.Kind {
+	return .Aes_128_Gcm if len(raw) == 16 else .Aes_192_Gcm if len(raw) == 24 else .Aes_256_Gcm
+}
+
+// `use` is Encrypt or Decrypt, and whether the key has it was checked before.
+@(private)
+cipher_make :: proc "contextless" (d: ^Dom, p: Crypto_Params, key: ^js.Host, given: Value, use: Key_Use) -> (result: Value, ok: bool) {
+	js.burn(&d.vm, len(bytes_of(given)) >> 3) or_return
+	if p.algorithm == .Rsa_Oaep {
+		if use == .Encrypt {
+			return oaep_seal(d, key, p.extra, given)
+		}
+		return oaep_open(d, key, p.extra, given)
+	}
 	k: cipher.Key
 	defer secret.wipe(&k)
 	raw := bytes_of(slot(key, K_BYTES)^)
-	kind := cipher.Kind.Aes_128_Gcm if len(raw) == 16 else .Aes_192_Gcm if len(raw) == 24 else .Aes_256_Gcm
+	kind := aes_kind(raw)
 	if p.algorithm == .Chacha20_Poly1305 {
 		kind = .Chacha20_Poly1305
 	}
 	cipher.key_set(&k, kind, raw)
 
 	// No script runs from here on, so the bytes stay as they are.
-	data, first, room := bytes_of(args[2]), bytes_of(p.first), []u8{}
+	data, first, room := bytes_of(given), bytes_of(p.first), []u8{}
 	#partial switch p.algorithm {
 	case .Aes_Cbc: // https://w3c.github.io/webcrypto/#aes-cbc-operations
 		if len(first) != 16 {
@@ -469,14 +498,33 @@ cipher_run :: proc "contextless" (vm: ^VM, args: []Value, use: Key_Use) -> (resu
 		switch p.length {
 		case 128:
 		case 32, 64, 96, 104, 112, 120:
-			if is_gcm {
-				return js.UNDEFINED, throw_dom(d, .Not_Supported, "Only tags of 128 bits are known here")
+			if !is_gcm {
+				return js.UNDEFINED, throw_dom(d, .Operation, "The tag cannot have this length")
 			}
-			fallthrough
 		case: return js.UNDEFINED, throw_dom(d, .Operation, "The tag cannot have this length")
 		}
+		if is_gcm {
+			if len(first) == 0 {
+				return js.UNDEFINED, throw_dom(d, .Operation, "The iv is empty")
+			}
+			extra, tag_bytes := bytes_of(p.extra), p.length / 8
+			if use == .Encrypt {
+				result, room = room_new(d, len(data) + tag_bytes) or_return
+				copy(room, data)
+				tag := cipher.gcm_seal_sized(&k, first, extra, room[:len(data)])
+				copy(room[len(data):], tag[:tag_bytes])
+				return result, true
+			}
+			if len(data) < tag_bytes {
+				return js.UNDEFINED, decrypt_refuse(d)
+			}
+			count := len(data) - tag_bytes
+			result, room = room_new(d, count) or_return
+			copy(room, data)
+			return result, cipher.gcm_open_sized(&k, first, extra, room, data[count:]) || decrypt_refuse(d)
+		}
 		if len(first) != 12 {
-			return js.UNDEFINED, throw_dom(d, .Not_Supported if is_gcm else .Operation, "Only an iv of 12 bytes is known here")
+			return js.UNDEFINED, throw_dom(d, .Operation, "The iv does not have 12 bytes")
 		}
 		nonce: [12]u8
 		copy(nonce[:], first)
@@ -501,7 +549,7 @@ cipher_run :: proc "contextless" (vm: ^VM, args: []Value, use: Key_Use) -> (resu
 	return js.UNDEFINED, unknown_algorithm(d)
 }
 
-@(private="file")
+@(private)
 decrypt_refuse :: proc "contextless" (d: ^Dom) -> bool {
 	return throw_dom(d, .Operation, "This is not what the key has encrypted")
 }
@@ -536,6 +584,9 @@ subtle_sign :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			js.burn(vm, CURVE_COST) or_return
 			made := curve.ed448_sign((^[ED448_BYTES]u8)(raw_data(raw))^, label, data)
 			return buffer_from(d, made[:])
+		}
+		if p.algorithm == .Rsa_Pss || p.algorithm == .Rsa_Pkcs1 {
+			return rsa_sign(d, p, key, data)
 		}
 		kind, is_there := hash_kind(p.hash)
 		if !is_there {
@@ -593,6 +644,10 @@ subtle_verify :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 				return js.FALSE, true
 			}
 			is_good := curve.ed448_verify((^[ED448_BYTES]u8)(raw_data(raw))^, (^[2 * ED448_BYTES]u8)(raw_data(signature))^, label, data)
+			return js.bool_value(is_good), true
+		}
+		if p.algorithm == .Rsa_Pss || p.algorithm == .Rsa_Pkcs1 {
+			is_good := rsa_verify(d, p, key, signature, data) or_return
 			return js.bool_value(is_good), true
 		}
 		kind, is_there := hash_kind(p.hash)

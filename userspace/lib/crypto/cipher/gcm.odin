@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 // Galois/Counter Mode, with GHASH by carry-less multiplication. [spec:sp800-38d]
 package cipher
 
@@ -100,12 +101,53 @@ counter_block :: proc "contextless" (nonce: [12]u8, counter: u32) -> Block {
 	return transmute(Block)[4]u32{words[0], words[1], words[2], intrinsics.byte_swap(counter)}
 }
 
-// [spec:sp800-38d#6.5] "GCTR Function". Counter 1 is for the tag, so the data starts at 2.
-gcm_xor :: proc "contextless" (k: ^Key, nonce: [12]u8, data: []u8) {
+// A nonce of any length but 0, as the 96 bits and the first counter that stand for it. [spec:sp800-38d#7.1] step 2
+@(private="file", enable_target_feature = "pclmul")
+gcm_start :: proc "contextless" (k: ^Key, nonce: []u8) -> (front: [12]u8, first: u32) {
+	if len(nonce) == 12 {
+		copy(front[:], nonce)
+		return front, 1
+	}
+	length := transmute(Block)[2]u64{u64(len(nonce)) * 8, 0} // already reversed
+	block := transmute([16]u8)reverse(transmute([16]u8)multiply(ghash(k, {}, nonce) ~ length, k.powers[0]))
+	copy(front[:], block[:])
+	return front, intrinsics.byte_swap((transmute([4]u32)block)[3])
+}
+
+// As `seal` with a key of AES-GCM, but the nonce can have any length except 0. The caller may keep only the front of the tag.
+gcm_seal_sized :: proc "contextless" (k: ^Key, nonce, extra, data: []u8) -> [16]u8 {
+	if len(data) > DATA_MOST {
+		intrinsics.trap() // as in `seal`
+	}
+	front, first := gcm_start(k, nonce)
+	gcm_xor(k, front, data, first)
+	return gcm_tag(k, front, extra, data, first)
+}
+
+// As `open`, for what gcm_seal_sized made. The tag has up to 16 bytes.
+gcm_open_sized :: proc "contextless" (k: ^Key, nonce, extra, data, tag: []u8) -> bool {
+	if len(data) > DATA_MOST || len(tag) == 0 || len(tag) > 16 {
+		return false
+	}
+	front, first := gcm_start(k, nonce)
+	wanted := gcm_tag(k, front, extra, data, first)
+	differs: u8
+	for b, i in tag {
+		differs |= b ~ wanted[i]
+	}
+	if differs != 0 {
+		return false
+	}
+	gcm_xor(k, front, data, first)
+	return true
+}
+
+// [spec:sp800-38d#6.5] "GCTR Function". The first counter is for the tag, so the data starts at the next.
+gcm_xor :: proc "contextless" (k: ^Key, nonce: [12]u8, data: []u8, first: u32 = 1) {
 	data := data
 	stream: [4]Block
 	defer secret.wipe(&stream)
-	for counter := u32(2); len(data) > 0; counter += 4 {
+	for counter := first + 1; len(data) > 0; counter += 4 {
 		for &block, i in stream {
 			block = counter_block(nonce, counter + u32(i))
 		}
@@ -116,11 +158,11 @@ gcm_xor :: proc "contextless" (k: ^Key, nonce: [12]u8, data: []u8) {
 
 // [spec:sp800-38d#7.1] steps 4 to 6
 @(enable_target_feature = "pclmul")
-gcm_tag :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8) -> [16]u8 {
+gcm_tag :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8, first: u32 = 1) -> [16]u8 {
 	y := ghash(k, ghash(k, {}, extra), data)
 	lengths := transmute(Block)[2]u64{u64(len(data)) * 8, u64(len(extra)) * 8} // already reversed
 	y = multiply(y ~ lengths, k.powers[0])
-	mask := [1]Block{counter_block(nonce, 1)}
+	mask := [1]Block{counter_block(nonce, first)}
 	defer secret.wipe(&mask)
 	aes_encrypt(k, &mask)
 	return transmute([16]u8)(reverse(transmute([16]u8)y) ~ mask[0])
