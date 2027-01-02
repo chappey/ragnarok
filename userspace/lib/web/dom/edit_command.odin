@@ -488,7 +488,7 @@ delete_back :: proc "contextless" (e: ^Edit) {
 		return
 	}
 	at := starts(e)
-	space_canonicalize(e, at.node, at.offset)
+	space_canonicalize(e, at.node, at.offset, true, .Same)
 	at = starts(e)
 	for step(e) {
 		before := child(e, at.node, at.offset - 1)
@@ -521,12 +521,12 @@ delete_back :: proc "contextless" (e: ^Edit) {
 			from, to = at.offset - char_units(e, at.node, at.offset), at.offset
 		}
 		select(e, {at.node, from}, {at.node, to})
-		selection_delete_all(e)
+		selection_delete_all(e, {.In_Line})
 		return
 	}
 	if is_block(e, at.node) && is_tag(e, child(e, at.node, at.offset - 1), .Br, .Hr, .Img) {
 		select(e, {at.node, at.offset - 1}, at)
-		selection_delete_all(e)
+		selection_delete_all(e, {.In_Line})
 		return
 	}
 	if is_inline(e, at.node) || e.failed {
@@ -657,7 +657,7 @@ delete_forward :: proc "contextless" (e: ^Edit) {
 		return
 	}
 	at := starts(e)
-	space_canonicalize(e, at.node, at.offset)
+	space_canonicalize(e, at.node, at.offset, true, .Same)
 	at = starts(e)
 	for step(e) {
 		next, length := child(e, at.node, at.offset), node_length(d, at.node)
@@ -688,7 +688,7 @@ delete_forward :: proc "contextless" (e: ^Edit) {
 	if length := node_length(d, at.node); is_text(e, at.node) && at.offset != length {
 		if from, to := space_run(e, at.node, at.offset); to - from > 1 {
 			select(e, {at.node, from}, {at.node, to})
-			selection_delete_all(e)
+			selection_delete_all(e, {.In_Line})
 			return
 		}
 		text := text_at(e, at.node)
@@ -698,7 +698,7 @@ delete_forward :: proc "contextless" (e: ^Edit) {
 			end += 1
 		}
 		select(e, at, {at.node, min(end, length)})
-		selection_delete_all(e)
+		selection_delete_all(e, {.In_Line})
 		return
 	}
 	if is_inline(e, at.node) || e.failed {
@@ -716,7 +716,7 @@ delete_forward :: proc "contextless" (e: ^Edit) {
 	}
 	if is_tag(e, next, .Br, .Hr, .Img) && !is_block_prop(e, next) {
 		select(e, at, {at.node, at.offset + 1})
-		selection_delete_all(e)
+		selection_delete_all(e, {.In_Line})
 		return
 	}
 	end := at

@@ -1030,9 +1030,28 @@ is_no_break :: proc "contextless" (index, count: int, at_start, at_end: bool) ->
 	return at_end
 }
 
+/*
+The same after something is deleted, where the specification and browsers differ: they begin with one that does not break, and
+take turns from there.
+*/
+@(private = "file")
+is_no_break_left :: proc "contextless" (index, count: int, at_start, at_end: bool) -> bool {
+	if count == 1 {
+		return at_start || at_end
+	}
+	return index % 2 == 0 || at_end && index == count - 1
+}
+
+@(private)
+Space_Order :: enum u8 {
+	Typed, // the "canonical space sequence"
+	Left, // what is there after something is deleted
+	Same, // only spaces that are not seen go
+}
+
 // "canonicalize whitespace" around a place, so that as few spaces as possible do not break, and all of them can be seen
 @(private)
-space_canonicalize :: proc "contextless" (e: ^Edit, id: Id, offset: int, fixes := true) {
+space_canonicalize :: proc "contextless" (e: ^Edit, id: Id, offset: int, fixes := true, order := Space_Order.Typed) {
 	if host_around(e, id) == 0 {
 		return
 	}
@@ -1089,6 +1108,9 @@ space_canonicalize :: proc "contextless" (e: ^Edit, id: Id, offset: int, fixes :
 			break
 		}
 	}
+	if order == .Same {
+		return
+	}
 	at_start := start.offset == 0 && follows_break(e, start.node)
 	at_end := end.offset == node_length(d, end.node) && precedes_break(e, end.node)
 	for index := 0; step(e) && places_compare(d, start, end) < 0; {
@@ -1101,14 +1123,95 @@ space_canonicalize :: proc "contextless" (e: ^Edit, id: Id, offset: int, fixes :
 			continue
 		}
 		if index < length {
-			wanted := rune(0xA0) if is_no_break(index, length, at_start, at_end) else ' '
-			if char_at(e, start.node, start.offset) != wanted { // two steps, so that a place behind it stays there
-				text_put(e, start.node, start.offset, 0, NO_BREAK if wanted == 0xA0 else " ")
-				text_put(e, start.node, start.offset + 1, 1, "")
-			}
+			space_put(e, start, (is_no_break_left if order == .Left else is_no_break)(index, length, at_start, at_end))
 		}
 		index += 1
 		start.offset += 1
+	}
+}
+
+// Makes the space at a place one that does not break, or one that does.
+@(private = "file")
+space_put :: proc "contextless" (e: ^Edit, at: Spot, no_break: bool) {
+	if (char_at(e, at.node, at.offset) == 0xA0) != no_break { // two steps, so that a place behind it stays there
+		text_put(e, at.node, at.offset, 0, NO_BREAK if no_break else " ")
+		text_put(e, at.node, at.offset + 1, 1, "")
+	}
+}
+
+// The text that is next to a place on its line, or 0
+@(private = "file")
+text_beside :: proc "contextless" (e: ^Edit, p: Spot, back: bool) -> Id {
+	p := p
+	for step(e) && !is_boundary(e, p) {
+		next := child(e, p.node, p.offset - 1 if back else p.offset)
+		if next == 0 {
+			p = in_front(e, p.node) if back else in_back(e, p.node)
+			continue
+		}
+		if is_visible(e, next) {
+			if !is_inline(e, next) || !in_same_host(e, p.node, next) {
+				return 0
+			}
+			if is_text(e, next) {
+				return next
+			}
+			if !has_visible_kid(e, next) {
+				return 0
+			}
+		}
+		p = {next, node_length(e.d, next) if back else 0}
+	}
+	return 0
+}
+
+/*
+Keeps the spaces seen that are left where something on a line was deleted. As in browsers, those of one text count alone: the
+text that goes on there, or the next one, or if the line ends there, the one before it. Empty texts right there go.
+*/
+@(private = "file")
+spaces_settle :: proc "contextless" (e: ^Edit, at: Spot) {
+	is_empty_text :: proc "contextless" (e: ^Edit, id: Id) -> bool {
+		return is_text(e, id) && node_length(e.d, id) == 0 && is_editable(e, id)
+	}
+	at := at
+	if is_text(e, at.node) {
+		for next := next_to(e, at.node); at.offset == node_length(e.d, at.node) && is_empty_text(e, next) && step(e); next = next_to(e, at.node) {
+			node_drop(e, next)
+		}
+	} else {
+		for next := child(e, at.node, at.offset); is_empty_text(e, next) && step(e); next = child(e, at.node, at.offset) {
+			node_drop(e, next)
+		}
+		for before := child(e, at.node, at.offset - 1); is_empty_text(e, before) && step(e); before = child(e, at.node, at.offset - 1) {
+			node_drop(e, before)
+			at.offset -= 1
+		}
+	}
+	if length := node_length(e.d, at.node); !is_text(e, at.node) || at.offset == length {
+		if next := text_beside(e, at, false); next != 0 {
+			at = {next, 0}
+		} else if !is_text(e, at.node) || length == 0 {
+			before := text_beside(e, at, true)
+			at = {before, node_length(e.d, before) if before != 0 else 0}
+		}
+	}
+	if !is_loose_text(e, at.node) {
+		return
+	}
+	from, to := at.offset, at.offset
+	for from > 0 && is_space_char(char_at(e, at.node, from - 1)) && step(e) {
+		from -= 1
+	}
+	length := node_length(e.d, at.node)
+	for to < length && is_space_char(char_at(e, at.node, to)) && step(e) {
+		to += 1
+	}
+	for offset in from ..< to {
+		if !step(e) {
+			return
+		}
+		space_put(e, {at.node, offset}, is_no_break_left(offset - from, to - from, from == 0, to == length))
 	}
 }
 
@@ -1166,6 +1269,7 @@ Delete_Flag :: enum u8 {
 	Keeps_Blocks, // what begins in one and ends in another stays in two
 	Keeps_Wrappers, // <b> and such stay around where the selection began, though they are empty
 	Backward,
+	In_Line, // one letter or picture: only the spaces of one text beside it change
 }
 
 // Goes up from a place to the block that can take what stood in another one, or 0
@@ -1188,12 +1292,21 @@ selection_delete_all :: proc "contextless" (e: ^Edit, flags: bit_set[Delete_Flag
 	mark, had := e.id_count, e.record_count
 	defer e.id_count, e.record_count = mark, had
 	collapse :: proc "contextless" (e: ^Edit, flags: bit_set[Delete_Flag]) {
-		select_at(e, ends(e) if .Backward in flags else starts(e))
+		at := ends(e) if .Backward in flags else starts(e)
+		if .In_Line in flags {
+			if before := child(e, at.node, at.offset - 1); is_text(e, before) {
+				at = {before, node_length(e.d, before)}
+			} else if next := child(e, at.node, at.offset); is_text(e, next) {
+				at = {next, 0}
+			}
+		}
+		select_at(e, at)
 	}
+	order: Space_Order = .Same if .In_Line in flags else .Left
 	at := starts(e)
-	space_canonicalize(e, at.node, at.offset)
+	space_canonicalize(e, at.node, at.offset, true, order)
 	at = ends(e)
-	space_canonicalize(e, at.node, at.offset)
+	space_canonicalize(e, at.node, at.offset, true, order)
 	start := place_equal(e, starts(e), true)
 	end := place_equal(e, ends(e), false)
 	if e.failed {
@@ -1214,7 +1327,11 @@ selection_delete_all :: proc "contextless" (e: ^Edit, flags: bit_set[Delete_Flag
 	looks := looks_record(e)
 	if start.node == end.node && is_text(e, start.node) && is_editable(e, start.node) {
 		text_put(e, start.node, start.offset, end.offset - start.offset, "")
-		space_canonicalize(e, start.node, start.offset, false)
+		if .In_Line in flags {
+			spaces_settle(e, start)
+		} else {
+			space_canonicalize(e, start.node, start.offset, false, order)
+		}
 		collapse(e, flags)
 		looks_restore(e, looks)
 		return
@@ -1251,9 +1368,13 @@ selection_delete_all :: proc "contextless" (e: ^Edit, flags: bit_set[Delete_Flag
 		text_put(e, end.node, 0, end.offset, "")
 	}
 	at = starts(e)
-	space_canonicalize(e, at.node, at.offset, false)
-	at = ends(e)
-	space_canonicalize(e, at.node, at.offset, false)
+	if .In_Line in flags {
+		spaces_settle(e, at)
+	} else {
+		space_canonicalize(e, at.node, at.offset, false, order)
+		at = ends(e)
+		space_canonicalize(e, at.node, at.offset, false, order)
+	}
 	if .Keeps_Blocks in flags || start_block == 0 || end_block == 0 || start_block == end_block || !in_same_host(e, start_block, end_block) {
 		collapse(e, flags)
 		looks_restore(e, looks)
@@ -1368,5 +1489,11 @@ blocks_merge :: proc "contextless" (e: ^Edit, start_block, end_block: Id, looks:
 		break_add(e, start_block, 0)
 	}
 	breaks_drop_at_end(e, start_block)
+	// Spaces that ended the one block and began the other are beside each other now.
+	at := starts(e)
+	before := at.node if is_text(e, at.node) && at.offset > 0 else text_beside(e, at, true)
+	if before != 0 && is_space_char(char_at(e, before, node_length(d, before) - 1)) {
+		space_canonicalize(e, at.node, at.offset, false, .Left)
+	}
 	looks_restore(e, looks)
 }
