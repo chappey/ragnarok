@@ -92,7 +92,7 @@ ENTITIES := [?]Entity{{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '
 
 // What the reference means that a text begins with, and how long it is, or 0 if that is none.
 // https://www.w3.org/TR/xml/#NT-Reference
-@(private = "file")
+@(private)
 reference_read :: proc "contextless" (text: string) -> (c: rune, size: int) {
 	if !begins(text, 0, "&#") {
 		for one in ENTITIES {

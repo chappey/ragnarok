@@ -846,7 +846,7 @@ markup_of :: proc "contextless" (d: ^Dom, id: Id, itself: bool, shown := html.Sh
 
 // Reads text as it would be read in `host`. What comes out has nothing that keeps it yet.
 @(private)
-markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String, shadows := false, quirks: ^bool = nil, is_xml := false) -> (fragment: Id, ok: bool) {
+markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String, shadows := false, quirks: ^bool = nil, is_xml := false, marks := ~html.Mark_Kinds{}) -> (fragment: Id, ok: bool) {
 	js.burn(&d.vm, int(s.length) / 4) or_return
 	for again in 0 ..< 2 {
 		taken := 0
@@ -856,13 +856,13 @@ markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String, shadows := 
 		if doc.used + 4 * len(text) + 256 <= len(doc.bytes) {
 			bytes := doc.bytes
 			doc.bytes = bytes[:len(bytes) - taken]
+			work := doc.work
 			if is_xml {
-				work := doc.work
 				fragment = html.xml_read(doc, text)
-				spend(d, doc.work - work)
 			} else {
-				fragment = html.fragment_read(&d.parser, doc, host, text, shadows, quirks)
+				fragment = html.fragment_read(&d.parser, doc, host, text, shadows, quirks, marks)
 			}
+			spend(d, doc.work - work)
 			doc.bytes = bytes
 			if fragment != 0 {
 				for at := fragment; at != 0; at = following_deep(doc, at, fragment) {

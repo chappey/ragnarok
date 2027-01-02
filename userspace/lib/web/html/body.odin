@@ -600,10 +600,7 @@ in_template :: proc "contextless" (p: ^Parser) -> bool {
 		if !is_open(p, .Template) {
 			return finish(p)
 		}
-		pop_until(p, .Template)
-		marker_clear(p)
-		p.template_count = max(p.template_count - 1, 0)
-		mode_reset(p)
+		template_end(p)
 		return true
 	case .End: return in_head(p) if t.tag == .Template else false
 	case .Start:

@@ -51,6 +51,9 @@ node_new :: proc "contextless" (d: ^Document, n: Node) -> Id {
 	}
 	put(d, id, n)
 	d.has_base |= n.kind == .Element && n.tag == .Base
+	if n.kind == .Instruction {
+		mark_note(d, id)
+	}
 	if holds {
 		put(d, content, {kind = .Fragment, content = id})
 		d.nodes[id].content = content

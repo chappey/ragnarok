@@ -35,7 +35,7 @@ Mode :: enum u8 {
 	After_After_Frameset,
 }
 
-// What parsing one page takes, besides the Document. Some 10 KiB
+// What parsing one page takes, besides the Document. Some 11 KiB
 Parser :: struct {
 	using tokens:  Tokens,
 	mode, original: Mode,
@@ -45,6 +45,9 @@ Parser :: struct {
 	active_count:  int,
 	templates:     [DEPTH_MOST + 1]Mode,
 	template_count: int,
+	patches:       [PATCHES_MOST]Patch, // of those that are open
+	patch_count:   int,
+	marks:         Mark_Kinds, // what a <template for> can be for
 	form:          Id,
 	head:          Id, // #the-element-pointers
 	host:          Id, // the element that a part of a page is for, or 0
@@ -67,8 +70,9 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, said := chars
 	d.html, d.head, d.body = 0, 0, 0
 	d.free, d.dead, d.serial = 0, 0, 0
 	d.has_shadows, d.has_base, d.work = false, false, 0
+	d.mark_count, d.marks_lost = 0, false
 	p^ = {}
-	p.d, p.shadows, p.top = d, true, ROOT
+	p.d, p.shadows, p.top, p.marks = d, true, ROOT, ~{}
 	input_take(d, data, said)
 	p.end = d.used
 	d.packed_used, d.packed_attrs = d.used, 0
@@ -111,6 +115,11 @@ held :: proc "contextless" (p: ^Parser, index: int) -> (id: Id, ok: bool) {
 	case 0: return p.form, true
 	case 1: return p.head, true
 	case 2: return p.script, true
+	}
+	index -= 3
+	if index < 3 * p.patch_count {
+		patch := &p.patches[index / 3]
+		return ([3]Id{patch.up, patch.start, patch.end})[index % 3], true
 	}
 	return
 }
@@ -182,20 +191,20 @@ place_find :: proc "contextless" (p: ^Parser, target: Id) -> (parent, next: Id) 
 	d := p.d
 	n := &d.nodes[target]
 	if !p.foster || n.space != .None {
-		return inside(d, target), 0
+		return inside_open(p, target)
 	}
 	#partial switch n.tag {
 	case .Table, .Tbody, .Tfoot, .Thead, .Tr:
-	case: return inside(d, target), 0
+	case: return inside_open(p, target)
 	}
 	for i := p.open_count - 1; i >= 0; i -= 1 {
 		#partial switch tag_at(p, i) {
-		case .Template: return inside(d, p.open[i]), 0
+		case .Template: return inside_open(p, p.open[i])
 		case .Table:
 			if table := p.open[i]; d.nodes[table].parent != 0 {
 				return d.nodes[table].parent, table
 			}
-			return inside(d, p.open[max(i - 1, 0)]), 0
+			return inside_open(p, p.open[max(i - 1, 0)])
 		}
 	}
 	return p.open[0], 0
@@ -972,7 +981,7 @@ in_head :: proc "contextless" (p: ^Parser) -> bool {
 			raw_begin(p, .Script)
 			return false
 		case .Template:
-			if !shadow_begin(p) {
+			if !shadow_begin(p) && !patch_begin(p) {
 				insert(p)
 			}
 			marker_add(p)
@@ -992,16 +1001,7 @@ in_head :: proc "contextless" (p: ^Parser) -> bool {
 		case .Template:
 			if is_open(p, .Template) {
 				implied_end(p, all = true)
-				for i := p.open_count - 1; i >= 0; i -= 1 {
-					if tag_at(p, i) == .Template {
-						shadow_end(p, p.open[i])
-						break
-					}
-				}
-				pop_until(p, .Template)
-				marker_clear(p)
-				p.template_count = max(p.template_count - 1, 0)
-				mode_reset(p)
+				template_end(p)
 			}
 			return false
 		case: return false
@@ -1052,6 +1052,21 @@ shadow_end :: proc "contextless" (p: ^Parser, id: Id) {
 	if host := host_of(p.d, inside(p.d, id)); host != 0 {
 		slots_assign(p.d, host)
 	}
+}
+
+// Leaves the innermost <template> that is open.
+@(private)
+template_end :: proc "contextless" (p: ^Parser) {
+	template := Id(0)
+	for i := p.open_count - 1; i >= 0 && template == 0; i -= 1 {
+		template = p.open[i] if tag_at(p, i) == .Template else 0
+	}
+	shadow_end(p, template)
+	pop_until(p, .Template)
+	patch_end(p, template)
+	marker_clear(p)
+	p.template_count = max(p.template_count - 1, 0)
+	mode_reset(p)
 }
 
 @(private)

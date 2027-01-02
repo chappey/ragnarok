@@ -63,12 +63,13 @@ markup_put :: proc "contextless" (vm: ^VM, this: Value, args: []Value, place: Pl
 	}
 	rules_check(vm, &rules) or_return
 
-	shadows := true
+	shadows, marks := true, ~html.Mark_Kinds{}
 	if rules.filters {
 		fate := element_fate(d, &rules, "template", html.SPACES[.None]) or_return
 		shadows = fate == .Stays
+		marks = marks_kept(d, &rules) or_return if shadows else {}
 	}
-	fragment := markup_read(d, host, s, shadows) or_return
+	fragment := markup_read(d, host, s, shadows, marks = marks) or_return
 	own := Held{fragment, d.held}
 	d.held = &own
 	defer d.held = own.before
@@ -371,6 +372,35 @@ runs_scripts :: proc "contextless" (name, space: string) -> bool {
 	return false
 }
 
+@(private = "file")
+instruction_stays :: proc "contextless" (d: ^Dom, r: ^Rules, target: string) -> (stays, ok: bool) {
+	name := js.keep(&d.vm, js.key_of(&d.vm, target) or_return)
+	stays = !r.safe
+	if list := r.lists[.Instructions]; list != nil {
+		stays = entry_find(list, name, js.NULL) >= 0
+	} else if list = r.lists[.Lost_Instructions]; list != nil {
+		stays = entry_find(list, name, js.NULL) < 0
+	}
+	return stays && !r.usual, true
+}
+
+// What a <template for> can be for. It is the parser that puts its content there, and for that the rules have to keep all it needs.
+@(private = "file")
+marks_kept :: proc "contextless" (d: ^Dom, r: ^Rules) -> (marks: html.Mark_Kinds, ok: bool) {
+	template := html.Name{local = "template", space = html.SPACES[.None]}
+	own := own_of(d, r, template) or_return
+	if !(attribute_stays(d, r, &own, {local = "for"}) or_return) {
+		return {}, true
+	}
+	@(static, rodata) names := [html.Mark_Kind]string{.Marker = "marker", .Start = "start", .End = "end"}
+	for name, kind in names {
+		if instruction_stays(d, r, name) or_return {
+			marks += {kind}
+		}
+	}
+	return marks, true
+}
+
 // What a parser just made, so nobody has seen any of it, and nobody is told.
 @(private = "file")
 sanitize :: proc "contextless" (d: ^Dom, top: Id, r: ^Rules) -> bool {
@@ -385,14 +415,7 @@ sanitize :: proc "contextless" (d: ^Dom, top: Id, r: ^Rules) -> bool {
 		case .Comment: fate = .Stays if r.comments else .Goes
 		case .Instruction:
 			target, _ := html.pair_of(doc, at)
-			name := js.keep(vm, js.key_of(vm, target) or_return)
-			stays := !r.safe
-			if list := r.lists[.Instructions]; list != nil {
-				stays = entry_find(list, name, js.NULL) >= 0
-			} else if list = r.lists[.Lost_Instructions]; list != nil {
-				stays = entry_find(list, name, js.NULL) < 0
-			}
-			fate = .Stays if stays && !r.usual else .Goes
+			fate = .Stays if instruction_stays(d, r, target) or_return else .Goes
 		case .Element:
 			name := html.element_name(doc, at)
 			fate = element_fate(d, r, name.local, name.space) or_return
@@ -420,22 +443,53 @@ sanitize :: proc "contextless" (d: ^Dom, top: Id, r: ^Rules) -> bool {
 	return true
 }
 
+// What the rules say of the attributes of one element
+@(private = "file")
+Own :: struct {
+	usual:      string,
+	list, lost: ^js.Array,
+}
+
+@(private = "file")
+own_of :: proc "contextless" (d: ^Dom, r: ^Rules, element: html.Name) -> (own: Own, ok: bool) {
+	if r.usual {
+		own.usual, _ = usual_find(element.local, element.space)
+	} else if list := r.lists[.Elements]; list != nil {
+		name, space := keys_of(d, element.local, element.space) or_return
+		if i := entry_find(list, name, space); i >= 0 {
+			own.list, own.lost = list_in(list.items[i + 2]), list_in(list.items[i + 3])
+		}
+	}
+	return own, true
+}
+
+@(private = "file")
+attribute_stays :: proc "contextless" (d: ^Dom, r: ^Rules, own: ^Own, a: html.Name) -> (stays, ok: bool) {
+	if r.usual {
+		return a.space == "" && (has_word(own.usual, a.local) || has_word(USUAL_ATTRIBUTES, a.local)), true
+	}
+	has :: proc "contextless" (d: ^Dom, list: ^js.Array, name, space: Value) -> bool {
+		spend(d, list.count / 16 if list != nil else 0)
+		return entry_find(list, name, space) >= 0
+	}
+	name, space := keys_of(d, a.local, a.space) or_return
+	switch {
+	case has(d, own.lost, name, space): stays = false
+	case r.lists[.Attributes] != nil:
+		is_data := a.space == "" && len(a.local) >= 5 && a.local[:5] == "data-"
+		stays = r.data && is_data || has(d, r.lists[.Attributes], name, space) || has(d, own.list, name, space)
+	case: stays = (own.list == nil || has(d, own.list, name, space)) && !has(d, r.lists[.Lost_Attributes], name, space)
+	}
+	return stays, true
+}
+
 @(private = "file")
 attributes_sanitize :: proc "contextless" (d: ^Dom, id: Id, element: html.Name, r: ^Rules) -> bool {
 	doc := doc(d)
 	if doc.nodes[id].attr_count == 0 {
 		return true
 	}
-	own_usual: string
-	own, own_lost: ^js.Array
-	if r.usual {
-		own_usual, _ = usual_find(element.local, element.space)
-	} else if list := r.lists[.Elements]; list != nil {
-		name, space := keys_of(d, element.local, element.space) or_return
-		if i := entry_find(list, name, space); i >= 0 {
-			own, own_lost = list_in(list.items[i + 2]), list_in(list.items[i + 3])
-		}
-	}
+	own := own_of(d, r, element) or_return
 	temps := d.vm.temps_count
 	for i := int(doc.nodes[id].attr_count) - 1; i >= 0; i -= 1 {
 		js.burn(&d.vm, 1) or_return
@@ -443,21 +497,8 @@ attributes_sanitize :: proc "contextless" (d: ^Dom, id: Id, element: html.Name, 
 		a := html.attr_name(doc, id, i)
 		key := html.attr_key(doc, id, i)
 		stays := !r.safe || !attribute_runs(d, id, element, a, key)
-		if stays && r.usual {
-			stays = a.space == "" && (has_word(own_usual, a.local) || has_word(USUAL_ATTRIBUTES, a.local))
-		} else if stays {
-			name, space := keys_of(d, a.local, a.space) or_return
-			has :: proc "contextless" (d: ^Dom, list: ^js.Array, name, space: Value) -> bool {
-				spend(d, list.count / 16 if list != nil else 0)
-				return entry_find(list, name, space) >= 0
-			}
-			switch {
-			case has(d, own_lost, name, space): stays = false
-			case r.lists[.Attributes] != nil:
-				is_data := a.space == "" && len(a.local) >= 5 && a.local[:5] == "data-"
-				stays = r.data && is_data || has(d, r.lists[.Attributes], name, space) || has(d, own, name, space)
-			case: stays = (own == nil || has(d, own, name, space)) && !has(d, r.lists[.Lost_Attributes], name, space)
-			}
+		if stays {
+			stays = attribute_stays(d, r, &own, a) or_return
 		}
 		if !stays && !html.attr_remove(doc, id, key) {
 			return no_room(d)

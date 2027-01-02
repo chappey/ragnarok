@@ -89,7 +89,10 @@ Document :: struct {
 	packed_used, packed_attrs: int, // how much there was after the last `compact`
 	has_shadows: bool, // some element has or had a shadow tree
 	has_base:   bool, // there is or was some <base>
-	work:       int, // grows with what was looked at for slots, so that a caller can say what something cost
+	marks:      [MARKS_MOST]Ref, // the instructions that a <template for> can be for, and some that are gone: see patch.odin
+	mark_count: int,
+	marks_lost: bool, // there was no room for one of them
+	work:       int, // grows with what was looked at for slots and patches, so that a caller can say what something cost
 }
 
 ROOT :: Id(1) // the Document itself

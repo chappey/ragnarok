@@ -8,12 +8,12 @@ import "lib:encoding/charset"
 /*
 Reads a text as if it stood in `context`, which is an element, and gives a Fragment that is nowhere yet; or 0 if there is no
 room for all of it. Nothing in it is found from the page. `p` is not the parser of a page that was not read to its end.
-With `shadows` it can bring shadow trees with it.
+With `shadows` it can bring shadow trees with it, and `marks` are those that a <template for> in it can be for.
 https://html.spec.whatwg.org/multipage/parsing.html#parsing-html-fragments
 
 Without a `host` the text is a whole page, and what this gives is to be its Document. `quirks` is as for the page then.
 */
-fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: string, shadows := false, quirks: ^bool = nil) -> Id {
+fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: string, shadows := false, quirks: ^bool = nil, marks := ~Mark_Kinds{}) -> Id {
 	Kept :: struct {
 		html, head, body: Id,
 		cut, quirks:      bool,
@@ -37,7 +37,7 @@ fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: s
 	names := p.names // which take longer to find than most of what scripts read here
 	p^ = {}
 	p.d, p.at, p.end, p.names = d, from, d.used, names
-	p.host, p.shadows = host, shadows
+	p.host, p.shadows, p.marks = host, shadows, marks
 	p.top = ROOT if host != 0 else fragment
 	if host != 0 {
 		host_enter(p, root)

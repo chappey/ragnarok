@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package dom
 
+import "base:intrinsics"
 import "lib:net/url"
 import "lib:web/html"
 import "lib:web/js"
@@ -388,7 +389,8 @@ scope_get_name :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 tree_open :: proc "contextless" (d: ^Dom) {
 	d.own_nodes = {}
 	d.own_nodes[html.ROOT].kind = .Document
-	d.own_tree = {nodes = d.own_nodes[:], node_count = len(d.own_nodes)}
+	intrinsics.mem_zero(&d.own_tree, size_of(d.own_tree)) // which is too much for the stack
+	d.own_tree.nodes, d.own_tree.node_count = d.own_nodes[:], len(d.own_nodes)
 	d.tree = &d.own_tree
 }
 
