@@ -15,10 +15,15 @@ size. Whatever lays a box out goes by Box.axes, and only what speaks of the styl
 axes_find :: proc "contextless" (l: ^Layout, box: u32) -> css.Flow_Axes {
 	b, s := &l.boxes[box], style(l, box)
 	across := css.Flow_Axes{back = {from_right(s), false}}
+	around := &l.boxes[b.parent]
 	if b.kind == .Lines {
-		return l.boxes[b.parent].axes if l.boxes[b.parent].kind == .Block else across
+		return around.axes if around.kind == .Block || around.axes.down && !turns_itself(around) else across
 	}
-	above := style(l, b.parent)
+	if is_table_part(b) { // https://www.w3.org/TR/css-writing-modes-4/#block-flow
+		return around.axes if around.axes.down && !turns_itself(around) else across
+	}
+	is_cell := b.kind == .Cell || b.kind == .Caption
+	above := style(l, table_of(l, box) if is_cell else b.parent)
 	if b.kind == .Grid && l.boxes[b.parent].kind == .Grid {
 		// Its columns are the rows of the grid around it if only one of both has vertical writing. They are counted from the top then.
 		// https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows
@@ -29,9 +34,11 @@ axes_find :: proc "contextless" (l: ^Layout, box: u32) -> css.Flow_Axes {
 		return across
 	}
 	// A page that is vertical as a whole is laid out as if it was not, with all that it says of blocks and lines.
-	around := &l.boxes[b.parent]
-	if css.is_upright(above) && !(b.kind == .Block && (around.axes.down || is_all_of_grid(l, box))) {
+	if css.is_upright(above) && !(around.axes.down && !turns_itself(around) || b.kind == .Block && (around.axes.down || is_all_of_grid(l, box))) {
 		return across
+	}
+	if is_cell && around.axes.down { // see table_runs_down
+		return css.flow_axes(s)
 	}
 	if is_in_aside(l, b) { // it is a part of that flow, or stands in it as a whole
 		return css.flow_axes(s) if goes_on(l, box) else across
@@ -39,6 +46,8 @@ axes_find :: proc "contextless" (l: ^Layout, box: u32) -> css.Flow_Axes {
 	runs_down := false
 	#partial switch b.kind {
 	case .Block: runs_down = block_runs_down(l, box)
+	case .Table: runs_down = table_runs_down(l, box)
+	case .Cell, .Caption: runs_down = flow_runs_down(l, box)
 	case .Flex:  runs_down = flex_runs_down(l, box)
 	case .Grid:  runs_down = grid_runs_down(l, box)
 	}
@@ -73,6 +82,7 @@ Limits, which are our choice:
 - What stands in a flex container or a grid needs a size of its own.
 - So has a box in it that asks for lines that run down and does not get them, as it would be as large as if it did, and a positioned one that goes by
   where it would have stood: see waiting_lay.
+- A table is only turned if all cells and captions in it that ask for lines that run down have its flow, or are empty.
 - Grids without a size and blocks with columns are not turned yet, and neither is what has such columns in its flow, also if these have a size.
   What pages have in the same place should look like those, so these are not either: a box in a line whose letters are sideways or whose size
   is said for its flow, and a block that only holds boxes placed by such insets.
@@ -99,6 +109,31 @@ block_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 		return true
 	}
 	return is_sized(l, box) || is_contained(l, box) || is_all_of_grid(l, box)
+}
+
+// Whether a table whose style asks for it gets rows that stand beside each other: only if all its cells and captions can be turned with it,
+// or have lines that run across.
+@(private = "file")
+table_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	mode := style(l, box).word[.Writing_Mode]
+	for at := l.boxes[box].first; at != 0; {
+		b := &l.boxes[at]
+		if is_table_part(b) && b.first != 0 {
+			at = b.first
+			continue
+		}
+		if s := style(l, at); !is_table_part(b) && b.first != 0 && css.is_upright(s) && (s.word[.Writing_Mode] != mode || !flow_runs_down(l, at)) {
+			return false
+		}
+		for at != box && l.boxes[at].next == 0 {
+			at = l.boxes[at].parent
+		}
+		if at == box {
+			break
+		}
+		at = l.boxes[at].next
+	}
+	return true
 }
 
 // Whether nothing is in a block but positioned boxes that have a place by insets which are said for their flow
@@ -138,7 +173,9 @@ is_all_of_grid :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 @(private = "file")
 has_text :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	for child := l.boxes[box].first; child != 0; child = l.boxes[child].next {
-		if k := &l.boxes[child]; k.kind == .Lines && k.solid || k.kind == .Block && !k.out && css.is_upright(style(l, child)) && has_text(l, child) {
+		k := &l.boxes[child]
+		goes_in := is_table_part(k) || (k.kind == .Block || k.kind == .Table || k.kind == .Cell || k.kind == .Caption) && !k.out && css.is_upright(style(l, child))
+		if k.kind == .Lines && k.solid || goes_in && has_text(l, child) {
 			return true
 		}
 	}
@@ -205,12 +242,15 @@ flow_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	return true
 }
 
-// Whether a block whose lines run down has the same flow as the one around it
+// Whether a block or a table whose lines run down has the same flow as the block around it
 @(private = "file")
 goes_on :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	b := &l.boxes[box]
-	if b.kind != .Block || b.out || style(l, box).word[.Writing_Mode] != style(l, b.parent).word[.Writing_Mode] {
+	if b.kind != .Block && b.kind != .Table || b.out || style(l, box).word[.Writing_Mode] != style(l, b.parent).word[.Writing_Mode] {
 		return false
+	}
+	if b.kind == .Table {
+		return table_runs_down(l, box)
 	}
 	if s := style(l, box); scrolls(s.word[.Overflow_X]) || scrolls(s.word[.Overflow_Y]) { // as in flow_runs_down
 		return false

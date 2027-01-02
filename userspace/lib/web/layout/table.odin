@@ -178,6 +178,16 @@ edge_give :: proc "contextless" (l: ^Layout, e: Edge, cell: u32, side: css.Side,
 	to.color[css.Colors(int(css.Colors.Border_Top_Color) + at)] = ink
 }
 
+// The table that a part of it is in, or a cell or a caption
+@(private)
+table_of :: proc "contextless" (l: ^Layout, box: u32) -> u32 {
+	at := l.boxes[box].parent
+	for is_table_part(&l.boxes[at]) {
+		at = l.boxes[at].parent
+	}
+	return at
+}
+
 // The group that a column is in, or 0
 @(private)
 column_group :: proc "contextless" (l: ^Layout, table, column: u32) -> u32 {
@@ -207,7 +217,7 @@ column_at :: proc "contextless" (l: ^Layout, table: u32, column: int) -> u32 {
 // Gives the columns their places, for their backgrounds.
 @(private)
 columns_place :: proc "contextless" (l: ^Layout, table: u32, g: ^Grid, top, h: f32) {
-	turned := l.boxes[table].axes.back.x // https://www.w3.org/TR/CSS22/tables.html#model: the first column is at the right
+	turned := from_right(style(l, table)) // https://www.w3.org/TR/CSS22/tables.html#model: the first column is at the right
 	x := l.boxes[table].pad[.Right if turned else .Left] + g.space_x
 	column := 0
 	for child := l.boxes[table].first; child != 0; child = l.boxes[child].next {
@@ -244,7 +254,7 @@ columns_place :: proc "contextless" (l: ^Layout, table: u32, g: ^Grid, top, h: f
 	}
 }
 
-// Finds the border at every edge between cells, before anything asks how wide a cell is.
+// Finds the border at every edge between cells, before anything asks how wide a cell is, and while the table is not turned: what wins is a side on the page.
 // https://www.w3.org/TR/CSS22/tables.html#collapsing-borders
 @(private)
 edges_share :: #force_no_inline proc "contextless" (l: ^Layout, table: u32) {
@@ -301,8 +311,9 @@ edges_share :: #force_no_inline proc "contextless" (l: ^Layout, table: u32) {
 		return
 	}
 	t.shared, t.edges = true, {}
-	start, stop := css.Side.Left, css.Side.Right
-	if l.boxes[table].axes.back.x {
+	sides := sides_of(l, table) if t.axes.down else css.SIDES_SAME
+	top, bottom, start, stop := sides[.Top], sides[.Bottom], sides[.Left], sides[.Right]
+	if from_right(style(l, table)) {
 		start, stop = stop, start
 	}
 	for &p in places {
@@ -325,28 +336,28 @@ edges_share :: #force_no_inline proc "contextless" (l: ^Layout, table: u32) {
 			// The top. Of two elements of the same kind the one that comes first in the row or the table is taken first.
 			e: Edge
 			for i in from ..< end {
-				edge_take(l, &e, places[i].cell, .Bottom)
+				edge_take(l, &e, places[i].cell, bottom)
 			}
-			edge_take(l, &e, cell, .Top)
-			edge_take(l, &e, row_above, .Bottom)
-			edge_take(l, &e, row, .Top)
+			edge_take(l, &e, cell, top)
+			edge_take(l, &e, row_above, bottom)
+			edge_take(l, &e, row, top)
 			if number == 0 || group != group_above {
-				edge_take(l, &e, group_above, .Bottom)
-				edge_take(l, &e, group, .Top)
+				edge_take(l, &e, group_above, bottom)
+				edge_take(l, &e, group, top)
 			}
 			if number == 0 {
-				edge_take(l, &e, first, .Top)
-				edge_take(l, &e, column_group(l, table, first), .Top)
-				edge_take(l, &e, table, .Top)
+				edge_take(l, &e, first, top)
+				edge_take(l, &e, column_group(l, table, first), top)
+				edge_take(l, &e, table, top)
 			}
-			edge_give(l, e, cell, .Top, true)
+			edge_give(l, e, cell, top, true)
 			for i in from ..< end {
 				if above := places[i].cell; above != 0 {
-					edge_give(l, e, above, .Bottom, l.boxes[above].columns == 1)
+					edge_give(l, e, above, bottom, l.boxes[above].columns == 1)
 				}
 			}
 			if number == 0 {
-				t.edges[.Top] = max(t.edges[.Top], k.edges[.Top])
+				t.edges[top] = max(t.edges[top], k.edges[top])
 			}
 			// The side where the row begins
 			before := places[from - 1] if from > 0 else {}
@@ -395,14 +406,14 @@ edges_share :: #force_no_inline proc "contextless" (l: ^Layout, table: u32) {
 			}
 			if number + int(k.rows) >= row_count {
 				e = {}
-				edge_take(l, &e, cell, .Bottom)
-				edge_take(l, &e, row, .Bottom)
-				edge_take(l, &e, group, .Bottom)
-				edge_take(l, &e, first, .Bottom)
-				edge_take(l, &e, column_group(l, table, first), .Bottom)
-				edge_take(l, &e, table, .Bottom)
-				edge_give(l, e, cell, .Bottom, true)
-				t.edges[.Bottom] = max(t.edges[.Bottom], k.edges[.Bottom])
+				edge_take(l, &e, cell, bottom)
+				edge_take(l, &e, row, bottom)
+				edge_take(l, &e, group, bottom)
+				edge_take(l, &e, first, bottom)
+				edge_take(l, &e, column_group(l, table, first), bottom)
+				edge_take(l, &e, table, bottom)
+				edge_give(l, e, cell, bottom, true)
+				t.edges[bottom] = max(t.edges[bottom], k.edges[bottom])
 			}
 			for i in from ..< end {
 				places[i].cell, places[i].spanned = cell, k.rows
@@ -417,6 +428,14 @@ edges_share :: #force_no_inline proc "contextless" (l: ^Layout, table: u32) {
 		}
 		row_above, group_above = row, group
 		number += 1
+	}
+	rows = {table = table}
+	for row := row_next(l, &rows); row != 0; row = row_next(l, &rows) { // what the cells got is for their other style, too
+		for cell := l.boxes[row].first; cell != 0; cell = l.boxes[cell].next {
+			if k := &l.boxes[cell]; k.twin != 0 {
+				css.style_turn_again(l.c, k.style, k.twin, sides_of(l, cell))
+			}
+		}
 	}
 }
 
@@ -777,7 +796,7 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 			y += k.h + upright(k.margin)
 		}
 	}
-	b.above = y
+	above := y
 	under := f32(0) // the captions there
 	for child := b.first; child != 0 && h >= 0; child = l.boxes[child].next {
 		if k := &l.boxes[child]; k.kind == .Caption && l.c.styles[k.style].word[.Caption_Side] == .Bottom {
@@ -833,7 +852,13 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 				w += col(&g, .Width, i)^
 			}
 			ks := style(l, cell)
+			vague := l.vague
 			lay_alone(l, cell, w, w)
+			// What is in it makes it higher than it asks to be, but not if that is a part of this height, or would stand in columns, which are not
+			// made in cells. https://www.w3.org/TR/CSS22/tables.html#height-layout
+			if l.vague == vague && !css.has_columns(l.c, ks) {
+				k.h = max(k.h, l.content_h)
+			}
 			own, _ := height_from(l, cell, .Height, -1)
 			k.h = max(k.h, own)
 			k.x, k.y = x if !from_right(s) else b.w - across(b.pad) - 2 * g.space_x - x - w, 0 // or the first one is at the right
@@ -879,15 +904,15 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 	}
 	if more := groups_raise(l, box, &g); more > 0 {
 		y += more
-		groups_fix(l, box, left, b.above + b.pad[.Top] + g.space_y, g.space_y)
+		groups_fix(l, box, left, above + b.pad[.Top] + g.space_y, g.space_y)
 	}
 	bottom := y + b.pad[.Bottom]
 	natural := bottom
-	free := max(asked, bottom - b.above) + b.above
+	free := max(asked, bottom - above) + above
 	if h >= 0 { // that of all, with the captions
-		known = max(h - b.above - under, 0)
+		known = max(h - above - under, 0)
 	}
-	if spare := known - (bottom - b.above); spare > 0 && row_count == 0 {
+	if spare := known - (bottom - above); spare > 0 && row_count == 0 {
 		bottom += spare
 	} else if spare > 0 { // the rows share the rest: those without a height, or else all. https://www.w3.org/TR/css-tables-3/#height-distribution-algorithm
 		open := 0
@@ -926,12 +951,12 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 			l.boxes[row].h += more
 			moved += more
 		}
-		groups_fix(l, box, left, b.above + b.pad[.Top] + g.space_y, g.space_y)
+		groups_fix(l, box, left, above + b.pad[.Top] + g.space_y, g.space_y)
 		bottom += spare
 	}
 	cells_place(l, box, &g)
 	if b.has_columns {
-		columns_place(l, box, &g, b.above + b.pad[.Top] + g.space_y, bottom - b.above - upright(b.pad) - 2 * g.space_y)
+		columns_place(l, box, &g, above + b.pad[.Top] + g.space_y, bottom - above - upright(b.pad) - 2 * g.space_y)
 	}
 	b.h = bottom
 	for child := b.first; child != 0; child = l.boxes[child].next {
@@ -942,8 +967,8 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 			bottom += k.h + upright(k.margin)
 		}
 	}
-	b.below = bottom - b.h
-	l.content_h, l.free_h = natural + b.below, free + b.below
+	b.outside[.Top], b.outside[.Bottom] = above, bottom - b.h
+	l.content_h, l.free_h = natural + b.outside[.Bottom], free + b.outside[.Bottom]
 	b.h = bottom
 }
 
@@ -1044,6 +1069,10 @@ cells_place :: proc "contextless" (l: ^Layout, table: u32, g: ^Grid) {
 				height += l.boxes[below].h + g.space_y
 				below = l.boxes[below].next
 			}
+			if is_crossing(k) {
+				crossing_place(l, cell, height)
+				continue
+			}
 			spare := height - k.h
 			moved := f32(0)
 			#partial switch l.c.styles[k.style].word[.Vertical_Align] {
@@ -1060,6 +1089,36 @@ cells_place :: proc "contextless" (l: ^Layout, table: u32, g: ^Grid) {
 					l.boxes[child].y += moved
 				}
 			}
+		}
+	}
+}
+
+// Lays out a cell whose lines cross those of the table once more, as these are as long as its rows are high, and moves what is in it in its own
+// flow. https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows
+@(private = "file")
+crossing_place :: proc "contextless" (l: ^Layout, cell: u32, height: f32) {
+	k := &l.boxes[cell]
+	if !may_repeat(l) {
+		k.h = max(height, k.h)
+		return
+	}
+	w := k.w
+	spare := w - crossing_lay(l, cell, w, w, max(height, k.h), -1)
+	by := f32(0)
+	#partial switch style(l, cell).word[.Vertical_Align] {
+	case .Middle: by = max(spare, 0) / 2
+	case .Bottom: by = max(spare, 0)
+	}
+	// All that is in it is on the axes of the page now
+	by_x := k.axes.down
+	if k.axes.back.x && by_x {
+		by = -by
+	}
+	for child := k.first; child != 0 && by != 0; child = l.boxes[child].next {
+		if by_x {
+			l.boxes[child].x += by
+		} else {
+			l.boxes[child].y += by
 		}
 	}
 }

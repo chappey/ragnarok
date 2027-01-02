@@ -674,7 +674,7 @@ is_whole :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 		return false
 	}
 	s := style(l, box)
-	return b.kind == .Picture || b.kind == .Control || b.kind == .Block && b.axes.down || scrolls(s.word[.Overflow_Y]) || contains(l, b) == .Both
+	return b.kind == .Picture || b.kind == .Control || b.axes.down && !turns_itself(b) || scrolls(s.word[.Overflow_Y]) || contains(l, b) == .Both
 }
 
 // Whether how high a box is follows from what is in it, so that it gets higher if that is cut. An item in a column of a flex container
@@ -1041,7 +1041,7 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 		}
 		tail := f32(0) // the lower edge is not alone in a column
 		if follows(l, box) {
-			tail = behind + (b.pad[.Bottom] if !is_clone && b.below == 0 else 0)
+			tail = behind + (b.pad[.Bottom] if !is_clone && b.outside[.Bottom] == 0 else 0)
 		}
 		was, new: f32
 		if b.kind == .Block || b.kind == .Cell || b.kind == .Caption {
@@ -1122,7 +1122,7 @@ spanners_skip :: proc "contextless" (k: ^Breaker, y, h, end: f32) -> (from, rest
 height_break :: proc "contextless" (k: ^Breaker, box: u32, at, was, new, h: f32) -> (high: f32) {
 	l := k.l
 	b := &l.boxes[box]
-	above, below := b.pad[.Top] + b.above, b.pad[.Bottom] + b.below
+	above, below := b.pad[.Top] + b.outside[.Top], b.pad[.Bottom] + b.outside[.Bottom]
 	is_part := b.kind == .Row || b.kind == .Group || b.kind == .Table || b.kind == .Cell
 	is_empty := was <= above + NEAR && new <= above + NEAR
 	if !is_part && !follows(l, box) || is_empty && h > above + below {
@@ -1758,7 +1758,7 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 			k.above -= lift
 		}
 		if c.kind == .Caption && style(l, child).word[.Caption_Side] == .Bottom { // all of the table itself is above it
-			if grid_end := old_h(b) - b.below; grid_end - b.pad[.Bottom] > was + NEAR {
+			if grid_end := old_h(b) - b.outside[.Bottom]; grid_end - b.pad[.Bottom] > was + NEAR {
 				new = loose_end(k, top + new, grid_end - was, false) - top
 				was = grid_end
 				was_all, new_all = max(was_all, was), max(new_all, new)

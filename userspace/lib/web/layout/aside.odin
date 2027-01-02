@@ -5,11 +5,12 @@ import "lib:web/css"
 /*
 Flows whose lines run down. https://www.w3.org/TR/css-writing-modes-4/#abstract-layout
 
-There is one way to lay out blocks, floats and lines, for lines that run across. A block whose lines run down is turned for that, with
+There is one way to lay out blocks, tables, floats and lines, for lines that run across. A box whose lines run down is turned for that, with
 all that is right in it: Box.aside. Then its width is how long a line is, its y is how far down the flow it is, and its style is the
 twin of its own. Behind that, all of it is turned back, so that nobody else has to know: outside of crossing_lay all is on the axes of the page.
 
-So are the blocks in it whose lines run down as well, which are a part of its flow, and its lines with all frags that they get.
+So are the boxes in it whose lines run down as well, which are a part of its flow, its lines with all frags that they get, and the parts of a
+table, which have the flow of that. Only flex containers and grids turn their axes on their own: see turns_itself.
 A box in there whose own lines run across is crossed: the flow sees it turned, but what is in it is laid out on the axes of the page.
 
 Both are the same thing from two sides, and is_crossing says so: a box that the flow around it sees on other axes than what is in it. Its width
@@ -17,6 +18,18 @@ there is how far its own flow goes, which only its layout can tell. So crossing_
 does that to measure it. What is known of its widths is known once for each of its axes: Box.widths and Box.widths_twin.
 What is positioned is no part of it. Only the place where it would have stood is turned.
 */
+
+// Whether a box goes by Box.axes itself while it lays out what is in it, which is never turned with it then
+@(private)
+turns_itself :: #force_inline proc "contextless" (b: ^Box) -> bool {
+	return b.kind == .Flex || b.kind == .Grid
+}
+
+// Whether it is a part of a table that has no flow of its own. https://www.w3.org/TR/css-writing-modes-4/#block-flow
+@(private)
+is_table_part :: #force_inline proc "contextless" (b: ^Box) -> bool {
+	return b.kind == .Group || b.kind == .Row || b.kind == .Column
+}
 
 // Whether its lines cross those of the block around it, so that it has a flow of its own.
 // https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows
@@ -26,11 +39,11 @@ is_orthogonal :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	return b.kind != .Lines && b.axes.down != is_in_aside(l, b)
 }
 
-// Whether a box is in the flow of a block whose lines run down, or in one of those lines
+// Whether a box is in the flow of one whose lines run down, or in one of those lines
 @(private)
 is_in_aside :: #force_inline proc "contextless" (l: ^Layout, b: ^Box) -> bool {
 	above := &l.boxes[b.parent]
-	return above.axes.down && (above.kind == .Block || above.kind == .Lines) && !b.out
+	return above.axes.down && !turns_itself(above) && !b.out
 }
 
 // Whether a box is turned right now, but what is in it is not
@@ -39,10 +52,10 @@ is_crossed :: #force_inline proc "contextless" (b: ^Box) -> bool {
 	return b.aside && !b.axes.down
 }
 
-// Whether a box is on the axes of the flow around it right now, while what is in it is laid out on the other ones. Containers turn theirs on their own.
+// Whether a box is on the axes of the flow around it right now, while what is in it is laid out on the other ones
 @(private)
 is_crossing :: #force_inline proc "contextless" (b: ^Box) -> bool {
-	return b.aside != b.axes.down && (b.aside || b.kind == .Block)
+	return b.aside != b.axes.down && (b.aside || !turns_itself(b))
 }
 
 // How wide the inside of a box is
@@ -71,7 +84,7 @@ twin_make :: proc "contextless" (l: ^Layout, box: u32) {
 			}
 		}
 	}
-	if b.kind == .Lines || !(b.kind == .Block && b.axes.down) && !is_in_aside(l, b) {
+	if b.kind == .Lines || !(b.axes.down && !turns_itself(b)) && !is_in_aside(l, b) {
 		return
 	}
 	ok: bool
@@ -84,7 +97,7 @@ twin_make :: proc "contextless" (l: ^Layout, box: u32) {
 sides_of :: proc "contextless" (l: ^Layout, box: u32) -> [css.Side]css.Side {
 	b := &l.boxes[box]
 	if b.axes.down {
-		return css.flow_sides(style(l, box))
+		return css.flow_sides(style(l, table_of(l, box) if is_table_part(b) else box))
 	}
 	s := style(l, b.parent)
 	return css.line_sides(s) if l.boxes[b.parent].kind == .Lines && !b.floats else css.flow_sides(s)
@@ -94,9 +107,9 @@ sides_of :: proc "contextless" (l: ^Layout, box: u32) -> [css.Side]css.Side {
 @(private)
 aside_enter :: proc "contextless" (l: ^Layout, box: u32) {
 	b, sides := &l.boxes[box], sides_of(l, box)
-	margin, pad := b.margin, b.pad
+	margin, pad, edges, outside := b.margin, b.pad, b.edges, b.outside
 	for of_page, side in sides {
-		b.margin[side], b.pad[side] = margin[of_page], pad[of_page]
+		b.margin[side], b.pad[side], b.edges[side], b.outside[side] = margin[of_page], pad[of_page], edges[of_page], outside[of_page]
 	}
 	b.w, b.h = b.h, b.w
 	twins_swap(b)
@@ -107,9 +120,9 @@ aside_enter :: proc "contextless" (l: ^Layout, box: u32) {
 @(private)
 aside_leave :: proc "contextless" (l: ^Layout, box: u32) {
 	b, sides := &l.boxes[box], sides_of(l, box)
-	margin, pad := b.margin, b.pad
+	margin, pad, edges, outside := b.margin, b.pad, b.edges, b.outside
 	for of_page, side in sides {
-		b.margin[of_page], b.pad[of_page] = margin[side], pad[side]
+		b.margin[of_page], b.pad[of_page], b.edges[of_page], b.outside[of_page] = margin[side], pad[side], edges[side], outside[side]
 	}
 	b.w, b.h = b.h, b.w
 	twins_swap(b)
@@ -206,9 +219,10 @@ frags_leave :: proc "contextless" (l: ^Layout, box: u32, sides: [css.Side]css.Si
 }
 
 // Lays out a box that is crossing: turned to its own axes, where all that is known of its width is known of its height. If nobody knows how high
-// the box around it is, its lines have the room of the window. https://www.w3.org/TR/css-writing-modes-4/#orthogonal-auto
+// the box around it is, its lines have the room of the window. Returns how far what is in it goes in its own flow,
+// with its borders and whatever size was asked for. https://www.w3.org/TR/css-writing-modes-4/#orthogonal-auto
 @(private)
-crossing_lay :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, around, w, h, height_around: f32) {
+crossing_lay :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, around, w, h, height_around: f32) -> (content: f32) {
 	b := &l.boxes[box]
 	edges_make(l, box, max(around, 0))
 	w, h := w, h
@@ -230,17 +244,21 @@ crossing_lay :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, aroun
 		lay_alone(l, box, height_around if height_around >= 0 else l.width, h, w, around)
 		aside_enter(l, box)
 		b.baseline, b.last_line = -1, -1 // those of its lines cross the ones of this flow
+		content = l.content_h
+		l.content_h = b.h
 	} else {
 		sides := sides_of(l, box)
 		aside_enter(l, box)
 		children_enter(l, box)
 		lay_alone(l, box, height_around if height_around >= 0 else l.height, h, w, around)
+		content = l.content_h
 		children_leave(l, box, sides)
 		aside_leave(l, box)
 		b.baseline, b.last_line = -1, -1 // those of its lines run down
 		b.inside, b.natural = max(b.h - upright(b.pad), 0), b.h
-		l.content_h = b.h
+		l.content_h, l.free_h = b.h, b.h
 	}
+	return
 }
 
 // Whether a box is on its own axes right now and those of the flow around it are the other ones, so that its lines are only as long as what is in them.
@@ -261,12 +279,15 @@ crossing_widths :: #force_no_inline proc "contextless" (l: ^Layout, box: u32) {
 	frags, floats, place := l.frag_count, l.float_count, [2]f32{b.w, b.h}
 	edges_make(l, box, 0)
 	b.pad_zero = across(b.pad)
-	size := b.pad_zero
+	size, content := b.pad_zero, b.pad_zero
 	if may_repeat(l) {
-		lay_alone(l, box, -1, height_around = b.leant)
+		content = crossing_lay(l, box, -1, -1, -1, b.leant)
 		size = b.w
 	}
 	b.inner, b.widest, b.packed, b.least, b.most = size, size, size, size, size
+	if b.kind == .Table { // it can be made smaller than it asks to be, but not than its cells
+		b.inner, b.packed = content, content
+	}
 	b.leans = true
 	b.margin, b.pad, b.w, b.h = margins, pads, place.x, place.y
 	l.frag_count, l.float_count = frags, floats

@@ -1274,7 +1274,7 @@ atom_put :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, number: u32, 
 		}
 	}
 	if line.is_centered && k.last_line < 0 { // https://www.w3.org/TR/css-inline-3/#baseline-synthesis-box
-		below = h / 2
+		below = h / 2 if k.kind != .Table else k.h / 2 + k.margin[.Bottom] // that of a table is from its cells, so its margins do not count
 	}
 	#partial switch s.word[.Vertical_Align] {
 	case .Middle:   below = h / 2 - (outer.size / 4 if !line.is_centered else 0)

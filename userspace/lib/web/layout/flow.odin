@@ -164,7 +164,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 			k.x = w - b.pad[.Right] - k.margin[.Right] - k.w
 		}
 		if k.h > border {
-			b.above = (k.h - border) / 2
+			b.outside[.Top] = (k.h - border) / 2
 			b.pad[.Top] += k.h - border
 		}
 	}

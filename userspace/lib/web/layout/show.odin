@@ -999,7 +999,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		if b.kind == .Cell {
 			cell_grounds(l, place.box, px, py, x, y, cut)
 		}
-		out := Out{kind = .Back, ends = {.Left, .Right}, frame = cut, style = b.style, node = b.node, x = x, y = y + b.above, w = b.w, h = b.h - b.above - b.below}
+		out := Out{kind = .Back, ends = {.Left, .Right}, frame = cut, style = b.style, node = b.node, x = x + b.outside[.Left], y = y + b.outside[.Top], w = b.w - across(b.outside), h = b.h - upright(b.outside)}
 		if b.shared || is_row {
 			out.ends += {.Shared} if b.kind == .Cell else {.Bare}
 		}
@@ -1204,13 +1204,6 @@ has_ground :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
 cells_apart :: proc "contextless" (l: ^Layout, table: u32) -> bool {
 	s := style(l, table)
 	return s.word[.Border_Collapse] != .Collapse && (s.length[.Spacing_X].px > 0 || s.length[.Spacing_Y].px > 0 || l.c.has_border_shapes)
-}
-
-// The table that a row or a group is in
-@(private)
-table_of :: proc "contextless" (l: ^Layout, box: u32) -> u32 {
-	parent := l.boxes[box].parent
-	return l.boxes[parent].parent if l.boxes[parent].kind == .Group else parent
 }
 
 // What a cell shows of its column and row and of the groups around them. `row_x` and `row_y` are where its row is.

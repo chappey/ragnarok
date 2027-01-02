@@ -97,7 +97,7 @@ Box :: struct {
 	last_line: f32, // of the last one
 	flexed, base, floor: f32, // in a flex container: the width it gets, and those that it begins with and stops at. In lanes: see slots_find
 
-	above, below: f32, // Table: the heights of the captions over and under it
+	outside: [css.Side]f32, // how much of it is beside its borders: the captions of a table, or the upper half of a legend
 	item:    u32, // Lines: the first item. Others: the inline element around it, or 0
 	frag_first, frag_count: u32, // Lines: its frags. Grid with a position: those in it that are in Layout.waiting
 	frame:   u16, // of what is in it
@@ -547,12 +547,13 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	children_build(l, root, top)
 	l.c.used = used
 	principal_make(l, root)
+	shares_aside := false // whether a table that is going to be turned has borders that collapse
 	for box in 1 ..< u32(l.box_count) {
 		if above := l.boxes[box].parent; above > box { // the first box in a line is made before that is
 			l.boxes[above].axes = axes_find(l, above)
 		}
 		l.boxes[box].axes = axes_find(l, box)
-		if b := &l.boxes[box]; b.kind == .Block && b.axes.down && style(l, box).flowing != {} {
+		if b := &l.boxes[box]; b.axes.down && !turns_itself(b) && b.kind != .Lines && style(l, box).flowing != {} {
 			ok: bool
 			b.plain = b.plain if b.plain != 0 else b.style
 			b.style, ok = css.flow_named(l.c, b.style)
@@ -560,12 +561,18 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 		}
 		if l.boxes[box].axes.down || l.boxes[l.boxes[box].parent].axes.down {
 			twin_make(l, box)
+			shares_aside ||= l.boxes[box].kind == .Table && l.boxes[box].axes.down && style(l, box).word[.Border_Collapse] == .Collapse
 		}
 		if l.boxes[box].kind == .Lines {
 			bidi_make(l, box)
 			if l.has_notes || l.has_bases {
 				ruby_make(l, box)
 			}
+		}
+	}
+	for box in 1 ..< (u32(l.box_count) if shares_aside else 1) { // it has to know these before it is turned
+		if b := &l.boxes[box]; b.kind == .Table && b.axes.down && style(l, box).word[.Border_Collapse] == .Collapse {
+			edges_share(l, box)
 		}
 	}
 	anchors_note(l)
@@ -770,7 +777,7 @@ edges_make :: proc "contextless" (l: ^Layout, box: u32, around: f32) {
 	}
 	// Our choice: only the children of a block, and not what is first or last in those.
 	if trim := style(l, b.parent).word[.Margin_Trim]; trim != .None && b.parent != 0 && l.boxes[b.parent].kind == .Block && !b.out && !b.floats {
-		sides := [css.Side]css.Side{.Top = .Top, .Right = .Right, .Bottom = .Bottom, .Left = .Left}
+		sides := css.SIDES_SAME
 		if l.boxes[b.parent].axes.down && !b.aside {
 			sides = css.flow_sides(style(l, b.parent))
 		}

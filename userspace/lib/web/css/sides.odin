@@ -27,12 +27,14 @@ flow_axes :: proc "contextless" (s: ^Style) -> Flow_Axes {
 	return {true, {mode == .Vertical_Rl || mode == .Sideways_Rl, from_right(s) != (mode == .Sideways_Lr)}}
 }
 
+SIDES_SAME :: [Side]Side{.Top = .Top, .Right = .Right, .Bottom = .Bottom, .Left = .Left}
+
 // Where the sides of a flow are on the page. Its own ones are named as if its lines ran across and its blocks down, so .Left is where
 // a line begins that runs from left to right, and .Top is where the first block is.
 // https://www.w3.org/TR/css-writing-modes-4/#logical-to-physical
 flow_sides :: proc "contextless" (s: ^Style) -> [Side]Side {
 	if !is_upright(s) {
-		return {.Top = .Top, .Right = .Right, .Bottom = .Bottom, .Left = .Left}
+		return SIDES_SAME
 	}
 	sides := [Side]Side{.Top = .Left, .Right = .Bottom, .Bottom = .Right, .Left = .Top}
 	if flow_axes(s).back.x {
@@ -82,10 +84,17 @@ flow_named :: proc "contextless" (c: ^Sheets, style: u32) -> (named: u32, ok: bo
 	to^ = from^
 	to.flowing = {}
 	initial := INITIAL()
+	sides := flow_sides(from)
 	for p in from.flowing {
 		to.length[p] = initial.length[p]
+		if p < .Border_Top_Width {
+			continue
+		}
+		// The style of that border was said for the flow as well if the side that is meant has none.
+		if one := Side(int(p) - int(Lengths.Border_Top_Width)); from.word[Words.Border_Top_Style + Words(sides[one])] == .None {
+			to.length[p], to.word[Words.Border_Top_Style + Words(one)] = {}, .None
+		}
 	}
-	sides := flow_sides(from)
 	for p in from.flowing {
 		if p <= .Max_Height {
 			to.length[Lengths(int(p) ~ 1)] = from.length[p] // each width is beside its height
