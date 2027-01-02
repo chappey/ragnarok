@@ -14,7 +14,7 @@ import "lib:web/js"
 promises that come back are already decided. Keys and how they are written are in subtle_key.odin.
 https://w3c.github.io/webcrypto/
 
-Left out: `wrapKey` and `unwrapKey`, so keys of AES-KW can only be made, read and written, Ed448, X448, all of RSA but reading and writing
+Left out: `wrapKey` and `unwrapKey`, so keys of AES-KW can only be made, read and written, all of RSA but reading and writing
 its keys, P-521, tags of AES-GCM below 128 bits and nonces of it that do not have 96. A key cannot be cloned, so none can be in a database or a message.
 */
 
@@ -23,7 +23,7 @@ Algorithm :: enum i32 {
 	None,
 	Sha1, Sha256, Sha384, Sha512,
 	Aes_Cbc, Aes_Ctr, Aes_Gcm, Aes_Kw,
-	Hmac, Pbkdf2, Hkdf, Ecdsa, Ecdh, Ed25519, X25519,
+	Hmac, Pbkdf2, Hkdf, Ecdsa, Ecdh, Ed25519, X25519, Ed448, X448,
 	Rsa_Oaep, Rsa_Pss, Rsa_Pkcs1,
 }
 
@@ -32,6 +32,7 @@ ALGORITHM_NAMES := [Algorithm]string {
 	.None = "", .Sha1 = "SHA-1", .Sha256 = "SHA-256", .Sha384 = "SHA-384", .Sha512 = "SHA-512",
 	.Aes_Cbc = "AES-CBC", .Aes_Ctr = "AES-CTR", .Aes_Gcm = "AES-GCM", .Aes_Kw = "AES-KW",
 	.Hmac = "HMAC", .Pbkdf2 = "PBKDF2", .Hkdf = "HKDF", .Ecdsa = "ECDSA", .Ecdh = "ECDH", .Ed25519 = "Ed25519", .X25519 = "X25519",
+	.Ed448 = "Ed448", .X448 = "X448",
 	.Rsa_Oaep = "RSA-OAEP", .Rsa_Pss = "RSA-PSS", .Rsa_Pkcs1 = "RSASSA-PKCS1-v1_5",
 }
 
@@ -47,6 +48,7 @@ ALGORITHM_OPS := [Algorithm]bit_set[Crypto_Op] {
 	.Hmac = {.Generate, .Import, .Sign, .Length}, .Pbkdf2 = {.Import, .Derive, .Length}, .Hkdf = {.Import, .Derive, .Length},
 	.Ecdsa = {.Generate, .Import, .Sign}, .Ecdh = {.Generate, .Import, .Derive},
 	.Ed25519 = {.Generate, .Import, .Sign}, .X25519 = {.Generate, .Import, .Derive},
+	.Ed448 = {.Generate, .Import, .Sign}, .X448 = {.Generate, .Import, .Derive},
 	.Rsa_Oaep = {.Import}, .Rsa_Pss = {.Import}, .Rsa_Pkcs1 = {.Import},
 }
 
@@ -58,7 +60,7 @@ Crypto_Params :: struct {
 	length:     int, // in bits, or -1
 	iterations: int,
 	first:      Value, // `iv`, `counter` or `salt`
-	extra:      Value, // `additionalData` or `info`, or UNDEFINED
+	extra:      Value, // `additionalData`, `info` or `context`, or UNDEFINED
 	public:     ^js.Host,
 }
 
@@ -188,7 +190,11 @@ params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Cryp
 		case .Derive:
 			p.public = public_take(vm, v) or_return
 		}
-	case .X25519:
+	case .Ed448: // https://wicg.github.io/webcrypto-secure-curves/#dfn-Ed448Params
+		if op == .Sign {
+			p.extra = bytes_take(vm, v, "context", false) or_return
+		}
+	case .X25519, .X448:
 		if op == .Derive {
 			p.public = public_take(vm, v) or_return
 		}
@@ -480,6 +486,12 @@ subtle_sign :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			made := curve.ed25519_sign((^[OKP_BYTES]u8)(raw_data(raw))^, data)
 			return buffer_from(d, made[:])
 		}
+		if p.algorithm == .Ed448 { // https://wicg.github.io/webcrypto-secure-curves/#ed448-operations
+			label := label_of(d, p) or_return
+			js.burn(vm, CURVE_COST) or_return
+			made := curve.ed448_sign((^[ED448_BYTES]u8)(raw_data(raw))^, label, data)
+			return buffer_from(d, made[:])
+		}
 		kind, is_there := hash_kind(p.hash)
 		if !is_there {
 			return js.UNDEFINED, unknown_algorithm(d)
@@ -529,6 +541,15 @@ subtle_verify :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 			is_good := curve.ed25519_verify((^[OKP_BYTES]u8)(raw_data(raw))^, (^[2 * OKP_BYTES]u8)(raw_data(signature))^, data)
 			return js.bool_value(is_good), true
 		}
+		if p.algorithm == .Ed448 {
+			label := label_of(d, p) or_return
+			js.burn(vm, CURVE_COST) or_return
+			if len(signature) != 2 * ED448_BYTES {
+				return js.FALSE, true
+			}
+			is_good := curve.ed448_verify((^[ED448_BYTES]u8)(raw_data(raw))^, (^[2 * ED448_BYTES]u8)(raw_data(signature))^, label, data)
+			return js.bool_value(is_good), true
+		}
 		kind, is_there := hash_kind(p.hash)
 		if !is_there {
 			return js.UNDEFINED, unknown_algorithm(d)
@@ -542,6 +563,13 @@ subtle_verify :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		}
 		return js.bool_value(curve.ecdsa_verify(key_curve(key), raw, into[:size], signature[:half], signature[half:])), true
 	}
+}
+
+// The context of Ed448, which is part of what is signed
+@(private="file")
+label_of :: proc "contextless" (d: ^Dom, p: Crypto_Params) -> (label: []u8, ok: bool) {
+	label = bytes_of(p.extra)
+	return label, len(label) <= curve.ED448_CONTEXT_BYTES_MOST || throw_dom(d, .Operation, "The context has more than 255 bytes")
 }
 
 // -- Keys out of others --
@@ -598,7 +626,7 @@ subtle_derive_key :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 derive :: proc "contextless" (d: ^Dom, p: Crypto_Params, key: ^js.Host, length: int) -> (result: Value, ok: bool) {
 	vm := &d.vm
 	raw, room := bytes_of(slot(key, K_BYTES)^), []u8{}
-	if p.algorithm == .Ecdh || p.algorithm == .X25519 { // https://w3c.github.io/webcrypto/#ecdh-operations, and #x25519-operations
+	if p.algorithm == .Ecdh || p.algorithm == .X25519 || p.algorithm == .X448 { // https://w3c.github.io/webcrypto/#ecdh-operations, and #x25519-operations
 		if key_type(p.public) != .Public || key_algorithm(p.public) != p.algorithm || key_curve(p.public) != key_curve(key) || key_type(key) != .Private {
 			return js.UNDEFINED, throw_dom(d, .Invalid_Access, "These two keys do not belong to each other")
 		}
@@ -606,12 +634,15 @@ derive :: proc "contextless" (d: ^Dom, p: Crypto_Params, key: ^js.Host, length: 
 			return js.UNDEFINED, throw_dom(d, .Operation, "There are not so many bits")
 		}
 		js.burn(vm, CURVE_COST) or_return
-		shared: [curve.ECDH_SECRET_BYTES_MOST]u8
+		shared: [NUMBER_BYTES_MOST]u8
 		defer secret.wipe(&shared)
 		other, agrees := bytes_of(slot(p.public, K_BYTES)^), false
-		if p.algorithm == .X25519 {
+		#partial switch p.algorithm {
+		case .X25519:
 			(^[OKP_BYTES]u8)(&shared)^, agrees = curve.x25519((^[OKP_BYTES]u8)(raw_data(raw))^, (^[OKP_BYTES]u8)(raw_data(other))^)
-		} else {
+		case .X448:
+			(^[X448_BYTES]u8)(&shared)^, agrees = curve.x448((^[X448_BYTES]u8)(raw_data(raw))^, (^[X448_BYTES]u8)(raw_data(other))^)
+		case:
 			agrees = curve.ecdh_shared(key_curve(key), raw, other, shared[:len(raw)])
 		}
 		if !agrees {

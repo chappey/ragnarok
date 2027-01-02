@@ -53,6 +53,16 @@ ROUND_COST :: 16
 // Of a secret key and of a public one of Ed25519 and X25519, which JSON calls octet key pairs. https://www.rfc-editor.org/rfc/rfc8037.html#section-2
 @(private)
 OKP_BYTES :: 32
+// And of Ed448 and X448
+@(private)
+ED448_BYTES :: 57
+@(private)
+X448_BYTES :: 56
+
+// Enough for the secret key of any curve
+@(private)
+NUMBER_BYTES_MOST :: max(curve.ECDH_SECRET_BYTES_MOST, ED448_BYTES)
+#assert(curve.ECDH_PUBLIC_BYTES_MOST >= ED448_BYTES) // so that it is enough for any public one
 
 @(private="file")
 HMAC_BYTES_MOST :: 1024 // our choice: no hash uses a longer key as it is
@@ -131,8 +141,8 @@ uses_most :: proc "contextless" (algorithm: Algorithm, type: Key_Type) -> Key_Us
 	case .Aes_Kw:        return {.Wrap, .Unwrap}
 	case .Hmac:          return {.Sign, .Verify}
 	case .Pbkdf2, .Hkdf: return {.Derive_Key, .Derive_Bits}
-	case .Ecdsa, .Ed25519: return {.Sign} if type == .Private else {.Verify}
-	case .Ecdh, .X25519: return {.Derive_Key, .Derive_Bits} if type == .Private else {}
+	case .Ecdsa, .Ed25519, .Ed448: return {.Sign} if type == .Private else {.Verify}
+	case .Ecdh, .X25519, .X448: return {.Derive_Key, .Derive_Bits} if type == .Private else {}
 	case .Rsa_Oaep:      return {.Decrypt, .Unwrap} if type == .Private else {.Encrypt, .Wrap}
 	case .Rsa_Pss, .Rsa_Pkcs1: return {.Sign} if type == .Private else {.Verify}
 	}
@@ -269,10 +279,10 @@ subtle_generate :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 			private, public := uses_most(p.algorithm, .Private), uses_most(p.algorithm, .Public)
 			uses_check(d, uses, private + public, false) or_return
 			uses_check(d, uses & private, private, true) or_return
-			number: [curve.ECDH_SECRET_BYTES_MOST]u8
+			number: [NUMBER_BYTES_MOST]u8
 			room: [curve.ECDH_PUBLIC_BYTES_MOST]u8
 			defer secret.wipe(&number)
-			raw := number[:OKP_BYTES if algorithm_is_okp(p.algorithm) else curve.ecdh_secret_bytes(p.curve)]
+			raw := number[:okp_bytes(p.algorithm) if algorithm_is_okp(p.algorithm) else curve.ecdh_secret_bytes(p.curve)]
 			shown: []u8
 			for is_number := false; !is_number; {
 				js.burn(vm, CURVE_COST) or_return
@@ -449,7 +459,7 @@ key_import_raw :: proc "contextless" (d: ^Dom, p: Crypto_Params, bytes: []u8, ex
 @(private="file")
 key_import_point :: proc "contextless" (d: ^Dom, p: Crypto_Params, point: []u8, exports: bool, uses: Key_Uses) -> (key: Value, ok: bool) {
 	uses_check(d, uses, uses_most(p.algorithm, .Public), false) or_return
-	if !(len(point) == OKP_BYTES if algorithm_is_okp(p.algorithm) else curve.ecdh_public_check(p.curve, point)) {
+	if !(len(point) == okp_bytes(p.algorithm) if algorithm_is_okp(p.algorithm) else curve.ecdh_public_check(p.curve, point)) {
 		return js.UNDEFINED, key_refuse(d)
 	}
 	return key_new(d, p, .Public, exports, uses, point)
@@ -475,12 +485,17 @@ public_make :: proc "contextless" (p: Crypto_Params, number, room: []u8) -> (pub
 		public = room[:curve.ecdh_public_bytes(p.curve)]
 		return public, curve.ecdh_public(p.curve, number, public)
 	}
-	if len(number) != OKP_BYTES {
+	if len(number) != okp_bytes(p.algorithm) {
 		return
 	}
-	raw := (^[OKP_BYTES]u8)(raw_data(number))
-	made := curve.ed25519_public(raw^) if p.algorithm == .Ed25519 else curve.x25519_public(raw^)
-	return room[:copy(room, made[:])], true
+	public = room[:len(number)]
+	#partial switch p.algorithm {
+	case .Ed25519: (^[OKP_BYTES]u8)(raw_data(public))^ = curve.ed25519_public((^[OKP_BYTES]u8)(raw_data(number))^)
+	case .X25519:  (^[OKP_BYTES]u8)(raw_data(public))^ = curve.x25519_public((^[OKP_BYTES]u8)(raw_data(number))^)
+	case .Ed448:   (^[ED448_BYTES]u8)(raw_data(public))^ = curve.ed448_public((^[ED448_BYTES]u8)(raw_data(number))^)
+	case .X448:    (^[X448_BYTES]u8)(raw_data(public))^ = curve.x448_public((^[X448_BYTES]u8)(raw_data(number))^)
+	}
+	return public, true
 }
 
 @(private="file")
@@ -490,7 +505,18 @@ algorithm_is_curve :: proc "contextless" (algorithm: Algorithm) -> bool {
 
 @(private="file")
 algorithm_is_okp :: proc "contextless" (algorithm: Algorithm) -> bool {
-	return algorithm == .Ed25519 || algorithm == .X25519
+	return okp_bytes(algorithm) != 0
+}
+
+// Of a secret key, and of a public one, or 0 if it has no octet key pairs
+@(private="file")
+okp_bytes :: proc "contextless" (algorithm: Algorithm) -> int {
+	#partial switch algorithm {
+	case .Ed25519, .X25519: return OKP_BYTES
+	case .Ed448: return ED448_BYTES
+	case .X448:  return X448_BYTES
+	}
+	return 0
 }
 
 // -- RSA --
@@ -603,7 +629,7 @@ jwk_check :: proc "contextless" (d: ^Dom, o: Value, sort, algorithm, use: string
 		return key_refuse(d)
 	}
 	text, has = jwk_get(vm, o, "alg") or_return
-	if has && algorithm != "" && text != algorithm && !(algorithm == ALGORITHM_NAMES[.Ed25519] && text == "EdDSA") {
+	if has && algorithm != "" && text != algorithm && !(sort == "OKP" && text == "EdDSA") {
 		return key_refuse(d)
 	}
 	text, has = jwk_get(vm, o, "use") or_return
@@ -723,18 +749,18 @@ key_import_curve_jwk :: proc "contextless" (d: ^Dom, p: Crypto_Params, o: Value,
 // https://www.rfc-editor.org/rfc/rfc8037.html#section-2
 @(private="file")
 key_import_okp_jwk :: proc "contextless" (d: ^Dom, p: Crypto_Params, o: Value, exports: bool, uses: Key_Uses) -> (key: Value, ok: bool) {
-	number, point: [OKP_BYTES]u8
+	number, point: [NUMBER_BYTES_MOST]u8
 	defer secret.wipe(&number)
 	raw, is_private := jwk_bytes(d, o, "d", number[:]) or_return
 	uses_check(d, uses, uses_most(p.algorithm, .Private if is_private else .Public), is_private) or_return
-	name, is_signer := ALGORITHM_NAMES[p.algorithm], p.algorithm == .Ed25519
+	name, is_signer := ALGORITHM_NAMES[p.algorithm], p.algorithm == .Ed25519 || p.algorithm == .Ed448
 	jwk_check(d, o, "OKP", name if is_signer else "", "sig" if is_signer else "enc", exports, uses) or_return
 	given, _ := jwk_get(&d.vm, o, "crv") or_return
 	if given != name {
 		return js.UNDEFINED, key_refuse(d)
 	}
 	x, _ := jwk_bytes(d, o, "x", point[:]) or_return
-	if len(x) != OKP_BYTES {
+	if len(x) != okp_bytes(p.algorithm) {
 		return js.UNDEFINED, key_refuse(d)
 	}
 	if is_private {
@@ -796,6 +822,8 @@ about_of :: proc "contextless" (algorithm: Algorithm, which: curve.Curve) -> str
 	case .Ecdsa, .Ecdh: return CURVE_DER[which]
 	case .Ed25519:      return "\x06\x03\x2B\x65\x70" // https://www.rfc-editor.org/rfc/rfc8410.html#section-3
 	case .X25519:       return "\x06\x03\x2B\x65\x6E"
+	case .Ed448:        return "\x06\x03\x2B\x65\x71"
+	case .X448:         return "\x06\x03\x2B\x65\x6F"
 	case .Rsa_Oaep, .Rsa_Pss, .Rsa_Pkcs1: return RSA_DER
 	}
 	return ""
@@ -903,7 +931,7 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 			} else if is_okp {
 				text_put(vm, o, "kty", "OKP") or_return
 				text_put(vm, o, "crv", ALGORITHM_NAMES[algorithm]) or_return
-				if algorithm == .Ed25519 {
+				if algorithm == .Ed25519 || algorithm == .Ed448 {
 					text_put(vm, o, "alg", ALGORITHM_NAMES[algorithm]) or_return
 				}
 				point := bytes if type == .Public else bytes_of(slot(key, K_POINT)^)

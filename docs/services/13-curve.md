@@ -15,7 +15,14 @@ rsa_verify    :: proc(modulus, exponent: []u8, digest: hash.Kind, value, signatu
 ed25519_public :: proc(secret: [32]u8) -> [32]u8
 ed25519_sign   :: proc(secret: [32]u8, message: ..[]u8) -> [64]u8
 ed25519_verify :: proc(public: [32]u8, signature: [64]u8, message: ..[]u8) -> bool
+x448           :: proc(scalar, point: [56]u8) -> (shared: [56]u8, ok: bool)
+x448_public    :: proc(scalar: [56]u8) -> [56]u8
+ed448_public   :: proc(secret: [57]u8) -> [57]u8
+ed448_sign     :: proc(secret: [57]u8, label, message: []u8) -> [114]u8
+ed448_verify   :: proc(public: [57]u8, signature: [114]u8, label, message: []u8) -> bool
 ```
 
 - **13.4 Ed25519:** RFC 8032, 5.1, for the keys of `ssh` and `crypto.subtle`. Signing does the same steps whatever the secret is. Points and numbers that are written in more than one way are refused, so a signature has one form. So are keys of small order, for which signatures can be made that fit any message.
 - **13.6 ECDSA signatures:** `ecdsa_sign` on P-256 and P-384, in constant time by the ladder of 13.5. The number that must never be used twice is made of the secret and the digest ([RFC 6979, 3.2](https://www.rfc-editor.org/rfc/rfc6979.html#section-3.2)), so it does not depend on a source of random numbers.
+- **13.7 X448:** RFC 7748, 5, for `crypto.subtle`, in constant time by the same ladder as 13.1. Rejects all-zero shared secrets.
+- **13.8 Ed448:** RFC 8032, 5.2, for `crypto.subtle`, with a context of up to 255 bytes and the SHAKE256 of 25.1. Refuses the same as 13.4.
