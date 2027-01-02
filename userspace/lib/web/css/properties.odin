@@ -18,7 +18,7 @@ Short :: enum u8 {
 	Row_Insets, Row_Insets_Start, Row_Insets_End, Row_Insets_Cap, Row_Insets_Junction,
 	Both_Insets, Both_Insets_Start, Both_Insets_End, Both_Insets_Cap, Both_Insets_Junction,
 	Both_Cap_Start, Both_Cap_End, Both_Junction_Start, Both_Junction_End,
-	Transition, Baseline_Shift, Text_Emphasis, Corner_Shape,
+	Transition, Baseline_Shift, Text_Emphasis, Corner_Shape, Border_Image,
 }
 
 @(private)
@@ -114,6 +114,12 @@ KNOWN := [?]Known {
 	{"border-color", 0, .Border_Color},
 	{"border-end-end-radius", Property(Lengths.Radius_Bottom_Right), .None},
 	{"border-end-start-radius", Property(Lengths.Radius_Bottom_Left), .None},
+	{"border-image", 0, .Border_Image},
+	{"border-image-outset", Property(P_OTHERS + int(Others.Border_Image_Outset)), .None},
+	{"border-image-repeat", Property(P_OTHERS + int(Others.Border_Image_Repeat)), .None},
+	{"border-image-slice", Property(P_OTHERS + int(Others.Border_Image_Slice)), .None},
+	{"border-image-source", Property(P_OTHERS + int(Others.Border_Image_Source)), .None},
+	{"border-image-width", Property(P_OTHERS + int(Others.Border_Image_Width)), .None},
 	{"border-inline", 0, .Border_Inline},
 	{"border-inline-color", 0, .Border_Inline_Color},
 	{"border-inline-end", 0, .Border_Right},

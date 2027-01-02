@@ -168,8 +168,7 @@ address_put :: proc "contextless" (t: ^Text, address: string) {
 // The pictures of a background, as they are in the sheet but for gradients, image() and image-set(), in which an address can
 // be a string, and a density can have any unit or none. https://www.w3.org/TR/css-images-4/#image-set-notation
 @(private = "file")
-pictures_put :: proc "contextless" (c: ^Sheets, t: ^Text, style: ^Style) {
-	s := style.picture
+pictures_put :: proc "contextless" (c: ^Sheets, t: ^Text, style: ^Style, s: Span) {
 	sizes := sizes_of(c, style)
 	text := strings.trim(text_of(c, s))
 	if text == "" {
@@ -334,6 +333,11 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 		side := 0 if short == .Border else int(short) - int(Short.Border_Top)
 		side = side_turned(side) if turns else side
 		if short == .Border {
+			for one in rare_of(c, s).border_image {
+				if one.count > 0 { // there is no way to say that
+					return "", true
+				}
+			}
 			for i in 1 ..< 4 {
 				if s.length[Lengths(int(Lengths.Border_Top_Width) + i)] != s.length[.Border_Top_Width] || s.word[Words(int(Words.Border_Top_Style) + i)] != s.word[.Border_Top_Style] ||
 				   s.color[Colors(int(Colors.Border_Top_Color) + i)] != s.color[.Border_Top_Color] {
@@ -346,6 +350,18 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 		put(&t, word_names[s.word[Words(int(Words.Border_Top_Style) + side)]])
 		put(&t, " ")
 		style_color_put(c, &t, s, Colors(int(Colors.Border_Top_Color) + side))
+	case .Border_Image:
+		own: [VALUE_BYTES]u8
+		parts := Text{into = own[:], zoom = t.zoom}
+		texts: [BORDER_IMAGE_PARTS]string
+		for &one, i in texts {
+			from := parts.count
+			property_put(c, s, &parts, of_other(.Border_Image_Source) + Property(i), w, h)
+			one = string(own[from:parts.count])
+		}
+		joined := Writer{into = t.into[t.count:]}
+		border_image_join(&joined, texts)
+		t.count += joined.count
 	case .Line_Clamp, .Webkit_Line_Clamp:
 		if s.continues == .Normal && s.max_lines == 0 && s.dots == .None {
 			put(&t, "none")
@@ -570,7 +586,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		case .End in s.skips:               put(t, "end")
 		case:                               put(t, "none")
 		}
-	case .Background_Image: pictures_put(c, t, s)
+	case .Background_Image: pictures_put(c, t, s, s.picture)
 	case .Mask:             span_put(c, t, rare.mask, "none")
 	case .Content:          span_put(c, t, s.content, "normal")
 	case .Grid_Columns:     span_put(c, t, rare.columns, "none")
@@ -672,6 +688,11 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		}
 	case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left: span_put(c, t, rare.corners[at - int(of_other(.Corner_Top_Left))], "round")
 	case .Border_Shape:      span_put(c, t, rare.border_shape, "none")
+	case .Border_Image_Source: pictures_put(c, t, s, rare.border_image[0])
+	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat:
+		w := Writer{into = t.into[t.count:]}
+		border_image_put(c, s, &w, Others(at - P_OTHERS))
+		t.count += w.count
 	case .Clip_Margin:
 		margin := rare.clip_margin
 		named := margin.box != .None_Such && margin.box != .Padding_Box
@@ -935,6 +956,12 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 		case .Background_Image: // nothing is between two pictures, so they stay as they are written
 			write(&w, strings.trim(text_of(c, s.picture)) if s.picture.count > 0 else "none")
 			return written(&w) if !w.full else ""
+		case .Border_Image_Source:
+			write(&w, strings.trim(text_of(c, r.border_image[0])) if r.border_image[0].count > 0 else "none")
+			return written(&w) if !w.full else ""
+		case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset:
+			border_image_put(c, s, &w, o, whole = true)
+			return written(&w)
 		case .Mask:
 			pick := mask_pick(c, s)
 			if pick.url.count == 0 {

@@ -37,8 +37,7 @@ PARAMS_METHODS := [?]Method {
 	{"values", params_values, 0},
 }
 
-@(private="file")
-Part :: enum u8 {
+Address_Part :: enum u8 {
 	Href,
 	Protocol,
 	Username,
@@ -53,7 +52,7 @@ Part :: enum u8 {
 }
 
 @(private="file", rodata)
-PART_NAMES := [Part]string {
+PART_NAMES := [Address_Part]string {
 	.Href = "href", .Protocol = "protocol", .Username = "username", .Password = "password", .Host = "host",
 	.Hostname = "hostname", .Port = "port", .Pathname = "pathname", .Search = "search", .Hash = "hash", .Origin = "origin",
 }
@@ -718,7 +717,7 @@ part_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	u := this_url(vm, this) or_return
 	p, at, t := pieces_of(address_of(u)), u.parts, href_text(u)
 	part: string
-	switch Part(as_int(vm.callee.data[0])) {
+	switch Address_Part(as_int(vm.callee.data[0])) {
 	case .Href:     return u.href, true
 	case .Protocol: part = t[:at.scheme_end + 1]
 	case .Username: part = p.user
@@ -748,7 +747,7 @@ part_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 // https://url.spec.whatwg.org/#url-class
 @(private="file")
 part_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	part := Part(as_int(vm.callee.data[0]))
+	part := Address_Part(as_int(vm.callee.data[0]))
 	u := this_url(vm, this) or_return
 	s := to_string(vm, arg(args, 0)) or_return
 	text := string_utf8(vm, s) or_return
@@ -760,19 +759,43 @@ part_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 		u.href, u.parts = href, parts
 		return UNDEFINED, params_read(vm, u)
 	}
-	p := pieces_of(address_of(u))
+	href, parts, valid := part_put(vm, address_of(u), part, text) or_return
+	if valid {
+		u.href, u.parts = href, parts
+		if part == .Search {
+			params_read(vm, u) or_return
+		}
+	}
+	return UNDEFINED, true
+}
+
+// What an address is once a part of it is another one, for the host. `valid` is false if it stays as it is.
+// https://html.spec.whatwg.org/multipage/links.html#htmlhyperlinkelementutils
+address_change :: proc "contextless" (vm: ^VM, address: string, part: Address_Part, text: string) -> (href: Value, valid: bool, ok: bool) {
+	whole, at, fits := address_read(vm, address, nil) or_return
+	if !fits {
+		return UNDEFINED, false, true
+	}
+	href, _, valid = part_put(vm, {string_text(as_string(whole), nil), at}, part, text) or_return
+	return href, valid, true
+}
+
+// The same for any part but .Href and .Origin
+@(private="file")
+part_put :: proc "contextless" (vm: ^VM, a: Address, part: Address_Part, text: string) -> (href: Value, parts: Url_Parts, valid: bool, ok: bool) {
+	p := pieces_of(a)
 	old_special, _ := is_special(p.scheme)
 	strange := ""
 	#partial switch part {
 	case .Protocol:
 		size := index_any(text, ":")
 		if special, _ := is_special(text[:size]); special != old_special || size == 0 {
-			return UNDEFINED, true
+			return UNDEFINED, {}, false, true
 		}
 		p.scheme = text[:size]
 	case .Pathname:
 		if p.is_opaque {
-			return UNDEFINED, true
+			return UNDEFINED, {}, false, true
 		}
 		p.path, strange = text, "?#"
 	case .Search:
@@ -783,14 +806,14 @@ part_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 		p.has_fragment = text != ""
 	case:
 		if !p.has_authority || p.host == "" || p.scheme == "file" {
-			return UNDEFINED, true
+			return UNDEFINED, {}, false, true
 		}
 		#partial switch part {
 		case .Username: p.user, strange = text, USER_STRANGE
 		case .Password: p.password, strange = text, USER_STRANGE
 		case .Port:     p.port = text[:digits_size(text)]
 			if text != "" && p.port == "" {
-				return UNDEFINED, true
+				return UNDEFINED, {}, false, true
 			}
 		case .Hostname, .Host:
 			end := index_any(text, "/\\?#")
@@ -801,18 +824,11 @@ part_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 				p.port = p.port[:digits_size(p.port)]
 			}
 			if p.host == "" || index_any(p.host, "@") < len(p.host) {
-				return UNDEFINED, true
+				return UNDEFINED, {}, false, true
 			}
 		}
 	}
-	href, parts, valid := pieces_join(vm, p, part, strange) or_return
-	if valid {
-		u.href, u.parts = href, parts
-		if part == .Search {
-			params_read(vm, u) or_return
-		}
-	}
-	return UNDEFINED, true
+	return pieces_join(vm, p, part, strange)
 }
 
 @(private="file")
@@ -822,7 +838,7 @@ digits_size :: proc "contextless" (text: string) -> int {
 }
 
 @(private="file")
-pieces_join :: proc "contextless" (vm: ^VM, p: Pieces, changed: Part, strange: string) -> (href: Value, parts: Url_Parts, valid: bool, ok: bool) {
+pieces_join :: proc "contextless" (vm: ^VM, p: Pieces, changed: Address_Part, strange: string) -> (href: Value, parts: Url_Parts, valid: bool, ok: bool) {
 	burn(vm, (len(p.path) + len(p.query) + len(p.fragment)) >> 3) or_return
 	b := builder(vm, 128)
 	piece :: proc "contextless" (b: ^Builder, text: string, is_changed: bool, strange: string) {

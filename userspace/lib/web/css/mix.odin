@@ -273,6 +273,7 @@ colors_between :: proc "contextless" (a, b: Tint, part: f64) -> u32 {
 Limits :: struct {
 	above_zero: bool, // what is less is 0, as when a curve goes too far
 	whole:      bool,
+	typed:      bool, // a 0 without a unit is a number there, and no length
 	is_weight:  bool, // from 1 to 1000: https://www.w3.org/TR/css-fonts-4/#font-weight-prop
 	in_list:    bool, // of functions, which can have others that do nothing than those with a 0
 	rest:       f64, // the number that changes nothing: 1 for a scale
@@ -294,7 +295,8 @@ near :: proc "contextless" (a, b: f64, by: Weights, rest: f64) -> f64 {
 @(private = "file")
 amounts_put :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Amount, by: Weights, limits: Limits) -> bool {
 	a, b := a, b
-	if a.kind == .Number && b.kind == .Length && a.px == 0 {
+	if limits.typed {
+	} else if a.kind == .Number && b.kind == .Length && a.px == 0 {
 		a = {kind = .Length}
 	} else if b.kind == .Number && a.kind == .Length && b.px == 0 {
 		b = {kind = .Length}
@@ -337,6 +339,7 @@ limits_of :: proc "contextless" (p: Property) -> (limits: Limits) {
 	#partial switch Others(at - P_OTHERS) {
 	case .Transform: limits.in_list = true
 	case .Scale: limits.rest = 1
+	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset: limits.above_zero, limits.typed = true, true
 	case .Order, .Z_Index: limits.whole = true
 	case .Orphans, .Widows, .Columns_Count, .Max_Lines, .Flex_Line_Count: limits.above_zero, limits.whole = true, true
 	case .Font_Weight: limits.is_weight, limits.whole = true, true
@@ -347,12 +350,81 @@ limits_of :: proc "contextless" (p: Property) -> (limits: Limits) {
 	return
 }
 
+// -- Borders of pictures --
+
+// The value of one of the properties but the first, for an element with that style. `whole`: with all four sides, so that there
+// is a way between any two. https://www.w3.org/TR/css-backgrounds-3/#border-images
+@(private)
+border_image_put :: proc "contextless" (c: ^Sheets, s: ^Style, w: ^Writer, p: Others, whole := false) {
+	part := int(p) - int(Others.Border_Image_Source)
+	text := rare_of(c, s).border_image[part]
+	sizes := sizes_of(c, s)
+	zoom := max(c.zoom * s.zoom, 1e-3)
+	pieces: [PIECES_MOST]Piece
+	n, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces)
+	if !ok {
+		n = 0
+	}
+	if p == .Border_Image_Repeat && n > 0 {
+		write(w, word_names[pieces[0].d.word])
+		if pieces[n - 1].d.word != pieces[0].d.word {
+			write(w, " ")
+			write(w, word_names[pieces[n - 1].d.word])
+		}
+		return
+	}
+	sides: [4]Amount // one of no kind is `auto`
+	count := 0
+	filled := false
+	for &piece in pieces[:n] {
+		d := &piece.d
+		a: Amount
+		#partial switch d.kind {
+		case .Number:  a = {kind = .Number, px = f64(d.number)}
+		case .Length:  a = {kind = .Length, px = f64(in_pixels(c, d.number, d.unit, &sizes) / zoom)}
+		case .Percent: a = {kind = .Length, percent = f64(d.number), px = f64(transmute(f32)d.color / zoom), has_percent = true}
+		case .Word:
+			if d.word != .Auto {
+				filled = true
+				continue
+			}
+		}
+		if !a.has_percent || a.px == 0 {
+			a.px, a.percent = max(a.px, 0), max(a.percent, 0)
+		}
+		if count < len(sides) {
+			sides[count] = a
+			count += 1
+		}
+	}
+	if count == 0 {
+		if !whole || p == .Border_Image_Repeat {
+			write(w, BORDER_IMAGE_INITIAL[part])
+			return
+		}
+		sides[0] = {kind = .Length, percent = 100, has_percent = true} if p == .Border_Image_Slice else {kind = .Number, px = 1 if p == .Border_Image_Width else 0}
+		count = 1
+	}
+	for i in count ..< len(sides) {
+		sides[i] = sides[max(i - 2, 0)]
+	}
+	for side, i in sides[:4 if whole else sides_needed(sides)] {
+		write(w, " " if i > 0 else "")
+		#partial switch side.kind {
+		case .None:   write(w, "auto")
+		case .Number: write_number(w, side.px)
+		case:         length_put(w, side)
+		}
+	}
+	write(w, " fill" if filled else "")
+}
+
 // -- Values --
 
 // What a property has part of the way from one text to another, or not ok if there is no way between them.
 @(private)
 values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, part: f64, into: []u8) -> (text: string, ok: bool) {
-	if p == CUSTOM || p == of_other(.Background_Image) || p == of_other(.Mask) { // our choice: pictures do not fade over
+	if p == CUSTOM || p == of_other(.Background_Image) || p == of_other(.Border_Image_Source) || p == of_other(.Mask) { // our choice: pictures do not fade over
 		return
 	}
 	used, cut := c.used, c.cut
@@ -777,7 +849,7 @@ views_mix :: proc "contextless" (w: ^Writer, r, q: ^Reader, by: Weights) -> bool
 // https://drafts.csswg.org/web-animations-1/#animation-composition
 @(private)
 value_blend :: proc "contextless" (c: ^Sheets, p: Property, under, value: string, how: Compose, into: []u8) -> string {
-	if how == .Replace || p == CUSTOM || p == of_other(.Background_Image) || p == of_other(.Mask) || int(p) >= P_WORDS && int(p) < P_OTHERS {
+	if how == .Replace || p == CUSTOM || p == of_other(.Background_Image) || p == of_other(.Border_Image_Source) || p == of_other(.Mask) || int(p) >= P_WORDS && int(p) < P_OTHERS {
 		return value
 	}
 	is_list := p == of_other(.Transform) || p == of_other(.Filter) || p == of_other(.Backdrop_Filter)

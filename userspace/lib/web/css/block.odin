@@ -39,7 +39,8 @@ g_sets: [Short]Property_Set // what each shorthand sets, once that was asked for
 
 // Those that are put together again, a wider one before those that it holds
 @(private, rodata)
-JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Corner_Shape, .Overflow, .Gap, .Intrinsic_Size, .Transition, .Font_Variant}
+JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Image, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left, .Border_Radius,
+	.Corner_Shape, .Overflow, .Gap, .Intrinsic_Size, .Transition, .Font_Variant}
 
 @(private)
 Entry :: struct {
@@ -670,6 +671,7 @@ joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) 
 	case .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Corner_Shape, .Overflow, .Gap, .Intrinsic_Size, .Margin_Block, .Margin_Inline,
 	     .Padding_Block, .Padding_Inline, .Inset_Block, .Inset_Inline:
 	case .Transition: return transition_joined(b)
+	case .Border_Image: return border_image_joined(b)
 	case .Font_Variant: return variant_joined(b)
 	case .Page_Break_Before, .Page_Break_After, .Page_Break_Inside:
 		start := b.out_count
@@ -702,6 +704,12 @@ joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) 
 		texts[count], important = string(b.out[from:b.out_count]), is_important
 		count += 1
 	}
+	for text in texts[:count] { // a word that all properties have can only stand alone
+		if text != texts[0] && (is_common_word(text) || is_common_word(texts[0])) {
+			b.out_count = start
+			return false, false
+		}
+	}
 	if short == .Margin_Inline || short == .Padding_Inline || short == .Inset_Inline { // the right side comes first in Lengths
 		texts[0], texts[1] = texts[1], texts[0]
 	}
@@ -731,6 +739,7 @@ border_joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok:
 	start := b.out_count
 	count := 0
 	anyway := [3]string{"medium", "none", "currentcolor"}
+	common := "" // the word that all properties have, if the first one is that
 	for base, i in ([3]Property{of_length(.Border_Top_Width), of_word(.Border_Top_Style), of_color(.Border_Top_Color)}) {
 		if b.out_count > start {
 			out(b, " ")
@@ -758,14 +767,83 @@ border_joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok:
 			}
 		}
 		b.out_count = from + len(text)
+		if i == 0 && is_common_word(text) {
+			common = text
+		}
+		if i > 0 && (common != "" || is_common_word(text)) {
+			if text != common {
+				b.out_count = start
+				return false, false
+			}
+			b.out_count = start + len(common)
+			continue
+		}
 		if text == anyway[i] {
 			b.out_count = max(from - 1, start)
+		}
+	}
+	if short == .Border { // it says that there is no picture, so that has to be so
+		for initial, i in BORDER_IMAGE_INITIAL {
+			p := of_other(.Border_Image_Source) + Property(i)
+			from := b.out_count
+			e := Entry{sets = sets_of(p, .None), property = p}
+			is_important, has := get(b, &e)
+			text := string(b.out[from:b.out_count])
+			b.out_count = from
+			if !has || is_important != important || text != (common if common != "" else initial) {
+				b.out_count = start
+				return false, false
+			}
 		}
 	}
 	if b.out_count == start {
 		out(b, anyway[0])
 	}
 	return important, true
+}
+
+// https://www.w3.org/TR/css-backgrounds-3/#the-border-image
+@(private = "file")
+border_image_joined :: proc "contextless" (b: ^Block) -> (important, ok: bool) {
+	start := b.out_count
+	texts: [BORDER_IMAGE_PARTS]string
+	common := 0 // so many are a word that all properties have
+	for &text, i in texts {
+		p := of_other(.Border_Image_Source) + Property(i)
+		from := b.out_count
+		e := Entry{sets = sets_of(p, .None), property = p}
+		is_important, has := get(b, &e)
+		if !has || i > 0 && is_important != important {
+			b.out_count = start
+			return false, false
+		}
+		important = is_important
+		text = string(b.out[from:b.out_count])
+		common += int(is_common_word(text))
+	}
+	if common > 0 {
+		for text in texts {
+			if text != texts[0] {
+				b.out_count = start
+				return false, false
+			}
+		}
+		b.out_count = start + len(texts[0])
+		return important, true
+	}
+	w := Writer{into = b.out[b.out_count:]}
+	border_image_join(&w, texts)
+	b.full |= w.full
+	b.out_count = start + copy(b.out[start:], written(&w))
+	return important, true
+}
+
+@(private = "file")
+is_common_word :: proc "contextless" (text: string) -> bool {
+	#partial switch word_find(text) {
+	case .Inherit, .Initial, .Unset, .Revert, .Revert_Layer: return true
+	}
+	return false
 }
 
 // What is `normal` is left out, and `none` stands for ligatures alone. https://www.w3.org/TR/css-fonts-4/#font-variant-prop
@@ -889,7 +967,7 @@ is_plain :: proc "contextless" (d: ^Decl) -> bool {
 	#partial switch d.kind {
 	case .Inherit, .Initial, .Unset, .Length, .Percent, .Number, .Color, .Current: return true
 	case .Word: return d.word != .None_Such
-	case .Text: return transition_is(d.property)
+	case .Text: return transition_is(d.property) || is_border_image(d.property)
 	}
 	return false
 }
@@ -945,7 +1023,12 @@ out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
 			return
 		}
 		out_number(b, d.number)
-	case .Text:   out(b, text_of(b.c, d.span))
+	case .Text:
+		if is_border_image(d.property) {
+			out_border_image(b, &Entry{property = d.property, value = d.span})
+			return
+		}
+		out(b, text_of(b.c, d.span))
 	}
 }
 
@@ -1064,7 +1147,58 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 			return
 		}
 	}
+	if e.short == .None && is_border_image(e.property) {
+		out_border_image(b, e)
+		return
+	}
 	out_tokens(b, e, from, to, 0)
+}
+
+// One of the parts of `border-image`, whose sides are left out if they are as those across from them
+@(private = "file")
+out_border_image :: proc "contextless" (b: ^Block, e: ^Entry) {
+	c := b.c
+	from, to := int(e.value.at), int(e.value.at + e.value.count)
+	part := int(e.property) - int(of_other(.Border_Image_Source))
+	if from == to {
+		out(b, BORDER_IMAGE_INITIAL[part])
+		return
+	}
+	pieces: [PIECES_MOST]Piece
+	sizes := Sizes{font = 16, root = 16, line = 18}
+	count, ok := pieces_read(c, from, to, &sizes, &pieces)
+	if !ok || part == 0 || is_common(c, e.value) {
+		out_tokens(b, e, from, to, 0)
+		return
+	}
+	start := b.out_count
+	texts: [4]string
+	ends: [4]int
+	sides := 0
+	filled := false
+	for &piece in pieces[:count] {
+		if html.same(text_of(c, piece.name), "fill") {
+			filled = true
+			continue
+		}
+		if sides == len(texts) {
+			break
+		}
+		out(b, " " if sides > 0 else "")
+		at := b.out_count
+		out_tokens(b, e, int(piece.text.at), int(piece.text.at + piece.text.count), 0)
+		texts[sides], ends[sides] = string(b.out[at:b.out_count]), b.out_count
+		sides += 1
+	}
+	if sides == 0 {
+		b.out_count = start
+		return
+	}
+	for i in sides ..< len(texts) {
+		texts[i] = texts[max(i - 2, 0)]
+	}
+	b.out_count = ends[sides_needed(texts) - 1]
+	out(b, " fill" if filled else "")
 }
 
 // A part of it, in so many brackets

@@ -862,8 +862,8 @@ RULE_CONSTANTS := [?]js.Constant {
 }
 @(private)
 LINK_ROWS := [?]js.Accessor_Row {
-	{"relList", element_get_tokens, element_set_tokens, 1}, {"protocol", link_get, nil, 1}, {"host", link_get, nil, 2}, {"hostname", link_get, nil, 3},
-	{"port", link_get, nil, 4}, {"pathname", link_get, nil, 5}, {"search", link_get, nil, 6}, {"hash", link_get, nil, 7}, {"origin", link_get, nil, 8},
+	{"relList", element_get_tokens, element_set_tokens, 1}, {"protocol", link_get, link_set, 1}, {"host", link_get, link_set, 2}, {"hostname", link_get, link_set, 3},
+	{"port", link_get, link_set, 4}, {"pathname", link_get, link_set, 5}, {"search", link_get, link_set, 6}, {"hash", link_get, link_set, 7}, {"origin", link_get, nil, 8},
 }
 @(private)
 LINK_METHODS := [?]js.Method{{"toString", link_text, 0}}

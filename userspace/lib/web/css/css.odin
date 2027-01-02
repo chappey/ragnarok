@@ -152,6 +152,7 @@ Others :: enum u8 {
 	Contain, Content_Visibility, Intrinsic_Width, Intrinsic_Height,
 	Shape_Outside, Shape_Margin, Shape_Threshold, Clip_Path, // see shape.odin
 	Corner_Top_Left, Corner_Top_Right, Corner_Bottom_Right, Corner_Bottom_Left, Border_Shape, // see corner.odin
+	Border_Image_Source, Border_Image_Slice, Border_Image_Width, Border_Image_Outset, Border_Image_Repeat, // see border_image.odin
 	Clip_Margin, // overflow-clip-margin, see cut_edge
 	Zoom, // worked out before all others
 	Font_Ligatures, // font-variant-ligatures
@@ -339,6 +340,7 @@ Rare :: struct {
 	clip:       Span, // clip-path, for clip_of
 	corners:    [4]Span, // corner-shape, for corner_curve
 	border_shape: Span, // for border_shapes
+	border_image: [BORDER_IMAGE_PARTS]Span, // see border_image.odin
 	moving:     Span, // the variables that `transition-property` names, for custom_moving
 	anchored:   [int(Lengths.Margin_Left) + 1]Span, // by Lengths: the texts of those that go by an anchor
 	rule_lists: [2][3]Span, // for rules_open: the styles, widths and colors of the lines between columns and rows, if there are several

@@ -283,6 +283,23 @@ link_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	return address_part(vm, whole, what)
 }
 
+// What is no address, or would be none, stays as it is.
+@(private)
+link_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	parts := [?]js.Address_Part{.Href, .Protocol, .Host, .Hostname, .Port, .Pathname, .Search, .Hash} // as link_get has them
+	part := parts[js.as_int(vm.callee.data[0])]
+	d, id := this_element(vm, this) or_return
+	text := js.string_utf8(vm, arg_string(vm, args, 0) or_return) or_return
+	href, has := attr_of(d, id, "href")
+	buffer: [url.BYTES_MOST]u8
+	whole, fine := address_in(d, buffer[:], id, href)
+	if !has || !fine {
+		return js.UNDEFINED, true
+	}
+	changed, valid := js.address_change(vm, whole, part, text) or_return
+	return js.UNDEFINED, !valid || attr_from(d, id, "href", changed)
+}
+
 @(private)
 address_part :: proc "contextless" (vm: ^VM, a: string, what: i32) -> (result: Value, ok: bool) {
 	p := url.split(a)
