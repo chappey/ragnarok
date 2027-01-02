@@ -671,7 +671,7 @@ sheet_changed :: proc "contextless" (scripts: rawptr, root, id: Id, adds: bool) 
 
 @(private = "file")
 tree_give :: proc "contextless" (d: ^Dom, h: ^js.Host, root: Id, adds: bool) -> bool {
-	if !sheet_counts(d, h) {
+	if !sheet_counts(d, h, &d.view.c) {
 		return true
 	}
 	c := &d.view.c

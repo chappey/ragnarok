@@ -41,6 +41,7 @@ Page :: struct {
 	parser:   html.Parser,
 	d:        html.Document,
 	c:        css.Sheets,
+	framed:   Framed,
 	l:        layout.Layout,
 	pictures: Picture_Of,
 	values:   html.Value, // what the controls show

@@ -437,6 +437,7 @@ Sheets :: struct {
 	sheet_count:  int,
 	cut:          bool, // there was no room for all of it
 	width, height: f32, // of the window
+	screen:       [2]f32, // by the caller: what the window is on, for `device-width` and its like. {}: it is as large
 	zoom:         f32, // how large a pixel of a sheet is
 	origin:       Origin, // of what is being read
 	layer:        u16, // and its layer, or 0

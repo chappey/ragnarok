@@ -117,8 +117,8 @@ query_one_fits :: proc "contextless" (c: ^Sheets, q: ^Query, from: Id) -> bool {
 			one := &c.containers[r.container]
 			around := Around{one.w, one.h, sizes_of(c, s), true}
 			reader := Reader{c, int(q.condition.at), int(q.condition.at + q.condition.count)}
-			fits, known := condition_fits(&reader, &around, 0)
-			q.seen, q.fits = r.container, fits && known && one.is_known
+			truth, ok := condition_ask(&reader, &around)
+			q.seen, q.fits = r.container, ok && truth == .Yes && one.is_known
 		}
 		return q.fits
 	}
@@ -137,53 +137,6 @@ name_in :: proc "contextless" (c: ^Sheets, names: Span, name: string) -> bool {
 			return true
 		}
 	}
-}
-
-// A condition, up to the end. What is not known stays so with a `not`, but a true `or` beside it is enough.
-// https://www.w3.org/TR/mediaqueries-4/#evaluating
-@(private)
-condition_fits :: proc "contextless" (r: ^Reader, around: ^Around, depth: int) -> (fits, known: bool) {
-	c := r.c
-	inverted, either := false, false
-	for count := 0; depth <= DEPTH_MOST; {
-		t := next_solid(r)
-		one, sure := false, false
-		#partial switch t.kind {
-		case .End: return fits, known
-		case .Ident:
-			word := text_of(c, t.text)
-			switch {
-			case html.same(word, "not"): inverted = true
-			case html.same(word, "and"): either = false
-			case html.same(word, "or"):  either = true
-			case: return false, false
-			}
-			continue
-		case .Function: block_skip(r)
-		case .Open:
-			inside := r.at
-			block_skip(r)
-			part := Reader{c, inside, r.at}
-			ahead := part
-			first := next_solid(&ahead)
-			if first.kind == .Open || first.kind == .Function || first.kind == .Ident && html.same(text_of(c, first.text), "not") {
-				part.end = max(r.at - 1, inside)
-				one, sure = condition_fits(&part, around, depth + 1)
-			} else {
-				one, sure = feature_fits(&part, depth, around)
-			}
-		case: return false, false
-		}
-		one = sure && one != inverted
-		inverted = false
-		switch {
-		case count == 0: fits, known = one, sure
-		case either: fits, known = fits || one, known && sure || fits || one
-		case: fits, known = fits && one, known && sure || known && !fits || sure && !one
-		}
-		count += 1
-	}
-	return false, false
 }
 
 // The place of an element in Sheets.containers, or 0 if there is no room

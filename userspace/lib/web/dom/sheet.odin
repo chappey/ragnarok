@@ -510,25 +510,26 @@ sheet_is_own :: proc "contextless" (h: ^js.Host) -> bool {
 }
 
 @(private)
-sheet_counts :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
+sheet_counts :: proc "contextless" (d: ^Dom, h: ^js.Host, c: ^css.Sheets) -> bool {
 	if slot(h, K_DISABLED)^ == js.TRUE || slot(h, K_KIDS)^ == js.UNDEFINED {
 		return false
 	}
 	if media := js.as_string(slot(h, K_MEDIA)^); slot(h, K_OWNER)^ == js.NULL && media.length > 0 {
 		buffer: [1024]u8
-		return int(media.length) * 3 <= len(buffer) && css.sheet_fits(&d.view.c, js.string_text(media, buffer[:]))
+		return int(media.length) * 3 <= len(buffer) && css.sheet_fits(c, js.string_text(media, buffer[:]))
 	}
 	return true
 }
 
 @(private)
-give :: proc "contextless" (d: ^Dom, h: ^js.Host, number: int) {
-	if !sheet_counts(d, h) {
+give :: proc "contextless" (d: ^Dom, h: ^js.Host, number: int, into: ^css.Sheets = nil) {
+	c := into if into != nil else &d.view.c
+	if !sheet_counts(d, h, c) {
 		return
 	}
 	kids := (^js.Array)(js.as_object(slot(h, K_KIDS)^))
 	for v in kids.items[:kids.count] {
-		css.sheet_add(&d.view.c, rule_text(v), number)
+		css.sheet_add(c, rule_text(v), number)
 	}
 }
 
@@ -659,8 +660,14 @@ media_list :: proc "contextless" (vm: ^VM, text: Value) -> (result: Value, ok: b
 	o := js.vm_new_object(vm)
 	(o != nil) or_return
 	result = js.keep(vm, js.object_value(o))
+	said := js.as_string(text)
+	buffer, into: [1024]u8
+	text := text
+	if int(said.length) * 3 <= len(buffer) {
+		text = js.keep(vm, text_value(vm, css.media_text(&of(vm).view.c, js.string_text(said, buffer[:]), into[:])) or_return)
+	}
 	prop(vm, o, "mediaText", text) or_return
-	return result, prop(vm, o, "length", js.int_value(i32(js.as_string(text).length > 0)))
+	return result, prop(vm, o, "length", js.int_value(i32(said.length > 0)))
 }
 
 @(private)

@@ -112,33 +112,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 		before_keep(c)
 	}
 	first_start := c.starts_count
-	layers_rank(c)
-	c.all_steps, c.has_left, c.animate_left, c.find_left = 0, HAS_ALL_STEPS_MOST, ANIMATE_STEPS_MOST, FIND_STEPS_MOST
-	// What the elements add to the sheets, of which there may be some from the last time
-	if c.is_made {
-		c.used, c.decl_count = c.sheets_used, c.sheets_decls
-	}
-	c.is_made, c.sheets_used, c.sheets_decls = true, c.used, c.decl_count
-	c.scope_count, c.custom_count = 1, 0
-	c.above = {}
-	c.styles[0] = INITIAL()
-	c.styles[0].size *= c.zoom
-	c.style_count = 1
-	c.rares[0], c.rare_count = {}, 1
-	if !c.before.is_there && 2 * c.tint_count > len(c.tints) { // the styles from before have their places in it too
-		for &tint in c.tints {
-			tint = {}
-		}
-		c.tint_count = 0
-	}
-	calcs_clear(c)
-	c.root_font = root_font_first(c)
-	c.transitions_count = 1
-	c.has_letters, c.has_anchored, c.has_places, c.has_insets = false, false, false, false
-	c.scopes[0] = {}
-	for &q in c.queries[:c.query_count] {
-		q.seen = 0
-	}
+	tables_begin(c)
 	for id := html.ROOT; id != 0; {
 		n := &d.nodes[id]
 		hidden := false
@@ -171,6 +145,38 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	marks_clear(c)
 	c.is_styled, c.before = true, {}
 	starts_settle(c, first_start)
+}
+
+// Empties the tables of all that elements have, so that their styles can be made.
+@(private)
+tables_begin :: proc "contextless" (c: ^Sheets) {
+	layers_rank(c)
+	c.all_steps, c.has_left, c.animate_left, c.find_left = 0, HAS_ALL_STEPS_MOST, ANIMATE_STEPS_MOST, FIND_STEPS_MOST
+	// What the elements add to the sheets, of which there may be some from the last time
+	if c.is_made {
+		c.used, c.decl_count = c.sheets_used, c.sheets_decls
+	}
+	c.is_made, c.sheets_used, c.sheets_decls = true, c.used, c.decl_count
+	c.scope_count, c.custom_count = 1, 0
+	c.above = {}
+	c.styles[0] = INITIAL()
+	c.styles[0].size *= c.zoom
+	c.style_count = 1
+	c.rares[0], c.rare_count = {}, 1
+	if !c.before.is_there && 2 * c.tint_count > len(c.tints) { // the styles from before have their places in it too
+		for &tint in c.tints {
+			tint = {}
+		}
+		c.tint_count = 0
+	}
+	calcs_clear(c)
+	c.root_font = root_font_first(c)
+	c.transitions_count = 1
+	c.has_letters, c.has_anchored, c.has_places, c.has_insets = false, false, false, false
+	c.scopes[0] = {}
+	for &q in c.queries[:c.query_count] {
+		q.seen = 0
+	}
 }
 
 // What comes next when all in this one is done

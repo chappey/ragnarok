@@ -394,8 +394,12 @@ navigator_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 window_match_media :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
 	s := arg_string(vm, args, 0) or_return
-	js.keep(vm, js.string_value(s))
-	h := record_new(of(vm), .Media_Query_List, .Media, &RECORD_CLASS, js.string_value(s), js.FALSE) or_return // and what was told last
+	said := js.keep(vm, js.string_value(s))
+	buffer, into: [1024]u8
+	if int(s.length) * 3 <= len(buffer) {
+		said = js.keep(vm, text_value(vm, css.media_text(&of(vm).view.c, js.string_text(s, buffer[:]), into[:])) or_return)
+	}
+	h := record_new(of(vm), .Media_Query_List, .Media, &RECORD_CLASS, said, js.FALSE) or_return // and what was told last
 	result = js.keep(vm, js.object_value(h))
 	slot(h, 1)^ = media_fits(of(vm), h) or_return
 	return result, true

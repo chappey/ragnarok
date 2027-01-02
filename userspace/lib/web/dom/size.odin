@@ -430,8 +430,7 @@ window_get_computed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 computed_text :: proc "contextless" (d: ^Dom, h: ^js.Host, name: string, into: []u8) -> (text: string, known: bool) {
 	id, _ := node_in(d, slot(h, 0)^)
 	look_now(d)
-	c := &d.view.c
-	s := page.style_of(d.view, id)
+	c, s := style_seen(d, id)
 	if s == nil {
 		return "", css.is_property(name)
 	}

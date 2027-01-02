@@ -332,6 +332,7 @@ Dom :: struct {
 	sheet_list: Value, // the sheets of elements that scripts have asked for, or UNDEFINED. See sheet.odin
 	adopted:   Value, // `document.adoptedStyleSheets`, or UNDEFINED
 	sheet_serial: i32,
+	framed: Framed_For, // see frame_style.odin
 	sheet_links: [SHEET_LINKS_MOST]Sheet_Link, // those whose sheet is a module. See sheet_link.odin
 	sheet_link_count: int, // places that were used
 	sheet_link_at: Id, // up to where their sheets were given, or 0 for all of them,
@@ -453,7 +454,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	intrinsics.mem_zero(&d.fresh, size_of(d.fresh))
 	intrinsics.mem_zero(&d.kin, size_of(d.kin))
 	intrinsics.mem_zero(&d.timers, size_of(d.timers))
-	d.sheet_serial = 0
+	d.sheet_serial, d.framed = 0, {}
 	sheet_links_open(d)
 	d.style_module_count = 0
 	shadows_open(d)
