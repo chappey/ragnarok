@@ -31,7 +31,7 @@ cuts_find :: proc "contextless" (l: ^Layout) {
 		return
 	}
 	for &b in l.boxes[1:max(l.box_count, 1)] {
-		if b.kind != .Lines || b.hidden {
+		if b.kind != .Lines || b.hidden || b.axes.down { // our choice: where lines run down, those at their texts are as long as these
 			continue
 		}
 		frags := l.frags[b.frag_first:][:b.frag_count]

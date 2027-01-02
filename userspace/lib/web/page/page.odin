@@ -364,9 +364,10 @@ link_of :: proc "contextless" (p: ^Page, node: Id) -> Id {
 	return 0
 }
 
-// The byte of a text that is at `x`
-byte_at :: proc "contextless" (p: ^Page, out: int, x: f32) -> int {
-	o := &p.outs[out]
+// The byte of a text that is at a place
+byte_at :: proc "contextless" (p: ^Page, out: int, at: [2]f32) -> int {
+	line := layout.in_line(&p.outs[out])
+	o, x := &line, layout.at_line(p.outs[out].run, at).x
 	s := &p.styles[o.style]
 	want := int((x - o.x if !o.turned else o.x + o.w - x) * 64)
 	pen := 0
@@ -406,7 +407,11 @@ text_place :: proc "contextless" (p: ^Page, id: Id, from, to: int, out: ^int) ->
 		if a < b || from == to && from >= first && from <= first + len(o.text) {
 			s := &p.styles[o.style]
 			before, wide := f32(part_wide(&p.type, s, o, 0, a)) / 64, f32(part_wide(&p.type, s, o, a, b)) / 64
-			r.x, r.w = r.x + (r.w - before - wide if o.turned else before), wide
+			if o.run == .Across {
+				r.x, r.w = r.x + (r.w - before - wide if o.turned else before), wide
+			} else {
+				r.y, r.h = r.y + (r.h - before - wide if o.turned != (o.run == .Up) else before), wide
+			}
 			return r, true
 		}
 		out^ -= 1
@@ -424,13 +429,14 @@ text_near :: proc "contextless" (p: ^Page, x, y: f32) -> (out, byte: int, ok: bo
 		r := rect_of(p, &o)
 		dx := max(r.x - x, x - r.x - r.w, 0)
 		dy := max(r.y - y, y - r.y - r.h, 0)
-		if away := dx + dy * 20; away < best {
+		if away := dx + dy * 20 if o.run == .Across else dx * 20 + dy; away < best {
 			best, out, ok = away, i, true
 		}
 	}
 	if ok {
 		o := &p.outs[out]
-		byte = byte_at(p, out, x - rect_of(p, o).x + o.x)
+		r := rect_of(p, o)
+		byte = byte_at(p, out, {x - r.x + o.x, y - r.y + o.y})
 	}
 	return
 }

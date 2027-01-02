@@ -134,6 +134,13 @@ Item_Kind :: enum u8 {
 	Chance, // <wbr>
 }
 
+// Which way a text runs on the page
+Run :: enum u8 {
+	Across,
+	Down, // a quarter to the right: its letters have their upper side at the right
+	Up, // a quarter to the left
+}
+
 Item :: struct {
 	kind:  Item_Kind,
 	again: bool, // Open: it began before the block that stands in front of these lines
@@ -141,6 +148,7 @@ Item :: struct {
 	gap:   u8, // the lowest level of the signs between it and what is before, or 255 if there are none
 	node:  Id,
 	style: u32,
+	twin:  u32, // Open, Close: the style that says how large its edges are in a line that runs down, or 0. See aside.odin
 	box:   u32,
 	next:  u32,
 	above: u32, // the Open around it
@@ -153,10 +161,11 @@ Item :: struct {
 	spans: bool, // and that is for all bases beside `base`
 }
 
-// A part of a line, from the corner of its Lines
+// A part of a line, from the corner of its Lines. If that runs down, all of it is as if it ran across until it is turned back: see frags_leave.
 Frag :: struct {
 	kind:  Out_Kind,
-	ends:  bit_set[End; u8],
+	run:   Run,
+	ends:  bit_set[End; u16],
 	apart: u8, // 0, or which one of Line.apart its baseline is from, or ALONE
 	level, gap: u8, // as those of its item
 	parts: u32, // Back: while a line is put in order, how many parts of the box are still to come, or while it is justified, how many spaces are in it
@@ -185,6 +194,7 @@ End :: enum u8 { // of the box of an inline element: which ends are in this line
 	Bare, // Back: the borders are not to be seen here, as in a row or a table whose cells draw them
 	Shared, // Back: a half of each border is outside of the box
 	Part, // Back: only what a cell shows of the background of a larger box, see `gap_x`
+	Goes_Above, Goes_Below, // Back, in a line that runs down: its box goes on there in another line
 }
 
 Out_Kind :: enum u8 {
@@ -202,7 +212,8 @@ Out_Kind :: enum u8 {
 // Something to draw, on the page
 Out :: struct {
 	kind:     Out_Kind,
-	ends:     bit_set[End; u8],
+	run:      Run, // Text: what is said of its left and right here is where its line begins and ends then, see in_line
+	ends:     bit_set[End; u16],
 	frame:    u16,
 	inner:    u16, // Bars: the frame that they are for
 	turned:   bool, // Text: it runs from right to left. Rule: it lies between rows
@@ -212,7 +223,7 @@ Out :: struct {
 	style:    u32,
 	node:     Id,
 	x, y, w, h: f32,
-	baseline: f32, // from y. Part: the y of the larger box
+	baseline: f32, // from y, or from the side where the letters have their upper one. Part: the y of the larger box
 	gap_x, gap_w: f32, // Back: where a legend breaks its upper border. Part: the larger box. Text: see `cut`
 	gap_h:    f32,
 	plain:    [2]f32, // Text: how much of it, at the left and at the right, is spaces at an end of the line, which no line is drawn at
@@ -627,6 +638,36 @@ box_new :: proc "contextless" (l: ^Layout, parent, style_: u32, kind: Kind, node
 		box_append(l, parent, number)
 	}
 	return number
+}
+
+// Which of the boxes in a box comes next. Those in a Lines only have an item there, and are not among its children.
+@(private)
+Inner :: struct {
+	at:    u32, // a box, or in a Lines an item
+	begun: bool,
+}
+
+@(private)
+inner_next :: proc "contextless" (l: ^Layout, box: u32, it: ^Inner) -> (inner: u32, ok: bool) {
+	b := &l.boxes[box]
+	if b.kind != .Lines {
+		it.at = l.boxes[it.at].next if it.begun else b.first
+		it.begun = true
+		return it.at, it.at != 0
+	}
+	for {
+		it.at = l.items[it.at].next if it.begun else b.item
+		it.begun = true
+		if it.at == 0 {
+			return
+		}
+		#partial switch item := &l.items[it.at]; item.kind {
+		case .Atom, .Float, .Out:
+			if item.box != 0 {
+				return item.box, true
+			}
+		}
+	}
 }
 
 @(private)

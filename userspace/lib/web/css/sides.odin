@@ -7,8 +7,8 @@ import "lib:web/html"
 Properties that speak of the start and the end of a line instead of the left and the right. https://www.w3.org/TR/css-logical-1/#box
 
 A sheet is read before anybody knows which way an element runs. So what such a property sets is kept under the name that it has in
-a page from left to right, with Decl.flows, and until all winners are known it is beside them: see flows_settle. Text is never
-vertical here, and a page that asks for that is laid out as if it ran across, so the start of a block is always its top.
+a page from left to right, with Decl.flows, and until all winners are known it is beside them: see flows_settle. That is
+only done for the direction: where lines run down, such a property still speaks of the sides that it would if they ran across.
 Which way an element says that it runs is in its Flow_Axes, and lib:web/layout/axes.odin decides which boxes are laid out like that.
 */
 
@@ -43,6 +43,16 @@ flow_sides :: proc "contextless" (s: ^Style) -> [Side]Side {
 	return sides
 }
 
+// The same for what stands in its lines: .Top is where the letters have their upper side. In vertical-lr that is where the next line is,
+// and not where the first block is. https://www.w3.org/TR/css-writing-modes-4/#line-mappings
+line_sides :: proc "contextless" (s: ^Style) -> [Side]Side {
+	sides := flow_sides(s)
+	if s.word[.Writing_Mode] == .Vertical_Lr {
+		sides[.Top], sides[.Bottom] = sides[.Bottom], sides[.Top]
+	}
+	return sides
+}
+
 /*
 Adds a style that says on the axes of a flow whose lines run down what another one says on those of the page: its Width is the
 height. Only what places boxes is turned, and nothing that is only drawn. If there is no room, it is the same style.
@@ -72,10 +82,15 @@ is_upright :: #force_inline proc "contextless" (s: ^Style) -> bool {
 	return s.word[.Writing_Mode] != .Horizontal_Tb && s.word[.Writing_Mode] != .None_Such
 }
 
-// Whether the letters in such lines stand one below the other, and are not turned with the line.
+// Whether letters that are written like that, as those of East Asia, stand one below the other in such lines, and are not turned with them.
 // https://www.w3.org/TR/css-writing-modes-4/#typographic-mode
 has_vertical_type :: #force_inline proc "contextless" (s: ^Style) -> bool {
 	return s.word[.Writing_Mode] == .Vertical_Rl || s.word[.Writing_Mode] == .Vertical_Lr
+}
+
+// Whether letters stand on a line through their middle, and not on one below them. https://www.w3.org/TR/css-writing-modes-4/#text-baselines
+is_centered :: #force_inline proc "contextless" (s: ^Style) -> bool {
+	return has_vertical_type(s) && s.word[.Text_Orientation] != .Sideways
 }
 
 // Whether what is in a box begins at its right. https://www.w3.org/TR/css-writing-modes-3/#direction

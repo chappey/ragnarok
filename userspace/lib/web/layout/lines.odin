@@ -21,7 +21,7 @@ inline_edges :: proc "contextless" (s: ^css.Style, around: f32) -> (left, right,
 // Of an Open or a Close: the edge and the margin that it brings, which are those at the right first if it runs from there
 @(private)
 item_edges :: proc "contextless" (l: ^Layout, item: ^Item, around: f32) -> (edge, margin: f32) {
-	left, right, margin_left, margin_right := inline_edges(&l.c.styles[item.style], around)
+	left, right, margin_left, margin_right := inline_edges(&l.c.styles[item.twin if item.twin != 0 else item.style], around)
 	if from_right(&l.c.styles[item.style]) {
 		left, right, margin_left, margin_right = right, left, margin_right, margin_left
 	}
@@ -362,6 +362,7 @@ Line :: struct {
 	using pens: ^Pens, // those of Layout
 	beside:  Beside,
 	using even: Even,
+	is_centered: bool, // its baseline goes through the middle of letters
 }
 
 // A place in the items of a Lines
@@ -501,14 +502,14 @@ raised :: proc "contextless" (l: ^Layout, line: ^Line, box, above: u32) -> (up: 
 			v := s.length[.Vertical_Shift]
 			up += v.px + f32(v.part) * css.line_of(s) / 10000
 		case .Middle:
-			own := half_leading(l, s)
+			own := half_leading(l, line, s)
 			up += outer.size / 4 - (own.ascent - own.descent) / 2
 		case .Text_Top:
-			ascent, _ := l.metrics(l.user_ptr, outer)
-			up += ascent - half_leading(l, s).ascent
+			ascent, _ := letters_reach(l, line, outer)
+			up += ascent - half_leading(l, line, s).ascent
 		case .Text_Bottom:
-			_, descent := l.metrics(l.user_ptr, outer)
-			up += half_leading(l, s).descent - descent
+			_, descent := letters_reach(l, line, outer)
+			up += half_leading(l, line, s).descent - descent
 		case .Top, .Bottom: return up, apart_of(line, at, s.word[.Vertical_Align] == .Bottom)
 		}
 	}
@@ -604,7 +605,7 @@ open_draw :: proc "contextless" (l: ^Layout, box, number: u32, line: ^Line, arou
 	if l.d.quirks && !seen { // https://quirks.spec.whatwg.org/#the-line-height-calculation-quirk
 		return
 	}
-	ascent, descent := l.metrics(l.user_ptr, s)
+	ascent, descent := letters_reach(l, line, s)
 	up, apart := raised(l, line, box, number)
 	if !l.d.quirks { // it counts without a text as well: https://www.w3.org/TR/CSS22/visudet.html#leading
 		line_grow(line, s, ascent, descent, up, apart)
@@ -612,8 +613,9 @@ open_draw :: proc "contextless" (l: ^Layout, box, number: u32, line: ^Line, arou
 	if !seen {
 		return
 	}
-	top := length(s.length[.Padding_Top], around) + s.length[.Border_Top_Width].px
-	bottom := length(s.length[.Padding_Bottom], around) + s.length[.Border_Bottom_Width].px
+	edges := &l.c.styles[item.twin] if item.twin != 0 else s
+	top := length(edges.length[.Padding_Top], around) + edges.length[.Border_Top_Width].px
+	bottom := length(edges.length[.Padding_Bottom], around) + edges.length[.Border_Bottom_Width].px
 	item.frag = frag_add(l, {
 		kind = .Back, node = item.node, style = item.style, x = line.x, y = up + ascent + top, w = -1,
 		h = ascent + descent + top + bottom, ends = {.Left} if begins else {}, apart = apart, level = item.level, gap = 255, above = number, part = item.part,
@@ -655,9 +657,9 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	}
 	b.stopped = false
 	b.frag_first = u32(l.frag_count)
-	strut := half_leading(l, own)
+	line := Line{reach = REACH_NONE, pens = &l.pens, is_centered = b.axes.down && css.is_centered(own)}
+	strut := half_leading(l, &line, own)
 	least_height := max(strut.ascent + strut.descent, 1)
-	line := Line{reach = REACH_NONE, pens = &l.pens}
 	line.rest = PLACE_END
 	line.next.item = b.item
 	line.balances = own.word[.Text_Wrap_Style] == .Balance && may_balance(l)
@@ -747,9 +749,9 @@ line_open :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, line: ^Line, x,
 lines_run :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, into: ^Line, x, around, top, least_height, indent: f32) {
 	b := &l.boxes[box]
 	own := style(l, box)
-	strut := half_leading(l, own)
 	line := into^
 	defer into^ = line
+	strut := half_leading(l, &line, own)
 	line.ended, line.fails, line.parted, line.stopped, line.rest = 0, false, false, false, PLACE_END
 	number, at, above := line.next.item, line.next.at, line.next_above
 	line_open(l, box, f, &line, x, around, top, least_height, indent, line.next, above)
@@ -870,7 +872,7 @@ lines_run :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, into: ^Line, x,
 			if noting {
 				wrap.wraps, wrap.breaks, wrap.all = false, false, false
 			}
-			ascent, descent := l.metrics(l.user_ptr, s)
+			ascent, descent := letters_reach(l, &line, s)
 			up, apart := raised(l, &line, box, item.above)
 			frag := u32(0)
 			depth := depth_of(l, item.above)
@@ -1088,7 +1090,7 @@ lines_run :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, into: ^Line, x,
 		case .Out:
 			k := &l.boxes[item.box]
 			k.x, k.y = line.left + line.x, line.y
-			if l.c.styles[k.style].word[.Display] == .Block && line.filled { // it would have begun a line
+			if l.c.styles[k.style].word[.Display] == .Block && !l.c.styles[k.style].was_inline && line.filled { // it would have begun a line
 				k.x, k.y = line.left, line.y + max(line.ascent + line.descent, least_height)
 			}
 			if b.from_right {
@@ -1100,7 +1102,7 @@ lines_run :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, into: ^Line, x,
 				break
 			}
 			line.filled = true
-			ascent, descent := l.metrics(l.user_ptr, s)
+			ascent, descent := letters_reach(l, &line, s)
 			line_grow(&line, s, ascent, descent, 0, 0)
 			ends := finish(l, box, f, &line, &fits, x, around, top, least_height, item.next, 0, above, true)
 			if line.stopped {
@@ -1144,9 +1146,20 @@ lines_run :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, into: ^Line, x,
 }
 
 @(private)
-half_leading :: proc "contextless" (l: ^Layout, s: ^css.Style) -> Reach {
-	ascent, descent := l.metrics(l.user_ptr, s)
+half_leading :: proc "contextless" (l: ^Layout, line: ^Line, s: ^css.Style) -> Reach {
+	ascent, descent := letters_reach(l, line, s)
 	return leading(s, ascent, descent)
+}
+
+// How far letters go up and down from the baseline of a line. https://www.w3.org/TR/css-writing-modes-4/#text-baselines
+@(private)
+letters_reach :: proc "contextless" (l: ^Layout, line: ^Line, s: ^css.Style) -> (ascent, descent: f32) {
+	ascent, descent = l.metrics(l.user_ptr, s)
+	if line.is_centered {
+		ascent = (ascent + descent) / 2
+		descent = ascent
+	}
+	return
 }
 
 // How far a text reaches from its baseline, with the height of its line. https://www.w3.org/TR/CSS22/visudet.html#leading
@@ -1180,7 +1193,7 @@ text_put :: proc "contextless" (l: ^Layout, line: ^Line, own: ^css.Style, frag: 
 	line_grow(line, s, ascent, descent, up, apart)
 	if s.line_factor == css.LINE_NORMAL && css.has_rest(s) && has_others(l, s, item.text[from:to]) { // that fits all fonts in it
 		rest := css.rest_style(s)
-		rest_ascent, rest_descent := l.metrics(l.user_ptr, &rest)
+		rest_ascent, rest_descent := letters_reach(l, line, &rest)
 		line_grow(line, &rest, rest_ascent, rest_descent, up, apart)
 	}
 	marks_grow(l, line, s, item.text[from:to], up + ascent, up - descent, apart)
@@ -1233,10 +1246,10 @@ atom_put :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, number: u32, 
 	s := &l.c.styles[k.style]
 	h := k.h + upright(k.margin)
 	up, apart := raised(l, line, box, item.above)
-	ends: bit_set[End; u8]
+	ends: bit_set[End; u16]
 	// Its bottom is on the baseline, or that of its last line is.
 	below := f32(0)
-	ascent, descent := l.metrics(l.user_ptr, outer)
+	ascent, descent := letters_reach(l, line, outer)
 	if k.kind == .Control && .Layout not_in keeps_of(l, item.box) {
 		own_up, own_down := l.metrics(l.user_ptr, s)
 		if kind := html.control_of(l.d, k.node); kind == .Checkbox || kind == .Radio {
@@ -1290,14 +1303,14 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 	}
 	hangs := hanging(line, forced)
 	is_over := false
-	if holder := l.boxes[l.boxes[box].parent]; own.word[.Text_Overflow] == .Ellipsis && own.word[.Overflow_X] != .Visible && !from_right &&
+	if holder := l.boxes[l.boxes[box].parent]; own.word[.Text_Overflow] == .Ellipsis && own.word[.Overflow_Y if l.boxes[box].axes.down else .Overflow_X] != .Visible && !from_right &&
 	   (holder.kind == .Block || holder.kind == .Cell || holder.kind == .Caption) {
 		is_over = line.x - hangs > line.right - line.left + 0.5
 	}
 	hangs -= line.gone // that is not there any more
 	dots := 0
 	if is_over { // They stand on the line with the font of the block.
-		ascent, descent := l.metrics(l.user_ptr, own)
+		ascent, descent := letters_reach(l, line, own)
 		dots = int(frag_add(l, {kind = .Text, style = l.boxes[box].style, y = ascent, h = ascent + descent, ascent = ascent}))
 	}
 	for at := above; at != 0; at = l.items[at].above { // they go on in the next line
@@ -1314,7 +1327,7 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 	}
 	frags := l.frags[line.first:l.frag_count]
 	if !l.d.quirks || line.reach == REACH_NONE { // https://quirks.spec.whatwg.org/#the-line-height-calculation-quirk
-		strut := half_leading(l, own)
+		strut := half_leading(l, line, own)
 		reach_grow(line, 0, strut.ascent, strut.descent)
 	}
 	// What is higher than the line makes room on the other side of it.

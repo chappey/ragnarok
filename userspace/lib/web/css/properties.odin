@@ -431,6 +431,7 @@ KNOWN := [?]Known {
 	{"text-emphasis-style", Property(P_OTHERS + int(Others.Emphasis_Style)), .None},
 	{"text-indent", Property(Lengths.Text_Indent), .None},
 	{"text-justify", Property(P_WORDS + int(Words.Text_Justify)), .None},
+	{"text-orientation", Property(P_WORDS + int(Words.Text_Orientation)), .None},
 	{"text-overflow", Property(P_WORDS + int(Words.Text_Overflow)), .None},
 	{"text-shadow", Property(P_OTHERS + int(Others.Text_Shadow)), .None},
 	{"text-transform", Property(P_WORDS + int(Words.Text_Transform)), .None},
@@ -586,6 +587,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Pointer_Events: return w == .Auto || w == .None || w == .All // the others are for drawings
 	case .Scrollbar_Width: return w == .Auto || w == .Thin || w == .None
 	case .Writing_Mode: return w == .Horizontal_Tb || w == .Vertical_Lr || w == .Vertical_Rl || w == .Sideways_Lr || w == .Sideways_Rl
+	case .Text_Orientation: return w == .Mixed || w == .Upright || w == .Sideways
 	case .Direction: return w == .Ltr || w == .Rtl
 	case .Unicode_Bidi:
 		#partial switch w {

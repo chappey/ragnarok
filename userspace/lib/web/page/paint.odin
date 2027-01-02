@@ -2,6 +2,7 @@ package page
 
 import "lib:draw"
 import "lib:dsa"
+import "lib:draw/font"
 import "lib:draw/svg"
 import "lib:strings"
 import "lib:web/css"
@@ -167,46 +168,11 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 		}
 		back_paint(p, into, r, around, s, o.ends, o.frame)
 	case .Text:
-		for mark^ < p.mark_count && p.marks[mark^].out < u32(i) {
-			mark^ += 1
-		}
-		for at := mark^; at < p.mark_count && p.marks[at].out == u32(i); at += 1 {
-			m := p.marks[at]
-			from := f32(part_wide(&p.type, s, o, 0, int(m.from))) / 64
-			wide := f32(part_wide(&p.type, s, o, int(m.from), int(m.to))) / 64
-			from = o.w - from - wide if o.turned else from
-			left := at_pixel(o.x + from, x, area.x)
-			draw.fill(into, {left, r.y, at_pixel(o.x + from + wide, x, area.x) - left, r.h}, m.color)
-		}
-		baseline := at_pixel(o.y + o.baseline, y, area.y)
-		color := s.color[.Color]
-		if o.w > 0 && max(o.plain[0], o.plain[1]) >= o.w { // only spaces at an end of a line: not even a font without them shows something
-			return
-		}
-		lined := r // where the lines at it go
-		lined.x = at_pixel(o.x + o.plain[0], x, area.x)
-		lined.w = max(at_pixel(o.x + o.w - o.plain[1], x, area.x) - lined.x, 0)
-		pen := int((o.x - f32(x)) * 64) + area.x * 64
-		w := Written{o = o, r = lined, pen = pen, baseline = baseline, from = {x, y}, corner = {area.x, area.y}}
-		if s.text_shadow.count > 0 {
-			text_shadows_paint(p, into, &w, s)
-		}
-		// https://www.w3.org/TR/css-text-decor-4/#painting-order
-		lines_paint(p, into, &w, {.Underline, .Overline})
-		if color >> 24 == 0 && p.text_ground.is_on && draw.intersect(r, p.text_ground.rect).w > 0 {
-			text_ground_paint(p, into, r, &w)
+		if o.run == .Across {
+			text_paint(p, into, o, i, mark, {x, y}, {area.x, area.y})
 		} else {
-			from, to := 0, len(o.text)
-			if max(o.plain[0], o.plain[1]) > 0 { // what is not there at an end of a line is not shown as missing either
-				from, to = layout.text_solid(o.text)
-				from = from if o.plain[1 if o.turned else 0] > 0 else 0
-				to = to if o.plain[0 if o.turned else 1] > 0 else len(o.text)
-			}
-			left := o.text[to:] if o.turned else o.text[:from]
-			text_draw(&p.type, into, s, pen + text_wide(&p.type, s, left), baseline, o.text[from:to], color, o.turned)
+			turned_paint(p, into, r, o, i, mark, {x, y}, {area.x, area.y})
 		}
-		marks_paint(p, into, &w)
-		lines_paint(p, into, &w, {.Through})
 	case .Picture: picture_paint(p, into, r, s, o.node)
 	case .Control: control_paint(p, into, r, s, o.node)
 	case .Marker: marker_paint(p, into, r, s, o, {x, y}, {area.x, area.y})
@@ -282,9 +248,122 @@ fill :: proc "contextless" (to: draw.Surface, r: draw.Rect, color: u32) {
 	}
 }
 
+// A text with the lines and marks at it, which runs across on `to`. `scroll` is the place that is seen at `corner`, and `run` which way the
+// text runs on the page.
+@(private = "file")
+text_paint :: proc "contextless" (p: ^Page, into: draw.Surface, o: ^layout.Out, i: int, mark: ^int, scroll, corner: [2]int, run := layout.Run.Across) {
+	s := &p.styles[o.style]
+	r: draw.Rect
+	r.x, r.y = at_pixel(o.x, scroll.x, corner.x), at_pixel(o.y, scroll.y, corner.y)
+	r.w, r.h = at_pixel(o.x + o.w, scroll.x, corner.x) - r.x, at_pixel(o.y + o.h, scroll.y, corner.y) - r.y
+	for mark^ < p.mark_count && p.marks[mark^].out < u32(i) {
+		mark^ += 1
+	}
+	for at := mark^; at < p.mark_count && p.marks[at].out == u32(i); at += 1 {
+		m := p.marks[at]
+		from := f32(part_wide(&p.type, s, o, 0, int(m.from))) / 64
+		wide := f32(part_wide(&p.type, s, o, int(m.from), int(m.to))) / 64
+		from = o.w - from - wide if o.turned else from
+		left := at_pixel(o.x + from, scroll.x, corner.x)
+		draw.fill(into, {left, r.y, at_pixel(o.x + from + wide, scroll.x, corner.x) - left, r.h}, m.color)
+	}
+	baseline := at_pixel(o.y + o.baseline, scroll.y, corner.y)
+	color := s.color[.Color]
+	if o.w > 0 && max(o.plain[0], o.plain[1]) >= o.w { // only spaces at an end of a line: not even a font without them shows something
+		return
+	}
+	lined := r // where the lines at it go
+	lined.x = at_pixel(o.x + o.plain[0], scroll.x, corner.x)
+	lined.w = max(at_pixel(o.x + o.w - o.plain[1], scroll.x, corner.x) - lined.x, 0)
+	pen := int((o.x - f32(scroll.x)) * 64) + corner.x * 64
+	w := Written{o = o, r = lined, pen = pen, baseline = baseline, from = scroll, corner = corner, run = run}
+	if s.text_shadow.count > 0 {
+		text_shadows_paint(p, into, &w, s)
+	}
+	// https://www.w3.org/TR/css-text-decor-4/#painting-order
+	lines_paint(p, into, &w, {.Underline, .Overline})
+	if color >> 24 == 0 && p.text_ground.is_on && draw.intersect(r, p.text_ground.rect).w > 0 {
+		text_ground_paint(p, into, r, &w)
+	} else {
+		from, to := 0, len(o.text)
+		if max(o.plain[0], o.plain[1]) > 0 { // what is not there at an end of a line is not shown as missing either
+			from, to = layout.text_solid(o.text)
+			from = from if o.plain[1 if o.turned else 0] > 0 else 0
+			to = to if o.plain[0 if o.turned else 1] > 0 else len(o.text)
+		}
+		left := o.text[to:] if o.turned else o.text[:from]
+		text_draw(&p.type, into, s, pen + text_wide(&p.type, s, left), baseline, o.text[from:to], color, o.turned)
+	}
+	marks_paint(p, into, &w)
+	lines_paint(p, into, &w, {.Through})
+}
+
+/*
+Draws a text whose line runs down or up. What it is drawn on is turned aside so that the line runs across, and back behind it, so that all
+that can be at a text only has to know that way. If there is not enough memory for that, it is done piece by piece.
+Limit: a gradient that only the text shows is not turned.
+*/
+@(private = "file")
+turned_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, o: ^layout.Out, i: int, mark: ^int, scroll, corner: [2]int) {
+	temp := dsa.arena_temp_begin(&p.layers)
+	defer dsa.arena_temp_end(temp)
+	reach := int(text_reach(p, o) + p.styles[o.style].size) + 2 // letters can hang out of their box
+	seen := draw.intersect({r.x - reach, r.y - reach, r.w + 2 * reach, r.h + 2 * reach}, to.clip)
+	if seen.w <= 0 || seen.h <= 0 {
+		return
+	}
+	rows := min((len(p.layers.memory) - p.layers.used - 16) / size_of(u32) / seen.w, seen.h)
+	if rows <= 0 {
+		return
+	}
+	pixels := dsa.arena_reserve(&p.layers, rows * seen.w * size_of(u32), 16)
+	if pixels == nil {
+		return
+	}
+	drawn, ground := font.g_drawn, p.text_ground.rect
+	font.g_drawn = nil // what it says of places would be wrong
+	defer font.g_drawn, p.text_ground.rect = drawn, ground
+	line := layout.in_line(o)
+	for top := seen.y; top < seen.y + seen.h; top += rows {
+		piece := draw.Rect{seen.x, top, seen.w, min(rows, seen.y + seen.h - top)}
+		aside := draw.surface(([^]u32)(raw_data(pixels)), piece.h, piece.h, piece.w)
+		pixels_turn(to, aside, piece, o.run, false)
+		from := scroll + {piece.x, piece.y} - corner // on the page
+		p.text_ground.rect = {ground.y - piece.y, piece.x + piece.w - ground.x - ground.w, ground.h, ground.w}
+		if o.run == .Down {
+			from = {from.y, layout.TURN_FROM - from.x - piece.w}
+		} else {
+			p.text_ground.rect.x, p.text_ground.rect.y = piece.y + piece.h - ground.y - ground.h, ground.x - piece.x
+			from = {layout.TURN_FROM - from.y - piece.h, from.x}
+		}
+		text_paint(p, aside, &line, i, mark, from, {}, o.run)
+		pixels_turn(to, aside, piece, o.run, true)
+	}
+}
+
+// Copies the pixels in `r` to a surface that is turned, or `back` from there.
+@(private = "file")
+pixels_turn :: proc "contextless" (to, aside: draw.Surface, r: draw.Rect, run: layout.Run, back: bool) {
+	for row in 0 ..< r.h {
+		line := to.pixels[(r.y + row) * to.pitch + r.x:][:r.w]
+		at, step := (r.w - 1) * aside.pitch + row, -aside.pitch // the right side is above
+		if run == .Up {
+			at, step = r.h - 1 - row, aside.pitch
+		}
+		for &pixel in line {
+			if back {
+				pixel = aside.pixels[at]
+			} else {
+				aside.pixels[at] = pixel
+			}
+			at += step
+		}
+	}
+}
+
 // The background of a box, and its borders on the inside of `around`
 @(private)
-back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Rect, s: ^css.Style, ends: bit_set[layout.End; u8], frame: u16, is_shaped := false) {
+back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Rect, s: ^css.Style, ends: bit_set[layout.End; u16], frame: u16, is_shaped := false) {
 	if around.w <= 0 || around.h <= 0 {
 		if ends & {.Bare, .Shared} == {} { // the picture of a border can be there without one
 			border_image_paint(p, to, around, {}, s, ends)
@@ -316,6 +395,12 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 	if .Right not_in ends {
 		border[.Right] = 0
 	}
+	if .Goes_Above in ends {
+		border[.Top] = 0
+	}
+	if .Goes_Below in ends {
+		border[.Bottom] = 0
+	}
 	color := s.color[.Background_Color]
 	radii: Radii
 	kept: Corners
@@ -327,6 +412,12 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 		}
 		if .Right not_in ends {
 			radii[1], radii[2] = {}, {}
+		}
+		if .Goes_Above in ends {
+			radii[0], radii[1] = {}, {}
+		}
+		if .Goes_Below in ends {
+			radii[2], radii[3] = {}, {}
 		}
 	}
 	if s.shadowed {

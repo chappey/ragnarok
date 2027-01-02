@@ -179,9 +179,8 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	l.span = f.width if strip != 0 else 0
 	f.width = wide
 	clamped := is_clamped(l, box)
-	if strip == 0 && b.axes.down {
-		aside_lay(l, box, inside)
-		f.y = inside
+	if strip == 0 && b.axes.down && !b.aside {
+		f.y = aside_lay(l, box, inside)
 	} else if clamped {
 		clamped_lay(l, box, &f, inside, height_around)
 	} else {
@@ -789,11 +788,40 @@ holder_of :: proc "contextless" (l: ^Layout, box: u32) -> (holder, item: u32) {
 	return 0, 0
 }
 
+// As inline_area, where lines run down
+@(private = "file")
+inline_area_down :: proc "contextless" (l: ^Layout, holder: u32, node: Id, style_: u32) -> (area: Rect, ok: bool) {
+	first, last: Rect
+	for child := l.boxes[holder].first; child != 0; child = l.boxes[child].next {
+		b := &l.boxes[child]
+		if b.kind != .Lines {
+			continue
+		}
+		for &frag in l.frags[b.frag_first:][:b.frag_count] {
+			if frag.kind == .Back && frag.node == node && frag.style == style_ {
+				last = {b.x + frag.x, b.y + frag.y, frag.w, frag.h}
+				first = last if !ok else first
+				ok = true
+			}
+		}
+	}
+	s, back := &l.c.styles[style_], css.flow_axes(style(l, holder)).back
+	left, right := (last if back.x else first).x, (first.x + first.w) if back.x else (last.x + last.w)
+	top, bottom := (last if back.y else first).y, (first.y + first.h) if back.y else (last.y + last.h)
+	area.x, area.y = left + s.length[.Border_Left_Width].px, top + s.length[.Border_Top_Width].px
+	area.w = max(right - s.length[.Border_Right_Width].px - area.x, 0)
+	area.h = max(bottom - s.length[.Border_Bottom_Width].px - area.y, 0)
+	return
+}
+
 // The padding boxes of an inline element, from the first to the last. https://www.w3.org/TR/css-position-3/#def-cb
 @(private)
 inline_area :: proc "contextless" (l: ^Layout, holder, item: u32) -> (area: Rect, ok: bool) {
 	node, style_ := l.items[item].node, l.items[item].style
 	s := &l.c.styles[style_]
+	if l.boxes[holder].axes.down {
+		return inline_area_down(l, holder, node, style_)
+	}
 	turned := from_right(style(l, holder)) // then the first of them says where the right edge is, and the last one where the left one is
 	right, bottom: f32
 	for child := l.boxes[holder].first; child != 0; child = l.boxes[child].next {

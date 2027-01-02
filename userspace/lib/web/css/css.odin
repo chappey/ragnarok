@@ -105,7 +105,8 @@ Words :: enum u8 {
 	Box_Orient, // of a -webkit-box, vertical or horizontal
 	Pointer_Events, // none if it lets the pointer through
 	Scrollbar_Width,
-	Writing_Mode, // see Flow_Axes: text is never vertical here
+	Writing_Mode, // see Flow_Axes
+	Text_Orientation, // which letters are turned with a line that runs down: see lib:web/layout/axes.odin
 	Direction, Unicode_Bidi, // see lib:web/layout/order.odin
 	Break_Before, Break_After, Break_Inside, Box_Decoration_Break, Column_Fill, Column_Span, Column_Wrap, Margin_Trim, // see lib:web/layout/columns.odin
 	Column_Rule_Break, Row_Rule_Break, Column_Rule_Seen, Row_Rule_Seen, Rule_Overlap, // see lib:web/layout/gaps.odin
@@ -121,7 +122,7 @@ Words :: enum u8 {
 WORDS_INHERITED :: bit_set[Words; u128] {
 	.Interpolate_Size, .Font_Caps, .Font_Position, .Ruby_Position, .Ruby_Align, .Ruby_Overhang, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Justify, .Text_Transform, .White_Space, .Text_Wrap_Mode, .Text_Wrap_Style, .Overflow_Wrap, .Word_Break, .Line_Break, .Text_Autospace, .Hanging_Punctuation, .List_Style_Type,
-	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
+	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Text_Orientation, .Direction,
 }
 
 Colors :: enum u8 {
@@ -280,6 +281,7 @@ Style :: struct {
 	grow, shrink, opacity: f32,
 	order, z:    i16,
 	z_auto:      bool,
+	was_inline: bool, // it would be in a line if it was not positioned, did not float and was in no flex container or grid
 	quotes:      u8, // its place in Sheets.quotes, or 0
 	max_lines:   u8, // for `clamps`: the lines that it shows, or 0 if only its height says so
 	max_auto:    bool, // both do

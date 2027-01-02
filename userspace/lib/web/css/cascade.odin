@@ -84,6 +84,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Box_Orient: return .Horizontal
 	case .Pointer_Events, .Scrollbar_Width: return .Auto
 	case .Writing_Mode: return .Horizontal_Tb
+	case .Text_Orientation: return .Mixed
 	case .Direction: return .Ltr
 	case .Unicode_Bidi: return .Normal
 	case .Break_Before, .Break_After, .Break_Inside: return .Auto
@@ -782,6 +783,9 @@ lines_take :: proc "contextless" (c: ^Sheets, s: ^Style, above: u32) {
 
 @(private)
 blockify :: proc "contextless" (s: ^Style) {
+	#partial switch s.word[.Display] {
+	case .Inline, .Inline_Block, .Inline_Flex, .Inline_Grid, .Inline_Grid_Lanes, .Inline_Table: s.was_inline = true
+	}
 	#partial switch s.word[.Display] {
 	case .Inline, .Inline_Block, .Table_Cell, .Table_Row, .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group,
 	     .Table_Caption, .Table_Column, .Table_Column_Group: s.word[.Display] = .Block

@@ -415,6 +415,9 @@ lines_open :: proc "contextless" (l: ^Layout, b: ^Builder) {
 	box := b.box
 	if have := l.boxes[box].kind; have == .Table || have == .Group || have == .Row {
 		box = cell_place(l, b)
+	} else if have == .Grid && css.is_upright(style(l, box)) && contains(l, &l.boxes[box]) == .Both { // only a block can be laid out with lines that run down
+		made := box_new(l, box, anonymous(l, box, .Block), .Block, 0)
+		box = made if made != 0 else box
 	}
 	b.lines = box_new(l, box, l.boxes[box].style, .Lines, 0)
 	b.last = 0

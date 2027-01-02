@@ -620,7 +620,7 @@ is_whole :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 		return false
 	}
 	s := style(l, box)
-	return b.kind == .Picture || b.kind == .Control || scrolls(s.word[.Overflow_Y]) || contains(l, b) == .Both
+	return b.kind == .Picture || b.kind == .Control || b.kind == .Block && b.axes.down || scrolls(s.word[.Overflow_Y]) || contains(l, b) == .Both
 }
 
 // Whether how high a box is follows from what is in it, so that it gets higher if that is cut. An item in a column of a flex container

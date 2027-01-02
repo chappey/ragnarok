@@ -307,6 +307,30 @@ is_layered :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	return around == .Flex || around == .Grid
 }
 
+// Where the axis that runs backwards begins if the page is turned: far enough away that what is on the page is not below 0
+TURN_FROM :: 65536
+
+// What is drawn, and a place of the page, as if that was turned so that the line of the text runs across
+in_line :: proc "contextless" (o: ^Out) -> (line: Out) {
+	line = o^
+	line.run = .Across
+	switch o.run {
+	case .Across:
+	case .Down: line.x, line.y, line.w, line.h = o.y, TURN_FROM - o.x - o.w, o.h, o.w
+	case .Up:   line.x, line.y, line.w, line.h = TURN_FROM - o.y - o.h, o.x, o.h, o.w
+	}
+	return
+}
+
+at_line :: proc "contextless" (run: Run, at: [2]f32) -> [2]f32 {
+	switch run {
+	case .Across:
+	case .Down: return {at.y, TURN_FROM - at.x}
+	case .Up:   return {TURN_FROM - at.y, at.x}
+	}
+	return at
+}
+
 @(private)
 out_add :: proc "contextless" (l: ^Layout, out: Out, hangs := f32(0)) {
 	if l.out_count == len(l.outs) {
@@ -315,8 +339,9 @@ out_add :: proc "contextless" (l: ^Layout, out: Out, hangs := f32(0)) {
 	}
 	l.outs[l.out_count] = out
 	l.out_count += 1
-	if out.w > hangs && out.kind != .Outline { // nobody has to scroll to spaces at the end of a line, or to what takes no room
-		extent_note(l, out.frame, {out.x, out.y, out.w - hangs, out.h})
+	long := out.w if out.run == .Across else out.h
+	if long > hangs && out.kind != .Outline { // nobody has to scroll to spaces at the end of a line, or to what takes no room
+		extent_note(l, out.frame, {out.x, out.y, out.w - hangs, out.h} if out.run == .Across else {out.x, out.y, out.w, out.h - hangs})
 	}
 	if out.w <= 0 || out.h <= 0 {
 		return
@@ -774,7 +799,7 @@ frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place
 	}
 	if s := &l.c.styles[frag.style]; s.word[.Visibility] == .Visible && s.opacity >= 0.05 {
 		out_add(l, {
-			kind = frag.kind, ends = frag.ends, frame = frame, style = frag.style, node = frag.node,
+			kind = frag.kind, run = frag.run, ends = frag.ends, frame = frame, style = frag.style, node = frag.node,
 			x = place.x + frag.x + dx, y = place.y + frag.y + dy, w = frag.w, h = frag.h, baseline = frag.ascent, text = frag.text,
 			turned = frag.kind == .Text && frag.level & 1 == 1, plain = frag.plain, apart_up = frag.apart_up, cut = frag.cut, marked = frag.marked,
 			gap_x = place.x + dx if frag.cut != 0 else 0,

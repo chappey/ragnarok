@@ -22,7 +22,7 @@ Tiles :: struct {
 // Draws the picture of a border, for a box at `r` whose border is that wide. False if there is none, or not yet: then the
 // border looks as its style says.
 @(private)
-border_image_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, border: [css.Side]int, s: ^css.Style, ends: bit_set[layout.End; u8]) -> bool {
+border_image_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, border: [css.Side]int, s: ^css.Style, ends: bit_set[layout.End; u16]) -> bool {
 	b, has := css.border_image_of(&p.c, s)
 	if !has {
 		return false
@@ -30,7 +30,7 @@ border_image_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Re
 	border := [4]f32{f32(border[.Top]), f32(border[.Right]), f32(border[.Bottom]), f32(border[.Left])}
 	is_cut: [4]bool // it goes on in another line there
 	if s.word[.Box_Decoration_Break] != .Clone { // else each part looks like a box
-		is_cut[1], is_cut[3] = .Right not_in ends, .Left not_in ends
+		is_cut = {.Goes_Above in ends, .Right not_in ends, .Goes_Below in ends, .Left not_in ends}
 	}
 	out: [4]int
 	for one, i in b.outset {

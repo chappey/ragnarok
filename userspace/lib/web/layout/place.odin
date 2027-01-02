@@ -161,6 +161,12 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 			}
 			continue
 		}
+		if b.axes.down {
+			if r, frame, ok = part_down(l, p); ok {
+				return
+			}
+			continue
+		}
 		base, from, to, line: f32
 		dx, dy: f32
 		own: f32 // the baseline of its own text: what is in an element inside of it can be higher or lower
@@ -208,6 +214,45 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 		}
 	}
 	p.over = true
+	return
+}
+
+// The next part of an element in lines that run down: its box in one of them, or what its texts take there if it is not drawn
+@(private = "file")
+part_down :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16, ok: bool) {
+	b := &l.boxes[p.box]
+	dx, dy: f32
+	is_box := false
+	for ; p.frag < b.frag_count; p.frag += 1 {
+		f := &l.frags[b.frag_first + p.frag]
+		p.steps += 1
+		if f.kind == .Back && f.node == p.id && f.style == p.style {
+			if !ok {
+				r, ok, is_box = {f.x, f.y, f.w, f.h}, true, true
+				dx, dy = moved_by(l, f.above, b.parent)
+				continue
+			}
+			break
+		}
+		if is_box || f.kind != .Text || f.text == "" || !is_of(l, f.above, p) {
+			continue
+		}
+		if !ok {
+			r, ok = {f.x, f.y, f.w, f.h}, true
+			dx, dy = moved_by(l, f.above, b.parent)
+			continue
+		}
+		if f.x >= r.x + r.w || f.x + f.w <= r.x { // that is the next line
+			break
+		}
+		x, y := min(r.x, f.x), min(r.y, f.y)
+		r = {x, y, max(r.x + r.w, f.x + f.w) - x, max(r.y + r.h, f.y + f.h) - y}
+	}
+	if ok {
+		_, frame = box_place(l, p.box)
+		r = rect_place(l, p.box, r, true, r.y)
+		r.x, r.y = r.x + dx, r.y + dy
+	}
 	return
 }
 

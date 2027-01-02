@@ -15,6 +15,7 @@ Written :: struct {
 	pen:          int, // where it begins, in 1/64 of a pixel
 	baseline:     int,
 	from, corner: [2]int, // the place on the page that is seen at `corner` of the surface
+	run:          layout.Run, // which way it runs on the page, which is turned here so that it runs across
 }
 
 @(private)

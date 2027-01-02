@@ -492,6 +492,11 @@ text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, written: ^
 	for i := shadows.count - 1; i >= 0; i -= 1 {
 		one := &shadows.all[i]
 		x, y := int(math.floor(one.x + 0.5)), int(math.floor(one.y + 0.5))
+		switch written.run {
+		case .Across:
+		case .Down: x, y = y, -x
+		case .Up:   x, y = -y, x
+		}
 		over := draw.Rect{r.x + x, r.y + y, r.w, r.h}
 		color := one.color
 		if one.blur < 0.5 {
