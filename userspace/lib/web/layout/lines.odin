@@ -557,7 +557,7 @@ inside_of :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32) {
 // anchored to it needs its place
 @(private)
 is_drawn :: proc "contextless" (l: ^Layout, s: ^css.Style) -> bool {
-	if is_seen(s) || s.word[.Position] != .Static {
+	if is_seen(s) || css.has_border_image(l.c, s) || s.word[.Position] != .Static {
 		return true
 	}
 	r := css.rare_of(l.c, s)

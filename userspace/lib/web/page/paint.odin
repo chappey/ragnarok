@@ -110,8 +110,8 @@ pixels_of :: proc "contextless" (r: layout.Rect, from, corner: [2]int) -> (to: d
 @(private)
 out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x, y: int, area: draw.Rect, o: ^layout.Out, i: int, mark: ^int) {
 	reach := f32(2)
-	if o.kind == .Back && p.styles[o.style].shadowed {
-		reach += css.shadow_reach(&p.c, &p.styles[o.style])
+	if o.kind == .Back {
+		reach += css.back_reach(&p.c, &p.styles[o.style])
 	}
 	s := &p.styles[o.style]
 	if o.kind == .Text || o.kind == .Marker {
@@ -286,6 +286,9 @@ fill :: proc "contextless" (to: draw.Surface, r: draw.Rect, color: u32) {
 @(private)
 back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Rect, s: ^css.Style, ends: bit_set[layout.End; u8], frame: u16, is_shaped := false) {
 	if around.w <= 0 || around.h <= 0 {
+		if ends & {.Bare, .Shared} == {} { // the picture of a border can be there without one
+			border_image_paint(p, to, around, {}, s, ends)
+		}
 		return
 	}
 	if !is_shaped && css.has_border_shape(&p.c, s) {
@@ -365,6 +368,14 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 	if is_shaped { // its border is for whoever asks
 		return
 	}
+	if css.has_border_image(&p.c, s) && ends & {.Bare, .Shared} == {} {
+		if round { // the corners do not cut that picture
+			corners_put(p, to, r, &radii, &kept)
+		}
+		if border_image_paint(p, to, around, border, s, ends) {
+			return
+		}
+	}
 	inks: [css.Side]u32
 	for side in css.Side {
 		inks[side] = border_ink(s, side)
@@ -384,16 +395,26 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 		case .Left:   line = {around.x, around.y + zones[0].y, w, around.h - zones[0].y - zones[3].y}
 		case .Right:  line = {around.x + around.w - w, around.y + zones[1].y, w, around.h - zones[1].y - zones[2].y}
 		}
-		side_paint(to, line, side, w, style, inks[side])
+		less: [2]int // by how much the inner line of two is shorter at its ends, where it meets those of the sides beside it
+		if style == .Double {
+			corners := [css.Side][2]int{.Top = {0, 1}, .Right = {1, 2}, .Bottom = {3, 2}, .Left = {0, 3}}
+			for beside, i in ([2]css.Side{.Top, .Bottom} if side == .Left || side == .Right else [2]css.Side{.Left, .Right}) {
+				other := s.word[css.Words(int(css.Words.Border_Top_Style) + int(beside))]
+				if zones[corners[side][i]] == {} && border[beside] > 0 && other == .Double {
+					less[i] = border[beside] - max(border[beside] / 3, 1)
+				}
+			}
+		}
+		side_paint(to, line, side, w, style, inks[side], less)
 	}
 	if round {
 		corners_put(p, to, r, &radii, &kept)
 	}
 }
 
-// One side of a border or an outline
+// One side of a border or an outline. `less` is what the inner line of a double one leaves out at both ends.
 @(private)
-side_paint :: proc "contextless" (to: draw.Surface, line: draw.Rect, side: css.Side, w: int, style: css.Word, ink: u32) {
+side_paint :: proc "contextless" (to: draw.Surface, line: draw.Rect, side: css.Side, w: int, style: css.Word, ink: u32, less := [2]int{}) {
 	#partial switch style {
 	case .Dotted, .Dashed:
 		step := w * (2 if style == .Dotted else 5)
@@ -411,13 +432,24 @@ side_paint :: proc "contextless" (to: draw.Surface, line: draw.Rect, side: css.S
 		}
 	case .Double:
 		third := max(w / 3, 1)
+		outer, inner := line, line
 		if side == .Top || side == .Bottom {
-			fill(to, {line.x, line.y, line.w, third}, ink)
-			fill(to, {line.x, line.y + w - third, line.w, third}, ink)
+			outer.h, inner.h = third, third
+			inner.x += less[0]
+			inner.w -= less[0] + less[1]
 		} else {
-			fill(to, {line.x, line.y, third, line.h}, ink)
-			fill(to, {line.x + w - third, line.y, third, line.h}, ink)
+			outer.w, inner.w = third, third
+			inner.y += less[0]
+			inner.h -= less[0] + less[1]
 		}
+		#partial switch side {
+		case .Top:    inner.y += w - third
+		case .Left:   inner.x += w - third
+		case .Bottom: outer.y += w - third
+		case .Right:  outer.x += w - third
+		}
+		fill(to, outer, ink)
+		fill(to, inner, ink)
 	case: fill(to, line, ink)
 	}
 }
@@ -649,12 +681,14 @@ picture_draw :: proc "contextless" (to: draw.Surface, r: draw.Rect, from: draw.S
 	}
 }
 
-// The color of a picture drawn in `r` at one of its pixels: the average of those that it stands for
+// The color of a picture drawn in `r` at one of its pixels: the average of those that it stands for, or the one that its middle
+// is in if the picture is drawn larger than it is
 @(private)
 picture_at :: #force_inline proc "contextless" (from: draw.Surface, r: draw.Rect, x, y: int) -> u32 {
-	y0 := (y - r.y) * from.height / r.h
+	down, across := int(from.height < r.h), int(from.width < r.w)
+	y0 := (2 * (y - r.y) + down) * from.height / (2 * r.h)
 	y1 := min(clamp((y - r.y + 1) * from.height / r.h, y0 + 1, y0 + 8), from.height)
-	x0 := (x - r.x) * from.width / r.w
+	x0 := (2 * (x - r.x) + across) * from.width / (2 * r.w)
 	x1 := min(clamp((x - r.x + 1) * from.width / r.w, x0 + 1, x0 + 8), from.width)
 	sum: [4]u32
 	for row in y0 ..< y1 {

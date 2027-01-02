@@ -6,8 +6,8 @@ import "lib:web/html"
 /*
 The picture that a border can be made of. https://www.w3.org/TR/css-backgrounds-3/#border-images
 
-The values stay texts, and an empty one is what the property begins with. Left out: nothing draws that picture yet, so a border
-looks as its style says, as it does where a picture cannot be had.
+The values stay texts until something is drawn, and an empty one is what the property begins with. Where a picture cannot be had
+a border looks as its style says. Left out: a cross-fade(), which counts as such a picture, and what a filter() does.
 */
 
 @(private)
@@ -176,4 +176,93 @@ border_image_join :: proc "contextless" (w: ^Writer, texts: [BORDER_IMAGE_PARTS]
 		part(w, from, texts[4])
 	}
 	write(w, "none" if w.count == from else "")
+}
+
+// One side of a width, a slice or an outset
+Border_Image_Side :: struct {
+	using len: Len,
+	times:     f32, // instead of a length: of the width of the border, or pixels of the picture
+	is_auto:   bool,
+}
+
+// What the painter needs, with the sides in the order of Side
+Border_Image :: struct {
+	using pick:           Pick,
+	slice, width, outset: [4]Border_Image_Side,
+	fills:                bool, // the middle is there as well
+	repeat:               [2]Word, // across and down
+}
+
+has_border_image :: #force_inline proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
+	return s.rare != 0 && rare_of(c, s).border_image[0].count > 0
+}
+
+// Not ok if it names no picture
+border_image_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> (b: Border_Image, ok: bool) {
+	if !has_border_image(c, s) {
+		return
+	}
+	text := rare_of(c, s).border_image[0]
+	r := Reader{c, int(text.at), int(text.at + text.count)}
+	t := next_solid(&r)
+	b.pick = pick_read(&r, &t) or_return
+	b.slice, b.fills = border_image_sides(c, s, .Border_Image_Slice, {len = {part = 10000}})
+	b.width, _ = border_image_sides(c, s, .Border_Image_Width, {times = 1})
+	b.outset, _ = border_image_sides(c, s, .Border_Image_Outset, {})
+	b.repeat = {.Stretch, .Stretch}
+	pieces: [PIECES_MOST]Piece
+	sizes := sizes_of(c, s)
+	text = rare_of(c, s).border_image[int(Others.Border_Image_Repeat) - int(Others.Border_Image_Source)]
+	if n, is_read := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces); is_read {
+		b.repeat = {pieces[0].d.word, pieces[n - 1].d.word}
+	}
+	return b, true
+}
+
+@(private = "file")
+border_image_sides :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, initial: Border_Image_Side) -> (sides: [4]Border_Image_Side, fills: bool) {
+	text := rare_of(c, s).border_image[int(p) - int(Others.Border_Image_Source)]
+	sizes := sizes_of(c, s)
+	pieces: [PIECES_MOST]Piece
+	n, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces)
+	count := 0
+	for &piece in pieces[:n if ok else 0] {
+		one: Border_Image_Side
+		#partial switch piece.d.kind {
+		case .Number: one.times = max(piece.d.number, 0)
+		case .Word:
+			if piece.d.word != .Auto {
+				fills = true
+				continue
+			}
+			one.is_auto = true
+		case: one.len = length_make(c, &piece.d, &sizes)
+		}
+		if count < len(sides) {
+			sides[count] = one
+			count += 1
+		}
+	}
+	if count == 0 {
+		sides[0] = initial
+		count = 1
+	}
+	for i in count ..< len(sides) {
+		sides[i] = sides[max(i - 2, 0)]
+	}
+	return
+}
+
+// How far what is drawn with a box reaches out of it: its shadows, and the picture of its border
+back_reach :: proc "contextless" (c: ^Sheets, s: ^Style) -> (reach: f32) {
+	if s.shadowed {
+		reach = shadow_reach(c, s)
+	}
+	if has_border_image(c, s) {
+		outset, _ := border_image_sides(c, s, .Border_Image_Outset, {})
+		for one, i in outset {
+			reach = max(reach, one.px + one.times * s.length[Lengths(int(Lengths.Border_Top_Width) + i)].px)
+		}
+	}
+	return
 }

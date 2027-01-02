@@ -974,9 +974,10 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			k := &l.boxes[b.first]
 			out.gap_x, out.gap_w = x + k.x, k.w
 		}
+		has_image := css.has_border_image(l.c, s)
 		if is_row && (!has_ground(s) || cells_apart(l, table_of(l, place.box))) {
 			// its borders are for the cells, and so is its background if there is something between them
-		} else if (is_seen(s) || s.shadowed) && b.style != sh.owner || (b.style == sh.owner && border_seen(s)) {
+		} else if (is_seen(s) || has_image) && b.style != sh.owner || (b.style == sh.owner && (border_seen(s) || has_image)) {
 			ground := out
 			ground.ground = l.group.level if !css.is_text_ground(l.c, s) else 0 // that is only seen through the text behind it
 			if cut != own && s.word[.Box_Decoration_Break] == .Clone { // each part looks like a box

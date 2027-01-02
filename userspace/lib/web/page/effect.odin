@@ -683,8 +683,8 @@ run_area :: proc "contextless" (p: ^Page, first, last: int, space: u16, shown: l
 	for &o in p.outs[first:last] {
 		s := &p.seen[o.frame]
 		reach := f32(1)
-		if o.kind == .Back && p.styles[o.style].shadowed {
-			reach += css.shadow_reach(&p.c, &p.styles[o.style])
+		if o.kind == .Back {
+			reach += css.back_reach(&p.c, &p.styles[o.style])
 		} else if o.kind == .Text {
 			reach += text_reach(p, &o)
 		}
