@@ -3,6 +3,7 @@ package page
 import "lib:draw"
 import "lib:dsa"
 import "lib:draw/svg"
+import "lib:strings"
 import "lib:web/css"
 import "lib:web/html"
 import "lib:web/layout"
@@ -494,13 +495,23 @@ mask_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^
 	}
 }
 
+// Not for a data: address, where a # is mostly a color that was not escaped
+@(private = "file")
+has_fragment :: proc "contextless" (address: string) -> bool {
+	return !strings.starts_fold(address, "data:") && strings.find_fold(address, "#") >= 0
+}
+
 // The picture at an address in a style, and its own size
 @(private)
 url_picture :: proc "contextless" (p: ^Page, pick: ^css.Pick, size := [2]int{}) -> (from: Picture, own: [2]f32, ok: bool) {
 	if p.pictures == nil || pick.url.count == 0 || pick.density == 0 {
 		return
 	}
-	from = p.pictures(p.user_ptr, {url = css.text_of(&p.c, pick.url), sheet = css.sheet_of(&p.c, pick.url), size = size}) or_return
+	address := css.text_of(&p.c, pick.url)
+	from = p.pictures(p.user_ptr, {url = address, sheet = css.sheet_of(&p.c, pick.url), size = size}) or_return
+	if from.loose.ratio == 0 && has_fragment(address) {
+		from.loose = {} // it can name a <view> with a shape of its own, which is not read, so the usual size has to do
+	}
 	own = [2]f32{f32(from.whole.x), f32(from.whole.y)} * p.c.zoom
 	if from.pixels != nil { // a drawing is as sharp in any size
 		own /= pick.density
