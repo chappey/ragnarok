@@ -91,10 +91,22 @@ Breaker :: struct {
 	l:            ^Layout,
 	strip:        u32,
 	above, below: f32, // what boxes around repeat in each slice of their borders and paddings: box-decoration-break
+	ends:         [CLONES_MOST]Clone_End, // those of them that say how high they are
+	end_count:    int,
 	goes_out:     bool, // something in the box that is cut now goes out of its column
 	ended:        f32, // where all so far ends in the strip, without the margin below it
 	is_led:       bool, // the next box begins with a spanner, so it stays where it is
 	is_glued:     bool, // and there can be no cut before it, as only the padding of the box around is there
+}
+
+@(private)
+CLONES_MOST :: 8 // our choice: boxes in each other that repeat their edges and have a height
+
+// Where a box ends that repeats its edges: what goes out of it has more room from there on
+@(private)
+Clone_End :: struct {
+	above, below: f32,
+	until:        f32, // in the strip
 }
 
 // Where floats end, in the strip, without the cuts and with them
@@ -337,16 +349,37 @@ slice_at :: proc "contextless" (l: ^Layout, number: u32, y: f32) -> u32 {
 	return at
 }
 
+// What is repeated at the upper edge of a slice
+@(private)
+above_of :: #force_inline proc "contextless" (k: ^Breaker, slice: u32) -> (above: f32) {
+	above = k.above
+	for &one in k.ends[:k.end_count] {
+		above -= one.above if k.l.slices[slice].from >= one.until - NEAR else 0
+	}
+	return
+}
+
+// And at its lower one
+@(private)
+below_of :: #force_inline proc "contextless" (k: ^Breaker, slice: u32) -> (below: f32) {
+	below = k.below
+	s := &k.l.slices[slice]
+	for &one in k.ends[:k.end_count] {
+		below -= one.below if min(s.to, s.from + s.high) >= one.until - NEAR else 0
+	}
+	return
+}
+
 @(private)
 end_of :: #force_inline proc "contextless" (k: ^Breaker, slice: u32) -> f32 {
 	s := &k.l.slices[slice]
-	return max(min(s.to, s.from + s.high) - k.below, s.from + 1)
+	return max(min(s.to, s.from + s.high) - below_of(k, slice), s.from + 1)
 }
 
 // Whether something from `y` on, where a slice begins, has no room in any
 @(private)
 is_over :: #force_inline proc "contextless" (k: ^Breaker, slice: u32, h: f32) -> bool {
-	return h > end_of(k, slice) - k.l.slices[slice].from - k.above + NEAR
+	return h > end_of(k, slice) - k.l.slices[slice].from - above_of(k, slice) + NEAR
 }
 
 // Whether something has room in a later slice, but in none of these: the column around it that is used up has less of it here than
@@ -375,23 +408,23 @@ slice_stretch :: proc "contextless" (k: ^Breaker, slice: u32, end: f32) -> f32 {
 	s := &k.l.slices[slice]
 	k.goes_out = true
 	if s.next == 0 {
-		s.to = max(s.to, end + k.below)
+		s.to = max(s.to, end + below_of(k, slice))
 	}
-	return max(s.to - k.below, end_of(k, slice))
+	return max(s.to - below_of(k, slice), end_of(k, slice))
 }
 
 // Where what goes on in the next slice begins there
 @(private)
 next_start :: proc "contextless" (k: ^Breaker, slice: u32) -> f32 {
 	next := slice_next(k.l, k.strip, slice)
-	return k.l.slices[next].from + k.above if next != 0 else k.l.slices[slice].to
+	return k.l.slices[next].from + above_of(k, next) if next != 0 else k.l.slices[slice].to
 }
 
 // The same for what has to begin there. A slice that can get as high as it likes ends with what is in it, which goes to `end`.
 @(private)
 forced_start :: proc "contextless" (k: ^Breaker, slice: u32, end: f32) -> f32 {
 	if s := &k.l.slices[slice]; s.next == 0 && s.spanner == 0 && s.high >= ENDLESS / 2 {
-		s.to = clamp(end + k.below, s.from + 1, s.to)
+		s.to = clamp(end + below_of(k, slice), s.from + 1, s.to)
 	}
 	return next_start(k, slice)
 }
@@ -408,8 +441,8 @@ slice_for :: proc "contextless" (k: ^Breaker, y: ^f32) -> u32 {
 		y^ = next_start(k, at)
 		at = slice_at(k.l, k.strip, y^)
 	}
-	if k.above > 0 {
-		y^ = max(y^, k.l.slices[at].from + k.above)
+	if above := above_of(k, at); above > 0 {
+		y^ = max(y^, k.l.slices[at].from + above)
 	}
 	return at
 }
@@ -453,8 +486,9 @@ break_note :: proc "contextless" (k: ^Breaker, slice: u32, by: f32) {
 }
 
 // Where something ends that begins at `y` and can be cut everywhere. What is around something that goes out of its column does that too.
+// `repeated`: what each cut takes of the height.
 @(private)
-loose_end :: proc "contextless" (k: ^Breaker, y, h: f32, goes_out: bool) -> f32 {
+loose_end :: proc "contextless" (k: ^Breaker, y, h: f32, goes_out: bool, repeated := f32(0)) -> f32 {
 	y, h := y, h
 	at := slice_at(k.l, k.strip, y)
 	for h > end_of(k, at) - y + NEAR {
@@ -465,10 +499,10 @@ loose_end :: proc "contextless" (k: ^Breaker, y, h: f32, goes_out: bool) -> f32 
 				return y + h
 			}
 		}
-		h -= max(end - y, 0)
+		h = max(h - max(end - y, 0) - repeated, 0)
 		y = next_start(k, at)
 		next := slice_at(k.l, k.strip, y)
-		if next == at || k.l.slices[next].high <= k.above + k.below + NEAR { // no room for more than what is repeated
+		if next == at || k.l.slices[next].high <= above_of(k, next) + below_of(k, next) + NEAR { // no room for more than what is repeated
 			break
 		}
 		at = next
@@ -697,6 +731,21 @@ is_moved_down :: proc "contextless" (l: ^Layout, box: u32, upper, from: f32) -> 
 	return true
 }
 
+// The float that a box begins with if the first thing below that is cleared and stands there for it, or 0.
+// https://www.w3.org/TR/css-break-3/#possible-breaks
+@(private)
+cleared_float :: proc "contextless" (l: ^Layout, box: u32) -> u32 {
+	first := l.boxes[box].first
+	if first == 0 || !l.boxes[first].floats || l.boxes[first].out {
+		return 0
+	}
+	child, f := flow_next(l, first), &l.boxes[first]
+	if child == 0 || l.boxes[child].kind == .Lines || style(l, child).word[.Clear] == .None {
+		return 0
+	}
+	return first if old_h(f) > NEAR && old_y(&l.boxes[child]) >= old_y(f) + old_h(f) - NEAR else 0
+}
+
 // How much of a box, from its upper edge, has to be in one slice
 @(private)
 lead_of :: proc "contextless" (l: ^Layout, box: u32) -> (lead: f32) {
@@ -720,7 +769,9 @@ lead_of :: proc "contextless" (l: ^Layout, box: u32) -> (lead: f32) {
 		return
 	case .Block, .Cell, .Caption:
 		lead = b.pad[.Top]
-		if child := flow_next(l, b.first); child != 0 && !l.boxes[child].spans {
+		if child, float := flow_next(l, b.first), cleared_float(l, box); float != 0 { // there can be a cut between the two
+			lead = max(old_y(&l.boxes[float]) + lead_of(l, float), lead)
+		} else if child != 0 && !l.boxes[child].spans {
 			lead = max(old_y(&l.boxes[child]) + lead_of(l, child), lead)
 		} else if child == 0 && upright(b.pad) > 0 {
 			lead = min(h, b.pad[.Top] + (b.pad[.Bottom] if h <= upright(b.pad) + NEAR else 0))
@@ -793,7 +844,7 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 	}
 	if kept && behind > 0 {
 		if is_over(k, slice, h + behind) && !fits_later(k, slice, h + behind) {
-			break_note(k, slice, h + behind - limit + l.slices[slice].from + k.above)
+			break_note(k, slice, h + behind - limit + l.slices[slice].from + above_of(k, slice))
 		} else {
 			need += behind
 		}
@@ -802,7 +853,7 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 	}
 	if at + need > limit + NEAR && !is_led {
 		short_note(k, slice, at + need - limit)
-		if moves && at > l.slices[slice].from + k.above + NEAR {
+		if moves && at > l.slices[slice].from + above_of(k, slice) + NEAR {
 			if is_glued { // https://www.w3.org/TR/css-break-3/#possible-breaks
 				break_note(k, slice, at + need - limit)
 			}
@@ -837,18 +888,31 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 		b.h = new
 	case .Picture, .Control, .Column:
 	case .Block, .Cell, .Caption, .Table, .Group, .Row, .Flex, .Grid:
+		is_clone := style(l, box).word[.Box_Decoration_Break] == .Clone
 		if b.strip != 0 {
 			inner_break(k, box, at)
+			if is_clone && b.kind == .Block && b.first == 0 && !follows(l, box) {
+				k.above += b.pad[.Top]
+				k.below += b.pad[.Bottom]
+				b.h = clone_end(k, box, at, h) - at
+				k.above -= b.pad[.Top]
+				k.below -= b.pad[.Bottom]
+			}
 			break
 		}
 		kind_around := l.boxes[b.parent].kind
 		apart := kind_around == .Flex || kind_around == .Grid || is_apart(l, box)
 		own := FLOATS_NONE
 		around := &own if apart || floats == nil else floats
-		is_clone := style(l, box).word[.Box_Decoration_Break] == .Clone
+		ends := k.end_count
 		if is_clone {
 			k.above += b.pad[.Top]
 			k.below += b.pad[.Bottom]
+			if b.kind == .Block && !follows(l, box) && upright(b.pad) > 0 && ends < CLONES_MOST {
+				until := clone_end(k, box, at, h)
+				k.ends[ends] = {b.pad[.Top], b.pad[.Bottom], until}
+				k.end_count += 1
+			}
 		}
 		tail := f32(0) // the lower edge is not alone in a column
 		if follows(l, box) {
@@ -865,6 +929,7 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 			was, new = rows_break(k, box, at, tail)
 		}
 		b.h = height_break(k, box, at, was, new, h)
+		k.end_count = ends
 		if is_clone {
 			k.above -= b.pad[.Top]
 			k.below -= b.pad[.Bottom]
@@ -892,6 +957,22 @@ is_blank_line :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	return true
 }
 
+// What each cut of a box takes of the height it has, if that is the one of its border box and it repeats its edges
+@(private)
+repeated_of :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
+	if s := style(l, box); s.word[.Box_Decoration_Break] == .Clone && s.word[.Box_Sizing] == .Border_Box {
+		return upright(l.boxes[box].pad)
+	}
+	return 0
+}
+
+// Where a box ends that says how high it is and repeats its edges
+@(private)
+clone_end :: proc "contextless" (k: ^Breaker, box: u32, at, h: f32) -> f32 {
+	pad := k.l.boxes[box].pad
+	return loose_end(k, at + pad[.Top], max(h - upright(pad), 0), false, repeated_of(k.l, box)) + pad[.Bottom]
+}
+
 // How high a box gets if what is in it ends at `new` instead of `was`
 @(private)
 height_break :: proc "contextless" (k: ^Breaker, box: u32, at, was, new, h: f32) -> (high: f32) {
@@ -901,7 +982,7 @@ height_break :: proc "contextless" (k: ^Breaker, box: u32, at, was, new, h: f32)
 	is_part := b.kind == .Row || b.kind == .Group || b.kind == .Table || b.kind == .Cell
 	is_empty := was <= above + NEAR && new <= above + NEAR
 	if !is_part && !follows(l, box) || is_empty && h > above + below {
-		high = loose_end(k, at + above, max(h - above - below, 0), k.goes_out) - at + below
+		high = loose_end(k, at + above, max(h - above - below, 0), k.goes_out, repeated_of(l, box)) - at + below
 	} else {
 		high = h + new - was
 		if around := l.boxes[b.parent].kind; new > was && (b.kind == .Cell || around == .Grid || around == .Flex) { // what it was stretched by is used first
@@ -1015,6 +1096,10 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 				y = next_start(k, here) - top
 				is_trimmed = true
 			}
+		}
+		if from := l.slices[here].from; said != .Force && last != 0 && old < was - NEAR && here != l.strips[k.strip].first && l.slices[here].spanner == 0 && top + y < from - NEAR && top + new > from + NEAR {
+			c.raised = top + y - from // a negative margin does not go back over the cut, but out of this column
+			y = from - top
 		}
 		if h <= NEAR && l.slices[here].next != 0 && abs(top + y - l.slices[here].to) <= NEAR && said != .Force && last != 0 && is_whole(l, child) {
 			y -= 2 * NEAR // nothing can be too high for the end of a column
@@ -1164,7 +1249,7 @@ lines_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, floa
 		if line == count - 1 && !is_over(k, slice, tall + behind) {
 			need += behind
 		}
-		slice_from := l.slices[slice].from + k.above
+		slice_from := l.slices[slice].from + above_of(k, slice)
 		if y + need > limit + NEAR || is_cut {
 			short_note(k, slice, y + need - limit)
 			if y > slice_from + NEAR && tries < 2 * count + 4 {
@@ -1525,7 +1610,7 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 				}
 				at := top + y
 				slice := slice_for(k, &at)
-				if limit = end_of(k, slice); at + need > limit + NEAR && at > l.slices[slice].from + k.above + NEAR {
+				if limit = end_of(k, slice); at + need > limit + NEAR && at > l.slices[slice].from + above_of(k, slice) + NEAR {
 					short_note(k, slice, at + need - limit)
 					at = next_start(k, slice)
 					slice = slice_for(k, &at)
@@ -1744,6 +1829,9 @@ strip_run :: proc "contextless" (l: ^Layout, number, outer: u32) -> (high: f32) 
 			break
 		}
 	}
+	if s := &l.slices[last]; t.extra > 0 && s.spanner == 0 { // columns are as high as they have to be for what is positioned
+		high = max(high, s.y + (s.high if s.column > 0 && s.high < ENDLESS / 2 else min(end + t.extra - s.from, s.high)))
+	}
 	if s := &l.slices[last]; s.spanner == 0 && s.column == 0 {
 		high = max(high, s.y + min(end - s.from, s.high))
 	}
@@ -1858,10 +1946,19 @@ out_break :: proc "contextless" (l: ^Layout, box, holder, item: u32) {
 	} else {
 		l.boxes[box].pushed, l.boxes[box].grown = 0, 0
 	}
-	for at := l.boxes[box].parent; at != 0 && at != holder; at = l.boxes[at].parent {
-		l.boxes[at].leaks = true
+	for at := l.boxes[box].parent; at != 0; at = l.boxes[at].parent {
+		if at != holder || l.boxes[at].strip != 0 && item == 0 { // what a box with columns holds itself does not stand in them
+			l.boxes[at].leaks = true
+		}
+		if at == holder {
+			break
+		}
 	}
 	_, y := page_place(l, l.boxes[box].parent)
+	if item == 0 {
+		_, moved := moved_between(l, box, holder)
+		y += moved
+	}
 	_, from := page_place(l, l.strips[number].box)
 	k := Breaker{l = l, strip = number}
 	b := &l.boxes[box]
@@ -2087,6 +2184,9 @@ columns_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, bo
 	extent := strip_extent(l, box)
 	left, above := place.x + b.pad[.Left], place.y + b.pad[.Top]
 	before := u32(0)
+	if b.leaks && around != 0 && !around_whole && !in_view(&l.views[around], above + l.slices[t.first].y) { // its first column is in another one
+		held_show(l, sh, place)
+	}
 	for at := t.first; at != 0; {
 		s := l.slices[at]
 		if (s.from >= extent - NEAR && at != t.first) || s.column > css.COLUMNS_MOST {

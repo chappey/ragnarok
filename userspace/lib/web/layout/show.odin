@@ -653,12 +653,46 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 		if l.view == 0 || l.whole {
 			outline_show(l, b.style, own, {place.x, place.y, b.w, b.h})
 		} else if v := &l.views[l.view]; is_viewed(v, place.y, b.h) {
-			outline_show(l, b.style, cut_frame(l, v, own, place.y, b.h, b.goes_out), {place.x, place.y, b.w, b.h})
+			cut, r := cut_frame(l, v, own, place.y, b.h, b.goes_out), Rect{place.x, place.y, b.w, b.h}
+			if cut != own && style(l, box).word[.Box_Decoration_Break] == .Clone {
+				above, below := clones_around(l, box)
+				cut, r = own, clone_rect(v, r, above, below, b.goes_out)
+			}
+			outline_show(l, b.style, cut, r)
 		}
 	}
 	if place.frame != own && l.frames[place.frame].kind == .Scroll {
 		bars_show(l, own, place.frame, b.pad[.Bottom])
 	}
+}
+
+// Goes on with the same slice further down
+@(private)
+view_move :: proc "contextless" (l: ^Layout, by: f32) {
+	moved := l.views[l.view]
+	moved.top += by
+	moved.bottom += by
+	moved.under += by
+	if made := view_add(l, moved); made != 0 {
+		l.view = made
+	}
+}
+
+// The part of a box that is in a slice. Where the box has ended before, or has not begun, that is a place without height.
+@(private)
+part_rect :: proc "contextless" (v: ^View, r: Rect, goes_out: bool) -> Rect {
+	top := r.y if v.is_first else max(r.y, v.top)
+	bottom := min(r.y + r.h, v.under if goes_out else v.bottom)
+	return {r.x, top, r.w, max(bottom - top, 0)}
+}
+
+// The same for one whose parts look like a box each, between what the boxes around it repeat
+@(private)
+clone_rect :: proc "contextless" (v: ^View, r: Rect, above, below: f32, goes_out: bool) -> Rect {
+	limit := v.under if goes_out else v.bottom
+	top := r.y if v.is_first || r.y > v.top else v.top + above
+	bottom := r.y + r.h if r.y + r.h <= limit + NEAR else limit - below
+	return {r.x, top, r.w, bottom - top}
 }
 
 // Nothing below the pointer is an outline, so it has no node.
@@ -764,6 +798,9 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 				l.whole ||= l.boxes[at].whole
 			}
 		}
+		if _, y := moved_between(l, place.box, holder); y != 0 && item == 0 && l.view != 0 && !l.whole { // it is cut where the holder is
+			view_move(l, -y)
+		}
 		place.view, place.whole = l.view, l.whole
 	}
 	if l.view != 0 && !l.whole && b.whole {
@@ -833,13 +870,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	}
 	x, y := place.x, place.y
 	if l.view != 0 && !l.whole && y != py + b.y { // each part is moved by itself
-		moved := l.views[l.view]
-		moved.top += y - py - b.y
-		moved.bottom += y - py - b.y
-		moved.under += y - py - b.y
-		if made := view_add(l, moved); made != 0 {
-			l.view = made
-		}
+		view_move(l, y - py - b.y)
 	}
 	frame := Frame{outer = place.frame, node = b.node, style = b.style, rect = {x, y, b.w, b.h}}
 	if position == .Fixed && (place.frame == l.root_frame || is_in_window(l, place.box, place.frame)) { // else it is in one that is transformed
@@ -861,7 +892,11 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		}
 	}
 	if is_moved || l.frames[place.frame].is_away { // what is in something that shares its space can be seen without that
-		place.frame = moved_frame(l, place.box, place.frame, frame)
+		part := frame
+		if l.view != 0 && !l.whole { // each part goes by its own size. https://www.w3.org/TR/css-break-3/#transforms
+			part.rect = part_rect(&l.views[l.view], frame.rect, b.goes_out)
+		}
+		place.frame = moved_frame(l, place.box, place.frame, part)
 		frame.outer = place.frame
 	}
 	if .Root in effects {
@@ -907,11 +942,8 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			ground.ground = l.group.level if !css.is_text_ground(l.c, s) else 0 // that is only seen through the text behind it
 			if cut != own && s.word[.Box_Decoration_Break] == .Clone { // each part looks like a box
 				above, below := clones_around(l, place.box)
-				v := &l.views[l.view]
-				bottom := v.under if b.goes_out else v.bottom
-				top := ground.y if v.is_first || ground.y > v.top else v.top + above
-				ground.h = (ground.y + ground.h if ground.y + ground.h <= bottom + NEAR else bottom - below) - top
-				ground.y, ground.frame = top, own
+				r := clone_rect(&l.views[l.view], {ground.x, ground.y, ground.w, ground.h}, above, below, b.goes_out)
+				ground.y, ground.h, ground.frame = r.y, r.h, own
 			}
 			out_add(l, ground)
 		} else if b.node == l.d.html || b.node == l.d.body {
@@ -1011,11 +1043,22 @@ clipped_frame :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, fram
 // Of a box that is in another column: only what is positioned in it by a box around it.
 @(private)
 leaks_show :: proc "contextless" (l: ^Layout, sh: ^Shower, place: ^Late) {
-	x, y := place.x, place.y
+	leaks_from(l, sh, place, place.x, place.y, false)
+}
+
+// The same for what is in a box with columns that has its place already, and for what that one holds: `place` is for what is in it.
+@(private)
+held_show :: proc "contextless" (l: ^Layout, sh: ^Shower, place: ^Late) {
+	leaks_from(l, sh, place, place.x - l.boxes[place.box].x, place.y - l.boxes[place.box].y, true)
+}
+
+@(private)
+leaks_from :: proc "contextless" (l: ^Layout, sh: ^Shower, place: ^Late, x, y: f32, with_own: bool) {
+	x, y := x, y
 	for at := place.box; at != 0; {
 		b := &l.boxes[at]
 		if b.out && at != place.box {
-			if holder, _ := holder_of(l, at); holder != 0 && !box_within(l, holder, place.box) {
+			if holder, item := holder_of(l, at); holder != 0 && (!box_within(l, holder, place.box) || with_own && holder == place.box && item == 0) {
 				box_show(l, sh, at, x, y, place.frame, false)
 			}
 		}
@@ -1024,7 +1067,7 @@ leaks_show :: proc "contextless" (l: ^Layout, sh: ^Shower, place: ^Late) {
 			y += b.y
 			for item := b.item if b.kind == .Lines else 0; item != 0; item = l.items[item].next {
 				if inner := l.items[item].box; l.items[item].kind == .Out {
-					if holder, _ := holder_of(l, inner); holder != 0 && !box_within(l, holder, place.box) {
+					if holder, around := holder_of(l, inner); holder != 0 && (!box_within(l, holder, place.box) || with_own && holder == place.box && around == 0) {
 						box_show(l, sh, inner, x, y, place.frame, false)
 					}
 				}

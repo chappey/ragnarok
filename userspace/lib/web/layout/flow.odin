@@ -885,6 +885,11 @@ inline_area :: proc "contextless" (l: ^Layout, holder, item: u32) -> (area: Rect
 	for child := l.boxes[holder].first; child != 0; child = l.boxes[child].next {
 		b := &l.boxes[child]
 		if b.kind != .Lines {
+			if !ok && is_flowing(b) && is_in_item(l, b.item, node) { // it begins right above that one, without a line
+				h := &l.boxes[holder]
+				x := h.w - h.pad[.Right] if turned else h.pad[.Left]
+				area, ok, right, bottom = {x = x, y = b.y}, true, x, b.y + b.h
+			}
 			continue
 		}
 		for &frag in l.frags[b.frag_first:][:b.frag_count] {
@@ -908,6 +913,41 @@ inline_area :: proc "contextless" (l: ^Layout, holder, item: u32) -> (area: Rect
 	area.y += s.length[.Border_Top_Width].px
 	area.w = max(right - s.length[.Border_Right_Width].px - area.x, 0)
 	area.h = max(bottom - s.length[.Border_Bottom_Width].px - area.y, 0)
+	return
+}
+
+// Whether an item is the one of an inline element, or in it
+@(private = "file")
+is_in_item :: proc "contextless" (l: ^Layout, item: u32, node: Id) -> bool {
+	for at := item; at != 0; at = l.items[at].above {
+		if l.items[at].node == node {
+			return true
+		}
+	}
+	return false
+}
+
+// How far `position: relative` moves what is between a fixed box and the one that holds it. All of that moves it when it is shown,
+// but only counts for where it would have been. https://www.w3.org/TR/css-position-3/#staticpos-rect
+@(private)
+moved_between :: proc "contextless" (l: ^Layout, box, holder: u32) -> (x, y: f32) {
+	if style(l, box).word[.Position] != .Fixed {
+		return
+	}
+	for at := box; at != 0 && at != holder; at = l.boxes[at].parent {
+		b := &l.boxes[at]
+		if b.kind == .Lines {
+			continue
+		}
+		around := l.boxes[b.parent].parent if l.boxes[b.parent].kind == .Lines else b.parent
+		dx, dy := moved_by(l, b.item, around)
+		if s := style(l, at); s.word[.Position] == .Relative {
+			rx, ry := relative_by(l, s, around)
+			dx, dy = dx + rx, dy + ry
+		}
+		x += dx
+		y += dy
+	}
 	return
 }
 
@@ -941,6 +981,12 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	parent := &l.boxes[b.parent]
 	static := Rect{px + b.x, py + b.y, 0, 0}
 	static.x, static.y = place_out(l, b.parent, holder, item, static.x, static.y, is_below(l, box))
+	moved_x, moved_y := f32(0), f32(0)
+	if item == 0 {
+		moved_x, moved_y = moved_between(l, box, holder)
+	}
+	px, py = px + moved_x, py + moved_y
+	static.x, static.y = static.x + moved_x, static.y + moved_y
 	word := [2]css.Word{.Start, .Start} // how it stands in there
 	back := false // and that begins at the right
 	if parent.kind == .Grid || parent.kind == .Flex {
