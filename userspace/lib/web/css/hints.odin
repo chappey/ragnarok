@@ -10,6 +10,13 @@ import "lib:web/html"
 hints_add :: proc "contextless" (c: ^Sheets, id: Id) {
 	d := c.d
 	n := &d.nodes[id]
+	if n.space == .Svg { // https://www.w3.org/TR/SVG2/styling.html#PresentationAttributes, of which the others only count in the drawing
+		if value, ok := html.attr(d, id, "pointer-events"); ok {
+			if word := word_find(strings.trim_controls(value)); word_fits(.Pointer_Events, word) {
+				put(c, of_word(.Pointer_Events), {kind = .Word, word = word})
+			}
+		}
+	}
 	#partial switch n.tag {
 	case .Body, .Table, .Thead, .Tbody, .Tfoot, .Tr, .Td, .Th, .Img, .Hr, .Font, .Div, .P, .H1, .H2, .H3, .H4, .H5, .H6, .Pre, .Br,
 	     .Caption, .Col, .Colgroup, .Iframe, .Object, .Embed, .Video, .Canvas, .Input, .Ol, .Ul, .Li, .A, .Marquee:

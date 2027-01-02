@@ -1,9 +1,11 @@
 package page
 
 import "lib:draw/svg"
+import "lib:dsa"
 import "lib:encoding/hex"
 import "lib:web/css"
 import "lib:web/html"
+import "lib:web/layout"
 
 /*
 Drawings that stand in the page itself. For lib:draw/svg they become a text again, with what the sheets of the page say about
@@ -13,6 +15,8 @@ https://html.spec.whatwg.org/multipage/embedded-content-other.html#svg-0
 
 @(private)
 LINKS_MOST :: 32 // our choice: parts from elsewhere
+@(private = "file")
+DRAWING_MOST :: 512 << 10 // our choice: the text of one that a pointer is over
 
 @(private)
 Svg_Text :: struct {
@@ -24,6 +28,9 @@ Svg_Text :: struct {
 	size:       [2]int, // in which it is drawn
 	links:      [LINKS_MOST]Id,
 	link_count: int,
+	is_asked:   bool, // it is for a pointer and not to be seen, see drawing_at
+	want:       int, // then: where the element begins that is looked for, or -1
+	found:      Id, // and that
 }
 
 // The size of its own coordinates. Not ok if it does not say.
@@ -65,16 +72,58 @@ svg_box :: proc "contextless" (p: ^Page, node: Id) -> (size: [2]f32, ok: bool) {
 // Writes one as SVG, to be drawn with that many pixels. Not ok if there is not enough room.
 svg_text :: proc "contextless" (p: ^Page, node: Id, size: [2]int, into: []u8) -> (text: string, ok: bool) {
 	w := Svg_Text{p = p, into = into, root = node, size = size}
-	node_write(&w, node, true, size)
+	return drawing_write(&w)
+}
+
+@(private = "file")
+drawing_write :: proc "contextless" (w: ^Svg_Text) -> (text: string, ok: bool) {
+	node_write(w, w.root, true, w.size)
 	if w.link_count > 0 {
 		w.used -= len("</svg>")
-		put(&w, "<defs>")
+		put(w, "<defs>")
 		for i := 0; i < w.link_count; i += 1 { // more can be found on the way
-			node_write(&w, w.links[i], is_styled(p, w.links[i]))
+			node_write(w, w.links[i], is_styled(w.p, w.links[i]))
 		}
-		put(&w, "</defs></svg>")
+		put(w, "</defs></svg>")
 	}
-	return string(into[:w.used]), !w.is_full
+	return string(w.into[:w.used]), !w.is_full
+}
+
+// The element at a place of the page in the drawing that `out` shows, or 0 if none of them takes the pointer there. `steps` is what
+// it took. The memory is what is free behind `outs`, as in paint.
+drawing_at :: proc "contextless" (p: ^Page, out: int, x, y: f32, backs := false) -> (node: Id, steps: int) {
+	o := &p.outs[out]
+	if o.kind != .Picture || p.d.nodes[o.node].tag != .Svg {
+		return
+	}
+	at, there := local(p, o.frame, {x, y}, backs)
+	size := [2]int{int(o.w + 0.5), int(o.h + 0.5)}
+	if !there || size.x < 1 || size.y < 1 {
+		return
+	}
+	rest := p.outs[p.l.out_count:]
+	a := dsa.Arena{memory = ([^]u8)(raw_data(rest))[:len(rest) * size_of(layout.Out)]}
+	d := (^svg.Drawing)(raw_data(dsa.arena_reserve(&a, size_of(svg.Drawing), 16)))
+	into := dsa.arena_reserve(&a, DRAWING_MOST, 1)
+	if d == nil || into == nil {
+		return
+	}
+	w := Svg_Text{p = p, into = into, root = o.node, size = size, is_asked = true, want = -1}
+	text, ok := drawing_write(&w)
+	steps = len(text)
+	if !ok || svg.open(d, text) != .None {
+		return
+	}
+	fonts := &p.type.fonts
+	d.fonts = {.Sans = &fonts[.Sans], .Serif = &fonts[.Serif], .Mono = &fonts[.Mono]}
+	begin, has := svg.pick(d, {f64(at.x - o.x), f64(at.y - o.y)}, size.x, size.y, a.memory[a.used:])
+	if !has {
+		return
+	}
+	// Written once more, it says whose text begins there
+	w = {p = p, into = into, root = o.node, size = size, is_asked = true, want = begin}
+	node_write(&w, o.node, true, size)
+	return w.found, 2 * steps
 }
 
 // Writes the elements of that `kind` with these ids, such as "filter", as a drawing, with all that they use. Not ok if one is not in
@@ -212,6 +261,9 @@ node_write :: proc "contextless" (w: ^Svg_Text, top: Id, styled: bool, size := [
 			case "style", "script", "title", "desc", "metadata", "foreignObject", "mask": skip = true
 			}
 			if !skip {
+				if w.is_asked && w.used == w.want {
+					w.found = id
+				}
 				put(w, "<")
 				put(w, name)
 				has_style := styled && hidden == 0
@@ -311,6 +363,10 @@ attributes_write :: proc "contextless" (w: ^Svg_Text, id: Id, size: [2]int, styl
 		}
 		if s.word[.Visibility] != .Visible {
 			put(w, ";visibility:hidden")
+		}
+		if w.is_asked {
+			put(w, ";pointer-events:")
+			put(w, css.word_name(s.word[.Pointer_Events]))
 		}
 		if s.opacity < 1 {
 			put(w, ";opacity:")

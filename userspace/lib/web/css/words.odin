@@ -1,12 +1,13 @@
+#+vet !unused-procedures
 package css
 
 // All words that a property here can have as its value, in the order of their bytes.
 Word :: enum u16 {
 	None_Such,
-	Webkit_Box, Webkit_Fill_Available, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Allow_Keywords, Alphabetic, Alternate, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Ruby, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
+	Webkit_Box, Webkit_Fill_Available, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Allow_Keywords, Alphabetic, Alternate, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Ruby, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom, Bounding_Box,
 	Break_All, Break_Spaces, Break_Word, Cap, Cap_Alphabetic, Cap_Ideographic, Cap_Ideographic_Ink, Capitalize, Center, Circle, Clip, Clone, Close_Quote, Collapse, Column,
 	Column_Dense, Column_Fill_Reverse, Column_Both_Reverse, Column_Track_Reverse, Column_Over_Row, Column_Reverse, Condensed, Contain, Content, Content_Box, Contents, Cover, Currentcolor, Dashed, Decimal,
-	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, Ellipsis, Embed, End, Ex, Ex_Alphabetic, Ex_Ideographic, Ex_Ideographic_Ink, Expanded, Extra_Condensed, Extra_Expanded, Fill_Box, Fit_Content,
+	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, Ellipsis, Embed, End, Ex, Ex_Alphabetic, Ex_Ideographic, Ex_Ideographic_Ink, Expanded, Extra_Condensed, Extra_Expanded, Fill, Fill_Box, Fit_Content,
 	Fixed, Flat, Flex, Flex_End, Flex_Start, Flow_End, Flow_Root, Flow_Start,
 	Georgian, Grid, Grid_Lanes, Groove, Hidden, Horizontal, Horizontal_Tb, Ideograph_Alpha, Ideograph_Alpha_Numeric, Ideograph_Numeric,
 	Ideographic, Ideographic_Alphabetic, Ideographic_Ideographic_Ink, Ideographic_Text, Ideographic_Ink, Ideographic_Ink_Alphabetic, Ideographic_Ink_Ideographic, Ideographic_Ink_Text,
@@ -14,12 +15,12 @@ Word :: enum u16 {
 	Inset, Inside, Inter_Character, Inter_Word, Intersection, Invert, Isolate, Isolate_Override, Italic, Justify, Keep_All, Large, Larger, Last, Layout, Left, Lighter, Line_Through, List_Item, Local, Loose,
 	Lower_Alpha, Lower_Greek, Lower_Latin, Lower_Roman, Lowercase, Ltr, Max_Content, Medium, Middle, Min_Content, Mixed,
 	No_Autospace, No_Close_Quote, No_Open_Quote, No_Repeat, None, Normal, Nowrap, Numeric_Only, Oblique, Oblique_Only, Open_Quote, Outset, Outside, Over, Overlap_Join, Overline,
-	Padding_Box, Page, Petite_Caps, Plaintext, Pre, Pre_Line, Pre_Wrap, Preserve_3d, Pretty, Recto, Region, Relative, Repeat, Repeat_X, Repeat_Y, Revert, Revert_Layer, Ridge, Right, Round, Row,
+	Padding_Box, Page, Painted, Petite_Caps, Plaintext, Pre, Pre_Line, Pre_Wrap, Preserve_3d, Pretty, Recto, Region, Relative, Repeat, Repeat_X, Repeat_Y, Revert, Revert_Layer, Ridge, Right, Round, Row,
 	Row_Fill_Reverse, Row_Both_Reverse, Row_Track_Reverse, Row_Over_Column, Row_Reverse, Rtl, Ruby, Ruby_Base, Ruby_Base_Container, Ruby_Text, Ruby_Text_Container, Safe, Safe_Center, Safe_End, Safe_Flex_Start, Scroll, Self_End, Self_Start, Semi_Condensed, Semi_Expanded, Separate, Sideways, Sideways_Lr, Sideways_Rl, Slice, Small, Small_Caps, Smaller, Solid, Space,
-	Space_Around, Space_Between, Space_Evenly, Spaces, Square, Stable, Start, Static, Sticky, Stretch, Strict, Stroke_Box, Sub, Super, Table,
+	Space_Around, Space_Between, Space_Evenly, Spaces, Square, Stable, Start, Static, Sticky, Stretch, Strict, Stroke, Stroke_Box, Sub, Super, Table,
 	Table_Caption, Table_Cell, Table_Column, Table_Column_Group, Table_Footer_Group, Table_Header_Group, Table_Row,
 	Table_Row_Group, Text, Text_Ideographic, Text_Ideographic_Ink, Text_Bottom, Text_Top, Thick, Thin, Titling_Caps, Top, Transparent, Trim_Both, Trim_End, Trim_Start, Ultra_Condensed, Ultra_Expanded, Under, Underline, Unicase, Unsafe_Center, Unsafe_End, Unset, Upper_Alpha,
-	Upper_Latin, Upper_Roman, Uppercase, Upright, Verso, Vertical, Vertical_Lr, Vertical_Rl, View_Box, Visible, Wavy, Wrap, Wrap_Reverse, Wrap_Reverse_Balance, X_Large, X_Small, Xx_Large, Xx_Small,
+	Upper_Latin, Upper_Roman, Uppercase, Upright, Verso, Vertical, Vertical_Lr, Vertical_Rl, View_Box, Visible, Visible_Fill, Visible_Painted, Visible_Stroke, Wavy, Wrap, Wrap_Reverse, Wrap_Reverse_Balance, X_Large, X_Small, Xx_Large, Xx_Small,
 	Xxx_Large,
 }
 
@@ -37,9 +38,9 @@ word_names := [Word]string {
 	.Semi_Expanded = "semi-expanded", .Expanded = "expanded", .Extra_Expanded = "extra-expanded", .Ultra_Expanded = "ultra-expanded",
 	.Absolute = "absolute", .All = "all", .Always = "always", .Anywhere = "anywhere", .Around = "around", .Auto = "auto",
 	.Avoid = "avoid", .Avoid_Column = "avoid-column", .Avoid_Page = "avoid-page", .Avoid_Region = "avoid-region", .Balance_All = "balance-all",
-	.Clone = "clone", .Page = "page", .Recto = "recto", .Region = "region", .Slice = "slice", .Verso = "verso",
+	.Clone = "clone", .Page = "page", .Painted = "painted", .Recto = "recto", .Region = "region", .Slice = "slice", .Verso = "verso",
 	.Balance = "balance", .Baseline = "baseline", .Between = "between", .Bidi_Override = "bidi-override", .Blink = "blink", .Block = "block", .Block_Ruby = "block ruby", .Block_Axis = "block-axis", .Block_End = "block-end", .Block_Start = "block-start", .Bold = "bold",
-	.Bolder = "bolder", .Border_Box = "border-box", .Both = "both", .Bottom = "bottom", .Break_All = "break-all",
+	.Bolder = "bolder", .Border_Box = "border-box", .Both = "both", .Bottom = "bottom", .Bounding_Box = "bounding-box", .Break_All = "break-all",
 	.Break_Spaces = "break-spaces", .Break_Word = "break-word", .Capitalize = "capitalize", .Center = "center",
 	.Circle = "circle", .Clip = "clip", .Close_Quote = "close-quote", .Collapse = "collapse", .Column = "column",
 	.Column_Dense = "column dense", .Column_Fill_Reverse = "column fill-reverse",
@@ -48,7 +49,7 @@ word_names := [Word]string {
 	.Contents = "contents", .Cover = "cover", .Currentcolor = "currentcolor", .Dashed = "dashed",
 	.Decimal = "decimal", .Decimal_Leading_Zero = "decimal-leading-zero", .Dense = "dense", .Disc = "disc",
 	.Disclosure_Closed = "disclosure-closed", .Disclosure_Open = "disclosure-open", .Dotted = "dotted",
-	.Double = "double", .Ellipsis = "ellipsis", .Embed = "embed", .End = "end", .Fill_Box = "fill-box", .Fit_Content = "fit-content", .Fixed = "fixed", .Flat = "flat", .Flex = "flex",
+	.Double = "double", .Ellipsis = "ellipsis", .Embed = "embed", .End = "end", .Fill = "fill", .Fill_Box = "fill-box", .Fit_Content = "fit-content", .Fixed = "fixed", .Flat = "flat", .Flex = "flex",
 	.Flex_End = "flex-end", .Flex_Start = "flex-start", .Flow_End = "flow-end", .Flow_Root = "flow-root", .Flow_Start = "flow-start", .Georgian = "georgian",
 	.Grid = "grid", .Grid_Lanes = "grid-lanes", .Groove = "groove", .Hidden = "hidden", .Horizontal = "horizontal", .Horizontal_Tb = "horizontal-tb", .Ideograph_Alpha = "ideograph-alpha", .Ideograph_Alpha_Numeric = "ideograph-alpha ideograph-numeric",
 	.Ideograph_Numeric = "ideograph-numeric", .Infinite = "infinite",
@@ -72,14 +73,18 @@ word_names := [Word]string {
 	.Self_Start = "self-start", .Separate = "separate", .Sideways = "sideways", .Sideways_Lr = "sideways-lr", .Sideways_Rl = "sideways-rl", .Small = "small", .Small_Caps = "small-caps",
 	.Smaller = "smaller", .Solid = "solid", .Space = "space", .Space_Around = "space-around",
 	.Space_Between = "space-between", .Space_Evenly = "space-evenly", .Spaces = "spaces", .Square = "square", .Stable = "stable", .Start = "start",
-	.Static = "static", .Sticky = "sticky", .Stretch = "stretch", .Strict = "strict", .Stroke_Box = "stroke-box", .Sub = "sub", .Super = "super", .Table = "table",
+	.Static = "static", .Sticky = "sticky", .Stretch = "stretch", .Strict = "strict", .Stroke = "stroke", .Stroke_Box = "stroke-box", .Sub = "sub", .Super = "super", .Table = "table",
 	.Table_Caption = "table-caption", .Table_Cell = "table-cell", .Table_Column = "table-column",
 	.Table_Column_Group = "table-column-group", .Table_Footer_Group = "table-footer-group",
 	.Table_Header_Group = "table-header-group", .Table_Row = "table-row", .Table_Row_Group = "table-row-group",
 	.Text_Bottom = "text-bottom", .Text_Top = "text-top", .Thick = "thick", .Thin = "thin", .Top = "top",
 	.Transparent = "transparent", .Underline = "underline", .Unsafe_Center = "unsafe center", .Unsafe_End = "unsafe end", .Unset = "unset", .Upper_Alpha = "upper-alpha",
 	.Upper_Latin = "upper-latin", .Upper_Roman = "upper-roman", .Uppercase = "uppercase", .Upright = "upright", .Vertical = "vertical", .Vertical_Lr = "vertical-lr", .Vertical_Rl = "vertical-rl",
-	.View_Box = "view-box", .Visible = "visible",
+	.View_Box = "view-box", .Visible = "visible", .Visible_Fill = "visiblefill", .Visible_Painted = "visiblepainted", .Visible_Stroke = "visiblestroke",
 	.Wavy = "wavy", .Wrap = "wrap", .Wrap_Reverse = "wrap-reverse", .Wrap_Reverse_Balance = "wrap-reverse balance", .X_Large = "x-large", .X_Small = "x-small",
 	.Xx_Large = "xx-large", .Xx_Small = "xx-small", .Xxx_Large = "xxx-large",
+}
+
+word_name :: proc "contextless" (w: Word) -> string {
+	return word_names[w]
 }

@@ -588,7 +588,10 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Caption_Side: return w == .Top || w == .Bottom
 	case .Text_Overflow: return w == .Clip || w == .Ellipsis
 	case .Box_Orient: return w == .Horizontal || w == .Vertical || w == .Inline_Axis || w == .Block_Axis
-	case .Pointer_Events: return w == .Auto || w == .None || w == .All // the others are for drawings
+	case .Pointer_Events: // most are for drawings. https://www.w3.org/TR/SVG2/interact.html#PointerEventsProperty
+		#partial switch w {
+		case .Auto, .None, .All, .Bounding_Box, .Visible_Painted, .Visible_Fill, .Visible_Stroke, .Visible, .Painted, .Fill, .Stroke: return true
+		}
 	case .Scrollbar_Width: return w == .Auto || w == .Thin || w == .None
 	case .Writing_Mode: return w == .Horizontal_Tb || w == .Vertical_Lr || w == .Vertical_Rl || w == .Sideways_Lr || w == .Sideways_Rl
 	case .Text_Orientation: return w == .Mixed || w == .Upright || w == .Sideways

@@ -395,7 +395,12 @@ document_from_point :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 	// Our choice, against https://www.w3.org/TR/css-transforms-2/#backface-visibility-property: unlike a click, this finds a hidden
 	// back too, as it always has. Two tests of the suite want opposite things for the same boxes.
 	if at, has := page.out_at(d.view, d.view.view.x + x, d.view.view.y + y, backs = true); has {
-		for id = page.outs(d.view)[at].node; id != 0 && doc.nodes[id].kind != .Element; id = html.flat_parent(doc, id) {}
+		id = page.outs(d.view)[at].node
+		if part, steps := page.drawing_at(d.view, at, d.view.view.x + x, d.view.view.y + y, backs = true); steps > 0 {
+			spend(d, steps >> 2)
+			id = part if part != 0 else id
+		}
+		for ; id != 0 && doc.nodes[id].kind != .Element; id = html.flat_parent(doc, id) {}
 	}
 	if id = seen_from(d, id, top); id != 0 || top != html.ROOT {
 		return wrap(d, id)

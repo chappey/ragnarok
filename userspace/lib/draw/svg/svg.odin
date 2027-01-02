@@ -159,6 +159,8 @@ State :: struct {
 	is_isolated:                  bool, // the same
 	group:                        Group, // around it
 	spread:                       f64, // how wide a text has to be, or 0
+	pointer:                      Pointer,
+	element:                      int, // where it begins, or the outermost <use> around it: see pick.odin
 }
 
 // The size that a <use> gives to a <symbol>
@@ -187,6 +189,7 @@ Render :: struct {
 	pool:     dsa.Arena, // for filters
 	filters:  int, // within each other, that are being drawn
 	sizing:   Sizing,
+	pick:     Pick,
 	layer:    Layer,
 	until:    int, // the place in the text where drawing stops, and one more, or 0
 	depth:    int, // how many <use> are around that place
@@ -277,7 +280,7 @@ size_read :: proc "contextless" (d: ^Drawing, attributes: string) {
 
 // The part of its own coordinates that a picture of this size shows. Without a `viewBox`, a side that it leaves open is as long as the
 // picture is. https://www.w3.org/TR/css-images-3/#default-sizing
-@(private = "file")
+@(private)
 box_seen :: proc "contextless" (d: ^Drawing, width, height: f64) -> [4]f64 {
 	l := d.loose
 	switch {
@@ -380,7 +383,7 @@ through_join :: proc "contextless" (black, white: []u32) {
 	}
 }
 
-@(private = "file")
+@(private)
 clip_bytes :: proc "contextless" (d: ^Drawing, width, height: int) -> int {
 	return CLIPS_MOST * width * height if d.has_clips else 0
 }
@@ -505,6 +508,9 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 		return
 	}
 	r.view = s.view
+	if uses == 0 {
+		s.element = at
+	}
 	is_group, is_view, is_text := false, false, false
 	switch t.name {
 	case "g", "a", "switch":     is_group = true
@@ -533,7 +539,7 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 	}
 	if bare != nil {
 		s.m, s.clip, s.opacity, s.clip_id, s.clip_shape, s.group = bare.m, bare.clip, 1, "", "", {}
-	} else if s.filter != "" && !s.in_text && !r.text.is_measuring && !r.sizing.is_on && t.name != "pattern" {
+	} else if s.filter != "" && !s.in_text && !r.text.is_measuring && !r.sizing.is_on && !r.pick.is_on && t.name != "pattern" {
 		if filter_draw(r, level, at, uses, used) {
 			s.is_out = true
 			return
@@ -583,7 +589,7 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 		if p.error != .None {
 			r.is_cut = true
 		}
-		if s.is_hidden && !r.sizing.is_on || p.op_count == 0 { // its box counts for a filter all the same
+		if s.is_hidden && !r.sizing.is_on && !r.pick.is_on || p.op_count == 0 { // its box counts for a filter all the same
 			return
 		}
 		clip_apply(r, s, p)
@@ -621,7 +627,7 @@ view_enter :: proc "contextless" (r: ^Render, s: ^State, a: string, used: ^Used)
 		return
 	}
 	inner := draw.mat2d_translate(x, y)
-	if !s.overflows && !s.is_hidden && !r.sizing.is_on {
+	if !s.overflows && (!s.is_hidden || r.pick.is_on) && !r.sizing.is_on {
 		p, port := &r.outline, draw.mat2d_concat(inner, s.m)
 		draw.path_clear(p)
 		draw.path_rect(p, 0, 0, width, height)
@@ -911,6 +917,7 @@ look_set :: proc "contextless" (r: ^Render, s: ^State, key, value: string, opaci
 		case "hidden", "collapse": s.is_hidden = true
 		case "visible":            s.is_hidden = false
 		}
+	case "pointer-events":    pointer_read(&s.pointer, value)
 	case "filter":            s.filter = value if value != "none" else ""
 	case "isolation":         s.is_isolated |= value == "isolate"
 	case "enable-background": s.is_isolated |= value == "new" // https://www.w3.org/TR/SVG11/filters.html#EnableBackgroundProperty
@@ -979,8 +986,9 @@ dashes_read :: proc "contextless" (r: ^Render, s: ^State, value: string) {
 @(private = "file")
 ink_read :: proc "contextless" (ink: ^Ink, value: string) {
 	switch {
-	case value == "none", value == "transparent": ink^ = {}
-	case same(value, "currentcolor"):             ink^ = {kind = .Current}
+	case value == "none":             ink^ = {}
+	case same(value, "transparent"):  ink^ = {kind = .Color} // it is there for a pointer
+	case same(value, "currentcolor"): ink^ = {kind = .Current}
 	case xml.begins(value, "url("):
 		rest := value[4:]
 		part_take(&rest, ')')
@@ -1033,6 +1041,10 @@ shape_paint :: proc "contextless" (r: ^Render, s: ^State) {
 	}
 	if r.clips {
 		letter_clip(r, s.m)
+		return
+	}
+	if r.pick.is_on {
+		shape_pick(r, s)
 		return
 	}
 	bounds, seen := draw.path_bounds(&r.path, s.m)
