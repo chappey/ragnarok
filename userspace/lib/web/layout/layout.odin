@@ -326,6 +326,7 @@ Layout :: struct {
 	knows_extra: bool, // Strip.extra is from the last time that all of this was laid out
 	slice_free: u32, // the first of those that nobody has
 	span:     f32, // how wide a box gets that spans the columns around what is laid out, or 0 if there are none
+	spanner:  u32, // the one that is shown in the columns around its own, which cut it, or 0
 	view:     u16, // the column that is being shown, or 0
 	whole:    bool, // and what is shown is not cut by it
 	again:    u32, // the head of a table that is shown once more, or 0
@@ -483,7 +484,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.plan, l.room = nil, {}
 	l.strip_count, l.slice_count, l.view_count, l.slice_free = 1, 1, 1, 0
 	l.gaps_count, l.spot_count, l.cut_count = 1, 0, 1
-	l.span, l.view, l.whole, l.cut_last = 0, 0, false, 0
+	l.span, l.spanner, l.view, l.whole, l.cut_last = 0, 0, 0, false, 0
 	l.c.style_count = l.c.made_count
 	l.cut, l.laid, l.laid_most = false, 0, 0
 	l.has_notes = false

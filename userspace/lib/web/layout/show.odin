@@ -763,7 +763,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		place.y += b.y
 		return place.frame, true
 	}
-	if b.spans && l.view != 0 && b.whole && !now && l.views[l.view].spanner != place.box && !l.whole {
+	if b.spans && l.view != 0 && !now && l.views[l.view].spanner != place.box && l.spanner != place.box && !l.whole {
 		if b.leaks {
 			leaks_show(l, sh, place)
 		}
