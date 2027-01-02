@@ -976,7 +976,7 @@ run_do :: proc "contextless" (r: ^Run) {
 // Gives a frame its page, or says that there is none.
 @(private = "file")
 frame_do :: proc "contextless" (frame: html.Ref, part: ^Resource) {
-	if part == nil || part.state != .Done || part.type != .Html {
+	if part == nil || part.state != .Done || part.type != .Html && part.type != .Xml {
 		script_missing(frame, string(part.wrong[:part.wrong_count]) if part != nil && part.state == .Failed else "it is no page")
 		return
 	}
@@ -987,7 +987,7 @@ frame_do :: proc "contextless" (frame: html.Ref, part: ^Resource) {
 	}
 	name: Address // the part can be gone before its scripts are through
 	address_set(&name, address_text(&part.url))
-	dom.script_run(g_scripts.dom, frame, string(data), address_text(&name), is_html = true, said = part.charset)
+	dom.script_run(g_scripts.dom, frame, string(data), address_text(&name), type = dom.PAGE_HTML if part.type == .Html else dom.PAGE_XML, said = part.charset)
 }
 
 // Gives a <track> the text of its file, or says that there is none. Whether it is WebVTT is found in it, and not in what its server says.

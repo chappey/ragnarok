@@ -1042,11 +1042,18 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 
 // Runs a script that has come from the network, or a text that belongs to no element, or gives a <track> its file. If `script` is a frame, the text is the bytes
 // of the page for it, from `name`, in the encoding that its server has `said` or, as for any page, in the one that is found in it.
-// Whoever does not know that this is HTML does not say so, and then the text or its name has to look like it.
-script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string, is_html := false, said := charset.Encoding.Unknown) {
+// `type` is PAGE_HTML or PAGE_XML. Whoever does not know it does not say so, and then the name or the text has to look like a page.
+script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string, type := "", said := charset.Encoding.Unknown) {
 	id := html.find(doc(d), script)
 	if id != 0 && is_frame(&doc(d).nodes[id]) {
-		frame_came(d, {script, text, name, said, is_html || is_markup(text) || text != "" && is_page_name(name), text == ""})
+		type := type
+		if type == "" && text != "" {
+			type = page_type(name)
+			if type == "" && is_markup(text) {
+				type = PAGE_HTML
+			}
+		}
+		frame_came(d, {asked = script, text = text, name = name, type = type, said = said, is_empty = text == ""})
 		return
 	}
 	if id != 0 && track_answered(d, id, text, true) {

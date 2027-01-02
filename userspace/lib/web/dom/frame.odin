@@ -343,11 +343,16 @@ is_blank :: proc "contextless" (address: string) -> bool {
 	return strings.starts_fold(address, BLANK) && (len(address) == len(BLANK) || address[len(BLANK)] == '?' || address[len(BLANK)] == '#')
 }
 
-// A document for a frame, with what `text` says, or an empty one if that is nil. `address` and `base` as in `document_note`
+// A document for a frame, with what `text` says, or an empty one if that is nil. `address` and `base` as in `document_note`, and `type`
+// as in `page_type`
 @(private)
-frame_document :: proc "contextless" (d: ^Dom, address, base: string, text: ^js.String) -> (root: Id, v: Value, ok: bool) {
+frame_document :: proc "contextless" (d: ^Dom, address, base: string, text: ^js.String, type := PAGE_HTML) -> (root: Id, v: Value, ok: bool) {
 	quirks := true // https://html.spec.whatwg.org/multipage/document-sequences.html#creating-a-new-browsing-context
-	if text != nil {
+	if text != nil && type != PAGE_HTML { // https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-xml
+		root, v = document_of(d, markup_read(d, 0, text, is_xml = true) or_return) or_return
+		document_note(d, root, "type", type) or_return
+		quirks = false
+	} else if text != nil {
 		root, v = document_read(d, text, &quirks, shadows = true) or_return
 		quirks &&= address != "about:srcdoc" // https://html.spec.whatwg.org/multipage/parsing.html#the-initial-insertion-mode
 	} else {
@@ -677,8 +682,8 @@ without_fragment :: proc "contextless" (address: string) -> string {
 Frame_Page :: struct {
 	asked:      html.Ref,
 	text, name: string, // the bytes of the page, and where it is from
+	type:       string, // as in `page_type`, or "" if it is no page
 	said:       charset.Encoding, // by its server
-	is_there:   bool,
 	is_empty:   bool, // a file with nothing in it, which nobody has called a page
 }
 
@@ -699,7 +704,7 @@ frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 		}
 		is_own := f.asked == f.element
 		f.asked = {}
-		if page.is_empty && !page.is_there && is_own && f.delays && d.state != .Complete {
+		if page.is_empty && page.type == "" && is_own && f.delays && d.state != .Complete {
 			f.is_held = true
 			return true
 		}
@@ -710,7 +715,7 @@ frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 		origin := origin_write(page.name, theirs[:])
 		is_ours := origin == "null" || origin == origin_write(d.address, ours[:]) // the program can have a name of its own for it
 		// A form has an answer, whatever is in it. Elsewhere we do not know what an empty file is.
-		if address == js.NULL || !page.is_there && !(page.is_empty && f.by_form) || !is_ours {
+		if address == js.NULL || page.type == "" && !(page.is_empty && f.by_form) || !is_ours {
 			return frame_show(d, f, element, address, nil)
 		}
 		if origin != "null" { // its server may have sent us on
@@ -727,7 +732,7 @@ frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 		spend(d, len(data) / 32)
 		text := js.string_decoded(&d.vm, data[skip:], encoding) or_return
 		js.keep(&d.vm, text)
-		return frame_show(d, f, element, address, js.as_string(text), encoding)
+		return frame_show(d, f, element, address, js.as_string(text), encoding, page.type if page.type != "" else PAGE_HTML)
 	}
 	if d.ended != .None {
 		return
@@ -740,9 +745,13 @@ frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 	jobs_run(d)
 }
 
-// Whether a file is called what servers send as HTML, such as one that begins with a letter or with <?xml
+// The types of what a frame reads as a page. All but the first are XML. https://mimesniff.spec.whatwg.org/#xml-mime-type
+PAGE_HTML :: "text/html"
+PAGE_XML :: "application/xml"
+
+// As what servers send a file that is called so, or "" if that is no page
 @(private)
-is_page_name :: proc "contextless" (name: string) -> bool {
+page_type :: proc "contextless" (name: string) -> string {
 	path := name
 	for i in 0 ..< len(name) {
 		if name[i] == '?' || name[i] == '#' {
@@ -750,12 +759,12 @@ is_page_name :: proc "contextless" (name: string) -> bool {
 			break
 		}
 	}
-	for end in ([2]string{".html", ".htm"}) {
-		if len(path) > len(end) && strings.equal_fold(path[len(path) - len(end):], end) {
-			return true
+	for known in ([?][2]string{{".html", PAGE_HTML}, {".htm", PAGE_HTML}, {".xml", PAGE_XML}, {".xhtml", "application/xhtml+xml"}, {".xht", "application/xhtml+xml"}, {".svg", "image/svg+xml"}}) {
+		if end := known[0]; len(path) > len(end) && strings.equal_fold(path[len(path) - len(end):], end) {
+			return known[1]
 		}
 	}
-	return false
+	return ""
 }
 
 // Whether a text whose type nobody has said is HTML. https://mimesniff.spec.whatwg.org/#identifying-a-resource-with-an-unknown-mime-type
@@ -778,9 +787,9 @@ is_markup :: proc "contextless" (text: string) -> bool {
 
 // Has a frame show something else, and begins with the scripts and frames in that. `page` is what was fetched, or nil.
 @(private)
-frame_show :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value, page: ^js.String, encoding := charset.Encoding.Utf8) -> bool {
+frame_show :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value, page: ^js.String, encoding := charset.Encoding.Utf8, type := PAGE_HTML) -> bool {
 	vm := &d.vm
-	root := frame_fill(d, f, element, wanted, page) or_return
+	root := frame_fill(d, f, element, wanted, page, type) or_return
 	if root != 0 && encoding != .Utf8 {
 		document_note(d, root, "charset", charset.names[encoding]) or_return
 	}
@@ -1014,7 +1023,7 @@ has_policy :: proc "contextless" (d: ^Dom, root: Id) -> bool {
 
 // The new document, or 0 if there is none
 @(private)
-frame_fill :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value, page: ^js.String) -> (root: Id, ok: bool) {
+frame_fill :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value, page: ^js.String, type: string) -> (root: Id, ok: bool) {
 	vm := &d.vm
 	room: [url.BYTES_MOST]u8
 	base := base_of(d, room[:], owner_of(d, element))
@@ -1038,7 +1047,7 @@ frame_fill :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value
 	}
 	v := Value(js.NULL)
 	if is_there {
-		root, v = frame_document(d, address, base, text) or_return
+		root, v = frame_document(d, address, base, text, type) or_return
 		if f.referrer != nil {
 			document_note(d, root, "referrer", js.string_text(f.referrer, nil)) or_return // which is ASCII
 		}
