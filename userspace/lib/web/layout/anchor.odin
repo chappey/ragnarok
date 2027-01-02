@@ -123,11 +123,11 @@ part_find :: proc "contextless" (a: ^Asking, option: css.Option) -> (part: Part,
 	case .Side_X, .X: first_x = true
 	case .Side_Y, .Y: // never the first: see css.Area
 	case .Inline:     // nor is that
-	case .Block, .Either: first_x = is_upright(s if sides[0].own else around)
+	case .Block, .Either: first_x = css.is_upright(s if sides[0].own else around)
 	case .All, .Center:
 		#partial switch sides[1].axis {
 		case .Side_Y, .Y: first_x = true
-		case:             first_x = is_upright(s if sides[1].own else around)
+		case:             first_x = css.is_upright(s if sides[1].own else around)
 		}
 	}
 	from, size := [2]f32{a.area.x, a.area.y}, [2]f32{a.area.w, a.area.h}
@@ -142,7 +142,7 @@ part_find :: proc "contextless" (a: ^Asking, option: css.Option) -> (part: Part,
 		} else if side.axis != .All {
 			is_end := side.is_end
 			if side.axis != .Side_X && side.axis != .Side_Y {
-				is_end = is_end != begins_behind(s if side.own else around, is_x)
+				is_end = is_end != css.flow_axes(s if side.own else around).back[axis]
 			}
 			lines = {1 if side.spans else 2, 3} if is_end else {0, 2 if side.spans else 1}
 		}
@@ -170,7 +170,7 @@ part_find :: proc "contextless" (a: ^Asking, option: css.Option) -> (part: Part,
 part_place :: proc "contextless" (l: ^Layout, box, holder: u32, part: ^Part, axis: int, room: [2]f32, size: f32, own: css.Word) -> f32 {
 	around := &l.c.styles[l.boxes[holder if holder != 0 else 1].style]
 	spare := room[1] - room[0] - size
-	back := begins_behind(around, axis == 0)
+	back := css.flow_axes(around).back[axis]
 	at := room[0]
 	word := aligned(own, spare)
 	#partial switch word {
@@ -183,7 +183,7 @@ part_place :: proc "contextless" (l: ^Layout, box, holder: u32, part: ^Part, axi
 	case .Center: at += spare / 2
 	case .Left:
 	case .Right: at += spare
-	case .Self_Start, .Self_End: at += spare if (word == .Self_End) != begins_behind(style(l, box), axis == 0) else 0
+	case .Self_Start, .Self_End: at += spare if (word == .Self_End) != css.flow_axes(style(l, box)).back[axis] else 0
 	case: at += spare if (word == .End || word == .Flex_End) != back else 0
 	}
 	if own == .Unsafe_Center || own == .Unsafe_End {
@@ -220,10 +220,10 @@ answer :: proc "contextless" (user_ptr: rawptr, ask: ^css.Anchor_Ask) -> (px: f3
 		case .Same:
 		case .Width:       wide = true
 		case .Height:      wide = false
-		case .Block:       wide = is_upright(around)
-		case .Inline:      wide = !is_upright(around)
-		case .Self_Block:  wide = is_upright(s)
-		case .Self_Inline: wide = !is_upright(s)
+		case .Block:       wide = css.is_upright(around)
+		case .Inline:      wide = !css.is_upright(around)
+		case .Self_Block:  wide = css.is_upright(s)
+		case .Self_Inline: wide = !css.is_upright(s)
 		}
 		return r.w if wide else r.h, true
 	}
@@ -245,7 +245,7 @@ answer :: proc "contextless" (user_ptr: rawptr, ask: ^css.Anchor_Ask) -> (px: f3
 	case .Part, .Start, .End, .Self_Start, .Self_End:
 		is_own := ask.side == .Self_Start || ask.side == .Self_End
 		part = ask.part / 100 if ask.side == .Part else 1 if ask.side == .End || ask.side == .Self_End else 0
-		part = 1 - part if begins_behind(s if is_own else around, is_x) else part
+		part = 1 - part if css.flow_axes(s if is_own else around).back[0 if is_x else 1] else part
 	}
 	r := anchor_find(a, name) or_return
 	if name == css.anchor_default(l.c, s) { // only that one is followed
@@ -265,23 +265,6 @@ answer :: proc "contextless" (user_ptr: rawptr, ask: ^css.Anchor_Ask) -> (px: f3
 	}
 	at := r.y + part * r.h
 	return a.area.y + a.area.h - at if is_end else at - a.area.y, true
-}
-
-// Whether lines run down. Text never does that here, but the names of the sides go by it.
-@(private)
-is_upright :: proc "contextless" (s: ^css.Style) -> bool {
-	return s.word[.Writing_Mode] != .Horizontal_Tb && s.word[.Writing_Mode] != .None_Such
-}
-
-// Whether the start is at the right, or at the bottom. https://www.w3.org/TR/css-writing-modes-4/#logical-to-physical
-@(private)
-begins_behind :: proc "contextless" (s: ^css.Style, is_x: bool) -> bool {
-	mode := s.word[.Writing_Mode]
-	switch {
-	case !is_upright(s): return is_x && from_right(s)
-	case is_x: return mode == .Vertical_Rl || mode == .Sideways_Rl
-	}
-	return from_right(s) != (mode == .Sideways_Lr)
 }
 
 // The last one with that name that is acceptable. https://drafts.csswg.org/css-anchor-position-1/#target

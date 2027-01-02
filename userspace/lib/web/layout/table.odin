@@ -207,7 +207,7 @@ column_at :: proc "contextless" (l: ^Layout, table: u32, column: int) -> u32 {
 // Gives the columns their places, for their backgrounds.
 @(private)
 columns_place :: proc "contextless" (l: ^Layout, table: u32, g: ^Grid, top, h: f32) {
-	turned := from_right(style(l, table)) // https://www.w3.org/TR/CSS22/tables.html#model: the first column is at the right
+	turned := l.boxes[table].axes.back.x // https://www.w3.org/TR/CSS22/tables.html#model: the first column is at the right
 	x := l.boxes[table].pad[.Right if turned else .Left] + g.space_x
 	column := 0
 	for child := l.boxes[table].first; child != 0; child = l.boxes[child].next {
@@ -302,7 +302,7 @@ edges_share :: #force_no_inline proc "contextless" (l: ^Layout, table: u32) {
 	}
 	t.shared, t.edges = true, {}
 	start, stop := css.Side.Left, css.Side.Right
-	if from_right(style(l, table)) {
+	if l.boxes[table].axes.back.x {
 		start, stop = stop, start
 	}
 	for &p in places {

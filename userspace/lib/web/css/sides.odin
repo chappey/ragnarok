@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package css
 
 import "lib:web/html"
@@ -8,7 +9,33 @@ Properties that speak of the start and the end of a line instead of the left and
 A sheet is read before anybody knows which way an element runs. So what such a property sets is kept under the name that it has in
 a page from left to right, with Decl.flows, and until all winners are known it is beside them: see flows_settle. Text is never
 vertical here, and a page that asks for that is laid out as if it ran across, so the start of a block is always its top.
+Which way an element says that it runs is in its Flow_Axes, and lib:web/layout/axes.odin decides which boxes are laid out like that.
 */
+
+// Which way the lines and the blocks in an element run. https://www.w3.org/TR/css-writing-modes-4/#logical-to-physical
+Flow_Axes :: struct {
+	down: bool, // lines run down, and blocks stand beside each other
+	back: [2]bool, // what runs across begins at the right, and what runs down at the bottom
+}
+
+flow_axes :: proc "contextless" (s: ^Style) -> Flow_Axes {
+	mode := s.word[.Writing_Mode]
+	if !is_upright(s) {
+		return {back = {from_right(s), false}}
+	}
+	return {true, {mode == .Vertical_Rl || mode == .Sideways_Rl, from_right(s) != (mode == .Sideways_Lr)}}
+}
+
+// Whether lines run down
+is_upright :: #force_inline proc "contextless" (s: ^Style) -> bool {
+	return s.word[.Writing_Mode] != .Horizontal_Tb && s.word[.Writing_Mode] != .None_Such
+}
+
+// Whether the letters in such lines stand one below the other, and are not turned with the line.
+// https://www.w3.org/TR/css-writing-modes-4/#typographic-mode
+has_vertical_type :: #force_inline proc "contextless" (s: ^Style) -> bool {
+	return s.word[.Writing_Mode] == .Vertical_Rl || s.word[.Writing_Mode] == .Vertical_Lr
+}
 
 // Whether what is in a box begins at its right. https://www.w3.org/TR/css-writing-modes-3/#direction
 from_right :: #force_inline proc "contextless" (s: ^Style) -> bool {

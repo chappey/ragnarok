@@ -9,9 +9,7 @@ import "lib:web/css"
 @(private)
 Flex :: struct {
 	box:       u32,
-	turned:    bool, // its rows run down: see flex_turns
-	back:      bool, // the container begins at its right
-	below:     bool, // it begins at its bottom
+	axes:      css.Flow_Axes, // those of the box: whether its rows run down, and where it begins
 	is_row:    bool,
 	wraps:     bool,
 	balances:  bool, // and its lines are to be about as long as each other
@@ -32,30 +30,12 @@ Flex :: struct {
 flex_new :: proc "contextless" (l: ^Layout, box: u32) -> Flex {
 	s := style(l, box)
 	direction := s.word[.Flex_Direction]
-	turned := flex_turns(l, box)
-	l.boxes[box].turned = turned
+	axes := l.boxes[box].axes
 	return {
-		box = box, turned = turned, is_row = (direction == .Row || direction == .Row_Reverse) != turned,
-		back = begins_behind(s, true) if turned else from_right(s), below = turned && begins_behind(s, false),
+		box = box, axes = axes, is_row = (direction == .Row || direction == .Row_Reverse) != axes.down,
 		wraps = s.word[.Flex_Wrap] != .Nowrap, balances = balances(s), lines = lines_asked(l, s),
 		backwards = direction == .Row_Reverse || direction == .Column_Reverse, upside = is_upside(s), inside = -1,
 	}
-}
-
-// Whether the rows of a container run down, as its lines would. https://www.w3.org/TR/css-flexbox-1/#flex-direction-property
-// Our choice, as text never runs down here: only if none stands in it by itself, and if what is around it runs across. A page that is
-// vertical as a whole is laid out as if it was not, with all that it says of blocks and lines.
-@(private)
-flex_turns :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-	if !is_upright(style(l, box)) || is_upright(style(l, l.boxes[box].parent)) {
-		return false
-	}
-	for child := l.boxes[box].first; child != 0; child = l.boxes[child].next {
-		if k := &l.boxes[child]; k.kind == .Lines && k.solid {
-			return false
-		}
-	}
-	return true
 }
 
 // In Layout.columns
@@ -222,15 +202,15 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 		side := f.cross - at - line.size if f.upside else at
 		flex_place(l, &f, &line, side)
 		if len(spots) > 0 {
-			mirrored := f.below if f.is_row else f.back
+			mirrored := f.axes.back[1 if f.is_row else 0]
 			spots[i] = {b.pad[.Top if f.is_row else .Left] + (f.cross - side - line.size if mirrored else side), line.size}
 		}
 		at += line.size + gap_cross + between
 	}
-	for item := item_next(l, b.first); item != 0 && f.back; item = item_next(l, l.boxes[item].next) { // from here on x is from the left
+	for item := item_next(l, b.first); item != 0 && f.axes.back.x; item = item_next(l, l.boxes[item].next) { // from here on x is from the left
 		turn_over(&l.boxes[item], b.pad[.Left], f.room)
 	}
-	for item := item_next(l, b.first); item != 0 && f.below; item = item_next(l, l.boxes[item].next) { // and y from the top
+	for item := item_next(l, b.first); item != 0 && f.axes.back.y; item = item_next(l, l.boxes[item].next) { // and y from the top
 		turn_under(&l.boxes[item], b.pad[.Top], f.cross if f.is_row else f.main)
 	}
 
@@ -321,7 +301,7 @@ auto_margins :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32, upright: bo
 	s := style(l, item)
 	before = s.length[.Margin_Top if upright else .Margin_Left].kind == .Auto
 	after = s.length[.Margin_Bottom if upright else .Margin_Right].kind == .Auto
-	if f.below if upright else f.back {
+	if f.axes.back[1 if upright else 0] {
 		return after, before
 	}
 	return
@@ -330,7 +310,7 @@ auto_margins :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32, upright: bo
 // The margin of an item on the side where the lines of a column begin
 @(private = "file")
 margin_beside :: proc "contextless" (f: ^Flex, k: ^Box) -> f32 {
-	return k.margin[.Right if f.back else .Left]
+	return k.margin[.Right if f.axes.back.x else .Left]
 }
 
 // Whether an item asks with `height: stretch` for the height of its line, as the container has none of its own. Its margins and how it
@@ -812,7 +792,7 @@ flex_measure :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item
 		if basis.kind == .Auto {
 			basis = s.length[.Height]
 		}
-		is_fixed := f.known || f.turned || basis.kind == .Length && basis.part == 0
+		is_fixed := f.known || f.axes.down || basis.kind == .Length && basis.part == 0
 		if !is_fixed && (k.kind == .Block || k.kind == .Picture || k.kind == .Control) {
 			k.h = k.flexed
 		} else if abs(k.flexed - k.h) > 0.01 || is_fixed && k.vague && !k.definite {
@@ -854,7 +834,7 @@ baseline_in :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) -> f32 {
 	if k.baseline >= 0 {
 		return k.baseline
 	}
-	if mode := style(l, item).word[.Writing_Mode]; f.turned && (mode == .Vertical_Rl || mode == .Vertical_Lr) {
+	if f.axes.down && css.has_vertical_type(style(l, item)) {
 		return k.h / 2
 	}
 	return k.h
@@ -948,9 +928,9 @@ flex_side :: proc "contextless" (l: ^Layout, f: ^Flex, word: css.Word) -> css.Wo
 		return word
 	}
 	if f.is_row {
-		return side_word(word, f.back)
+		return side_word(word, f.axes.back.x)
 	}
-	return side_word(word, from_right(style(l, f.box))) if f.turned else .Start
+	return side_word(word, from_right(style(l, f.box))) if f.axes.down else .Start
 }
 
 // How far from the upper or left side of its line an item is, after it has got its size there

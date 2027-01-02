@@ -74,7 +74,7 @@ is_own_flow :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	// That of the body is for the window. https://www.w3.org/TR/css-overflow-3/#overflow-propagation
 	is_cut := scrolls(s.word[.Overflow_X]) || scrolls(s.word[.Overflow_Y])
 	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body || keeps_page(l)) || is_fieldset(l, box) ||
-		s.word[.Display] == .Flow_Root || is_upright(s) && is_aside(l, box) || s.clamps || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
+		s.word[.Display] == .Flow_Root || b.axes.down || s.clamps || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
 		s.rare != 0 && b.kind == .Block && (css.has_columns(l.c, s) || css.keeps_of(l.c, s) & {.Layout, .Paint} != {})
 }
 
@@ -156,7 +156,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		lay_alone(l, legend, w - across(b.pad), shrink(l, legend, w - across(b.pad)))
 		border := s_top(l, box)
 		k.x, k.y = b.pad[.Left] + k.margin[.Left], 0
-		if from_right(style(l, box)) {
+		if b.axes.back.x {
 			k.x = w - b.pad[.Right] - k.margin[.Right] - k.w
 		}
 		if k.h > border {
@@ -175,7 +175,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	l.span = f.width if strip != 0 else 0
 	f.width = wide
 	clamped := is_clamped(l, box)
-	if strip == 0 && is_aside(l, box) {
+	if strip == 0 && b.axes.down {
 		aside_lay(l, box, &f, inside)
 	} else if clamped {
 		clamped_lay(l, box, &f, inside, height_around)
@@ -215,73 +215,12 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	}
 }
 
-/*
-Whether the boxes in a block stand beside each other, as its lines would run down. https://www.w3.org/TR/css-writing-modes-4/#block-flow
-Our choice, as text never runs down here: only if there is none, nothing floats, and the block and all in it have a size of their own.
-So has a positioned box that goes by where it would have stood: see waiting_lay.
-*/
-@(private)
-is_aside :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-	is_held :: proc "contextless" (l: ^Layout, s: ^css.Style) -> bool {
-		texts := &css.rare_of(l.c, s).anchored
-		for p in ([2]css.Lengths{.Left, .Right}) {
-			if !is_auto(s.length[p]) || s.rare != 0 && texts[p].count > 0 {
-				return true
-			}
-		}
-		return false
-	}
-	b := &l.boxes[box]
-	s := style(l, box)
-	if !is_upright(s) || b.kind != .Block || b.has_legend || s.clamps || !is_sized(l, box) || is_upright(style(l, b.parent)) || s.rare != 0 && css.has_columns(l.c, s) {
-		return false
-	}
-	has_some := false
-	for child := b.first; child != 0; child = l.boxes[child].next {
-		k := &l.boxes[child]
-		if k.out {
-			if !is_held(l, style(l, child)) {
-				is_sized(l, child) or_return
-				has_some = true
-			}
-			continue
-		}
-		if k.kind == .Lines && !k.solid {
-			continue
-		}
-		if k.floats || k.kind == .Lines || !is_sized(l, child) && !is_sized_by_ratio(l, child) {
-			return false
-		}
-		has_some = true
-	}
-	return has_some
-}
-
-// Whether a box says how large it is, whatever is in it or around it
-@(private)
-is_sized :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-	s := style(l, box)
-	return is_fixed(s.length[.Width]) && is_fixed(s.length[.Height])
-}
-
-// Whether it says that of one side, and the other one follows from its ratio
-@(private = "file")
-is_sized_by_ratio :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-	w, h := style(l, box).length[.Width], style(l, box).length[.Height]
-	return ratio_of(l, box) > 0 && (is_fixed(w) && is_auto(h) || is_auto(w) && is_fixed(h))
-}
-
-@(private = "file")
-is_fixed :: #force_inline proc "contextless" (v: css.Len) -> bool {
-	return v.kind == .Length && v.part == 0
-}
-
+// Lays out a block whose boxes stand beside each other. See block_runs_down for what can be in it.
 @(private = "file")
 aside_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, inside: f32) {
 	b := &l.boxes[box]
-	s := style(l, box)
 	b.baseline, b.last_line = -1, -1
-	from_end, from_bottom := begins_behind(s, true), begins_behind(s, false)
+	from_end, from_bottom := b.axes.back.x, b.axes.back.y
 	at: Flow // from the side where the first box is
 	for child := b.first; child != 0; child = l.boxes[child].next {
 		k := &l.boxes[child]
@@ -395,7 +334,7 @@ children_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, w, inside
 child_lay :: proc "contextless" (l: ^Layout, box, child: u32, f: ^Flow, x, w, inside: f32) {
 	b, k := &l.boxes[box], &l.boxes[child]
 	if k.out {
-		k.x, k.y = b.pad[.Left] + (w if from_right(style(l, box)) else 0), f.y + f.more + f.less
+		k.x, k.y = b.pad[.Left] + (w if b.axes.back.x else 0), f.y + f.more + f.less
 		wait(l, child)
 	} else if k.floats {
 		lay_alone(l, child, w, height_around = inside)
@@ -487,7 +426,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	}
 	if !sized {
 		w = room - (across(b.margin) if !is_beside else 0)
-		if (b.kind == .Table || b.kind == .Picture || b.kind == .Control || b.kind == .Flex && is_auto(s.length[.Width]) && flex_turns(l, box)) && !fills {
+		if (b.kind == .Table || b.kind == .Picture || b.kind == .Control || b.kind == .Flex && is_auto(s.length[.Width]) && b.axes.down) && !fills {
 			w = shrink(l, box, w) // the last of them as its lines would stand beside each other: https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows
 			edges_make(l, box, around)
 		} else {
@@ -998,11 +937,8 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 		static = {px + parent.pad[.Left], py + parent.pad[.Top], parent.w - across(parent.pad), parent.h - upright(parent.pad)}
 		word, back = static_words(l, b.parent, box)
 	} else {
-		back = parent.from_right if parent.kind == .Lines else from_right(style(l, b.parent))
-		if is_aside(l, b.parent) { // the next box there would begin at another side
-			back = begins_behind(style(l, b.parent), true)
-			word[1] = .End if begins_behind(style(l, b.parent), false) else .Start
-		}
+		back = parent.from_right if parent.kind == .Lines else parent.axes.back.x
+		word[1] = .End if parent.axes.back.y else .Start
 	}
 	if b.fixed { // the holder is a grid: see areas_give
 		area = {area.x + b.flexed, area.y + b.base, b.w, b.h}
@@ -1013,8 +949,8 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	fits := placing_try(l, &p, {})
 	if order := css.try_order_of(l.c, s); order != .Normal {
 		// https://drafts.csswg.org/css-anchor-position-1/#position-try-order-property: what has the most room is tried first
-		down := order == .Most_Height || order == (.Most_Inline if is_upright(s) else .Most_Block)
-		count := 1 + css.fallbacks_of(l.c, s, options[1:], is_upright(s)) // the first is the box as it is
+		down := order == .Most_Height || order == (.Most_Inline if css.is_upright(s) else .Most_Block)
+		count := 1 + css.fallbacks_of(l.c, s, options[1:], css.is_upright(s)) // the first is the box as it is
 		rooms: [FALLBACKS_MOST + 1]f32
 		for i in 0 ..< count {
 			if i > 0 {
@@ -1044,7 +980,7 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 			}
 		}
 	} else if !fits { // https://drafts.csswg.org/css-anchor-position-1/#fallback-apply
-		count := css.fallbacks_of(l.c, s, options[:FALLBACKS_MOST], is_upright(s))
+		count := css.fallbacks_of(l.c, s, options[:FALLBACKS_MOST], css.is_upright(s))
 		for option in options[:count] {
 			if fits || !may_repeat(l) {
 				break
@@ -1282,12 +1218,12 @@ static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]
 	if !f.is_row {
 		words = {words[1], words[0]}
 	}
-	if f.below {
+	if f.axes.back.y {
 		words[1] = .End if words[1] == .Start else .Start if words[1] == .End || words[1] == .Safe_End else words[1]
 	}
-	back = f.back if is_flex else columns_back(l, parent)
+	back = l.boxes[parent].axes.back.x
 	if is_turned(l, parent) { // Then it is where the first row would be: https://www.w3.org/TR/css-writing-modes-4/#block-flow
-		back = s.word[.Writing_Mode] == .Vertical_Rl || s.word[.Writing_Mode] == .Sideways_Rl
+		back = css.is_upright(s) && css.flow_axes(s).back.x
 	}
 	return
 }

@@ -72,7 +72,7 @@ shape_of :: proc "contextless" (s: ^Style) -> Emphasis_Shape {
 	if s.emphasis.shape != .Plain {
 		return s.emphasis.shape
 	}
-	return .Sesame if s.word[.Writing_Mode] == .Vertical_Rl || s.word[.Writing_Mode] == .Vertical_Lr else .Circle
+	return .Sesame if has_vertical_type(s) else .Circle
 }
 
 // `none`, a string, or a shape and whether it is filled, in any order

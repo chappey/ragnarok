@@ -51,7 +51,8 @@ Box :: struct {
 	style:   u32,
 	kind:    Kind,
 	solid:   bool, // Lines: there is something in it to see
-	turned:  bool, // Lines: some of it can run from right to left, so each line is put in order: see bidi_make. Grid: see is_aside_grid. Flex: see flex_turns
+	axes:    css.Flow_Axes, // which way it is laid out, which is not always what its style asks for: see axes.odin
+	turned:  bool, // Lines: some of it can run from right to left, so each line is put in order: see bidi_make
 	from_right: bool, // Lines: they begin at the right
 	noted:   bool, // Lines: there are annotations in it, see ruby.odin
 	floats, out: bool, // it floats, or is positioned
@@ -505,6 +506,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	children_build(l, root, top)
 	l.c.used = used
 	for box in 1 ..< u32(l.box_count) {
+		l.boxes[box].axes = axes_find(l, box)
 		if l.boxes[box].kind == .Lines {
 			bidi_make(l, box)
 			if l.has_notes {

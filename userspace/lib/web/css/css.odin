@@ -102,7 +102,7 @@ Words :: enum u8 {
 	Box_Orient, // of a -webkit-box, vertical or horizontal
 	Pointer_Events, // none if it lets the pointer through
 	Scrollbar_Width,
-	Writing_Mode, // for the axes of subgrids alone: text is never vertical here
+	Writing_Mode, // see Flow_Axes: text is never vertical here
 	Direction, Unicode_Bidi, // see lib:web/layout/order.odin
 	Break_Before, Break_After, Break_Inside, Box_Decoration_Break, Column_Fill, Column_Span, Column_Wrap, Margin_Trim, // see lib:web/layout/columns.odin
 	Column_Rule_Break, Row_Rule_Break, Column_Rule_Seen, Row_Rule_Seen, Rule_Overlap, // see lib:web/layout/gaps.odin

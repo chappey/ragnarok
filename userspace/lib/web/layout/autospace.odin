@@ -74,7 +74,7 @@ beside_space :: proc "contextless" (l: ^Layout, own: ^css.Style, beside: ^Beside
 	if last.above == item.above {
 		s = &l.c.styles[item.style]
 	}
-	if s.word[.Writing_Mode] == .Vertical_Rl || s.word[.Writing_Mode] == .Vertical_Lr {
+	if css.has_vertical_type(s) {
 		return
 	}
 	letters, digits := true, true

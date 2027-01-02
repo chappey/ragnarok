@@ -138,10 +138,10 @@ flex_keep :: proc "contextless" (l: ^Layout, f: ^Flex, lines: int) -> []Spot {
 	if r := css.rare_of(l.c, s); !css.rule_shows(r, 0) && !css.rule_shows(r, 1) {
 		return nil
 	}
-	g := Gaps{flex = true, stack = 1 if f.is_row else 0, mirrored = f.back}
+	g := Gaps{flex = true, stack = 1 if f.is_row else 0, mirrored = f.axes.back.x}
 	g.count[g.stack] = u32(lines)
-	g.turned[1 - g.stack] = f.backwards != (f.back if f.is_row else f.below)
-	g.turned[g.stack] = f.upside != (f.below if f.is_row else f.back)
+	g.turned[1 - g.stack] = f.backwards != f.axes.back[0 if f.is_row else 1]
+	g.turned[g.stack] = f.upside != f.axes.back[1 if f.is_row else 0]
 	if !spots_take(l, b, &g) {
 		return nil
 	}
@@ -163,7 +163,7 @@ gaps_keep :: proc "contextless" (l: ^Layout, p: ^Plan, start, end: f32, whole: [
 	if !(p.lanes || p.axis[0].sub || p.axis[1].sub || PLAIN_LINES) || !css.rule_shows(r, 0) && !css.rule_shows(r, 1) {
 		return
 	}
-	g := Gaps{lanes = p.lanes, lane = p.lane, mirrored = columns_back(l, p.box)}
+	g := Gaps{lanes = p.lanes, lane = p.lane, mirrored = b.axes.back.x}
 	for &a, i in p.axis {
 		g.count[i] = u32(a.count) if !p.lanes || i == p.lane else 0
 		g.turned[i] = p.back[i] != (i == 0 && g.mirrored)

@@ -239,9 +239,9 @@ baseline_out :: proc "contextless" (l: ^Layout, box: u32) {
 // Whether the lines of some child run the other way. Those are not laid out like that, so there is nothing that could be cut.
 @(private)
 turns_inside :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-	upright_ := is_upright(style(l, box))
+	upright_ := css.is_upright(style(l, box))
 	for child := l.boxes[box].first; child != 0; child = l.boxes[child].next {
-		if l.boxes[child].kind != .Lines && is_upright(style(l, child)) != upright_ {
+		if l.boxes[child].kind != .Lines && css.is_upright(style(l, child)) != upright_ {
 			return true
 		}
 	}
@@ -1533,7 +1533,7 @@ line_next :: proc "contextless" (l: ^Layout, box, item: u32) -> u32 {
 	if next != 0 && l.boxes[next].column == k.column && old_y(&l.boxes[next]) >= old_y(k) {
 		return next
 	}
-	if f := flex_new(l, box); f.is_row || f.backwards == f.below {
+	if f := flex_new(l, box); f.is_row || f.backwards == f.axes.back.y {
 		return 0
 	}
 	before := u32(0) // they go up

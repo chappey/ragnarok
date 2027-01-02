@@ -15,7 +15,7 @@ rows are only known once all of that has its height, so the subgrid is laid out 
 its width is found again too, as what is in it can be as wide as its rows are high: see item_widths.
 
 All of this counts from where the lines begin. With columns from right to left, the items are turned over at the very end,
-and a subgrid that goes the other way than the grid around it has its tracks the other way round: see columns_back.
+and a subgrid that goes the other way than the grid around it has its tracks the other way round: see Box.axes.
 
 Grid lanes have tracks in one direction only, and put each item into those that end first in the other one.
 https://drafts.csswg.org/css-grid-3/#grid-lanes-layout-algorithm
@@ -146,50 +146,6 @@ plan_close :: proc "contextless" (l: ^Layout, p: ^Plan) {
 	l.column_count, l.plan = p.kept, p.last
 }
 
-// Whether the columns of a subgrid are the rows of the grid around it, as one of them has vertical writing. That is all
-// that counts of it: a grid that is vertical as a whole is laid out like any other, as its text is, but for those of is_aside_grid.
-// https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows
-@(private)
-is_turned :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-	b := &l.boxes[box]
-	if b.kind != .Grid || l.boxes[b.parent].kind != .Grid {
-		return (b.kind == .Grid || b.kind == .Flex) && b.turned
-	}
-	s := style(l, box)
-	rare := css.rare_of(l.c, s)
-	if !css.is_subgrid(l.c, rare.columns) && !css.is_subgrid(l.c, rare.rows) {
-		return false
-	}
-	crosses := (s.word[.Writing_Mode] == .Horizontal_Tb) != (style(l, b.parent).word[.Writing_Mode] == .Horizontal_Tb)
-	return crosses != is_turned(l, b.parent)
-}
-
-// Whether the columns of a vertical grid are its rows here. Our choice, as is_aside for blocks: only if the grid and all in it have a
-// size of their own. It is asked once, for Box.turned.
-@(private = "file")
-is_aside_grid :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-	b, s := &l.boxes[box], style(l, box)
-	if !is_upright(s) || !is_sized(l, box) || l.boxes[b.parent].kind == .Grid || is_upright(style(l, b.parent)) || contains(l, b) != .None {
-		return false
-	}
-	if lanes, _ := lanes_is(l, box); lanes || b.first == 0 {
-		return false
-	}
-	for child := b.first; child != 0; child = l.boxes[child].next {
-		k := &l.boxes[child]
-		if k.kind == .Lines && !k.solid {
-			continue
-		}
-		if k.out || k.kind == .Lines || !is_sized(l, child) {
-			return false
-		}
-		if rare := css.rare_of(l.c, style(l, child)); k.kind == .Grid && (css.is_subgrid(l.c, rare.columns) || css.is_subgrid(l.c, rare.rows)) {
-			return false
-		}
-	}
-	return true
-}
-
 // Which of the properties are for an axis: those of the columns (0) or of the rows (1)
 @(private)
 axis_name :: proc "contextless" (l: ^Layout, box: u32, which: int) -> int {
@@ -237,25 +193,10 @@ gap_of :: proc "contextless" (l: ^Layout, p: ^Plan, box: u32, which: int) -> f32
 	return p.axis[which].gap
 }
 
-// Whether the first column of a grid is at its right. https://www.w3.org/TR/css-grid-1/#grid-concepts
-@(private)
-columns_back :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-	if l.boxes[box].kind == .Grid && l.boxes[box].turned {
-		return begins_behind(style(l, box), true)
-	}
-	return from_right(style(l, box)) && !is_turned(l, box)
-}
-
-// Whether the first row is at its bottom, as columns are where text runs up. See is_aside_grid.
-@(private)
-rows_back :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-	return l.boxes[box].turned && begins_behind(style(l, box), false)
-}
-
 // Whether a subgrid counts its tracks the other way than the grid around it.
 @(private)
 sub_back :: proc "contextless" (l: ^Layout, box: u32, which: int) -> bool {
-	return which == 0 && columns_back(l, box) != columns_back(l, l.boxes[box].parent)
+	return which == 0 && l.boxes[box].axes.back.x != l.boxes[l.boxes[box].parent].axes.back.x
 }
 
 // Margin, border and padding at both ends, `back` if the first one is at the right
@@ -305,7 +246,7 @@ leaf_tracks :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, item: u32, 
 		}
 		at, span := item_tracks(b, which)
 		half := (gap_of(l, p, box, which) - gap_of(l, p, b.parent, which)) / 2
-		first, last := edges_of(b, which, columns_back(l, b.parent))
+		first, last := edges_of(b, which, l.boxes[b.parent].axes.back.x)
 		before += half if !begins else max(first, half) if loose else first
 		after += half if !ends else max(last, half) if loose else last
 		all = tracks_around(l, p, which, box)
@@ -349,7 +290,7 @@ axis_take :: proc "contextless" (l: ^Layout, p: ^Plan, which: int) {
 	a, o := &p.axis[which], &p.outer.axis[which]
 	b := &l.boxes[p.box]
 	from, _ := item_tracks(b, which)
-	before, after := edges_of(b, which, columns_back(l, b.parent))
+	before, after := edges_of(b, which, l.boxes[b.parent].axes.back.x)
 	half := (a.gap - o.gap) / 2
 	corner := o.tracks[from].at + before
 	for &t, i in a.tracks[:a.count] {
@@ -1232,7 +1173,7 @@ axis_size :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, room: f32, fi
 				from, count, before, after := leaf_tracks(l, p, which, item, shift)
 				if count > 1 && sub_is(l, item, which) { // its edges alone: https://www.w3.org/TR/css-grid-2/#subgrid-edge-placeholders
 					if span == 1 {
-						first, last := edges_of(&l.boxes[item], which, columns_back(l, p.box))
+						first, last := edges_of(&l.boxes[item], which, l.boxes[p.box].axes.back.x)
 						first, last = first + before, last + after
 						fit(&tracks[from], {first, first, first, first}, room, of)
 						fit(&tracks[from + count - 1], {last, last, last, last}, room, of)
@@ -1537,7 +1478,6 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	}
 	room := b.w - across(b.pad)
 	inside := max(known - upright(b.pad), 0) if is_known else f32(-1)
-	b.turned = is_aside_grid(l, box)
 	p: Plan
 	plan_open(l, &p, box, room, inside) or_return
 	defer plan_close(l, &p)
@@ -1547,7 +1487,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	if axis_name(l, box, 0) == 1 {
 		contents = {contents[1], contents[0]}
 	}
-	back := columns_back(l, box)
+	back := b.axes.back.x
 	contents = {flow_word(l, box, 0, side_word(contents[0], back)), flow_word(l, box, 1, contents[1])}
 	fills :: proc "contextless" (word: css.Word) -> bool {
 		return word == .Normal || word == .Stretch
@@ -1726,7 +1666,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	for item := first; item != 0 && back; item = item_next(l, l.boxes[item].next) { // from here on x is from the left
 		turn_over(&l.boxes[item], b.pad[.Left], room)
 	}
-	if rows_back(l, box) {
+	if b.axes.back.y {
 		for item := first; item != 0; item = item_next(l, l.boxes[item].next) {
 			turn_under(&l.boxes[item], b.pad[.Top], inside)
 		}
@@ -1766,7 +1706,7 @@ beside_align :: proc "contextless" (l: ^Layout, box, item: u32, room: f32, back:
 	spare := k.floor - k.flexed - k.w - across(k.margin)
 	is_box := k.kind != .Lines
 	left, right := is_box && s.length[.Margin_Left].kind == .Auto, is_box && s.length[.Margin_Right].kind == .Auto
-	if columns_back(l, box) {
+	if l.boxes[box].axes.back.x {
 		left, right = right, left
 	}
 	if left || right {
@@ -1800,7 +1740,7 @@ areas_give :: proc "contextless" (l: ^Layout, p: ^Plan) {
 		}
 		k := &l.boxes[box]
 		left, right := s.length[.Border_Left_Width].px, s.length[.Border_Right_Width].px
-		back := columns_back(l, p.box)
+		back := l.boxes[p.box].axes.back.x
 		x0, x1 := area_named(l, p, box, 0, b.pad[.Right if back else .Left], right if back else left, b.w - (left if back else right))
 		if back {
 			x0, x1 = b.w - x1, b.w - x0
@@ -1867,7 +1807,7 @@ side_word :: proc "contextless" (word: css.Word, back: bool) -> css.Word {
 
 @(private)
 justify_of :: proc "contextless" (l: ^Layout, box, item: u32) -> css.Word {
-	word, back := item_word(l, box, item, axis_name(l, box, 0)), l.boxes[box].kind == .Grid && columns_back(l, box)
+	word, back := item_word(l, box, item, axis_name(l, box, 0)), l.boxes[box].kind == .Grid && l.boxes[box].axes.back.x
 	return flow_word(l, box, 0, side_word(self_word(l, box, item, 0, word), back))
 }
 
@@ -1878,8 +1818,8 @@ self_word :: proc "contextless" (l: ^Layout, box, item: u32, which: int, word: c
 	if l.boxes[box].kind != .Grid || word != .Self_Start && word != .Self_End {
 		return word
 	}
-	back := columns_back(l, box) if which == 0 else rows_back(l, box)
-	return .Start if (begins_behind(style(l, item), which == 0) == back) == (word == .Self_Start) else .End
+	back := l.boxes[box].axes.back[which]
+	return .Start if (css.flow_axes(style(l, item)).back[which] == back) == (word == .Self_Start) else .End
 }
 
 // How an item stands: in the direction of the lines (0) or across it (1)
