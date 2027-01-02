@@ -71,13 +71,12 @@ Block :: struct {
 	bytes:     []u8,
 	used, decl_count: int,
 	cut, passed_over: bool,
-	item_name: Span,
 }
 
 // What a Block gives as text stays there until something else is done with `c`.
 block_open :: proc "contextless" (b: ^Block, c: ^Sheets, text: string) {
 	b.c, b.count, b.plain_count, b.full, b.out_count, b.work = c, 0, 0, false, 0, 1
-	b.bytes, b.used, b.decl_count, b.cut, b.item_name, b.passed_over = c.bytes, c.used, c.decl_count, c.cut, c.item_name, c.passed_over
+	b.bytes, b.used, b.decl_count, b.cut, b.passed_over = c.bytes, c.used, c.decl_count, c.cut, c.passed_over
 	c.cut, b.names = false, {}
 	middle := c.used + (len(c.bytes) - c.used) / 2
 	c.bytes, b.out = b.bytes[:middle], b.bytes[middle:]
@@ -86,7 +85,7 @@ block_open :: proc "contextless" (b: ^Block, c: ^Sheets, text: string) {
 
 block_close :: proc "contextless" (b: ^Block) {
 	c := b.c
-	c.bytes, c.used, c.decl_count, c.cut, c.item_name, c.passed_over = b.bytes, b.used, b.decl_count, b.cut, b.item_name, b.passed_over
+	c.bytes, c.used, c.decl_count, c.cut, c.passed_over = b.bytes, b.used, b.decl_count, b.cut, b.passed_over
 }
 
 // Whether there was room for everything

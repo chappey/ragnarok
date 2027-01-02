@@ -1,10 +1,11 @@
 #+vet !unused-procedures
 package css
 
+import "lib:strings"
 import "lib:web/html"
 
 // Counters. https://www.w3.org/TR/css-lists-3/#auto-numbering
-// Left out: reversed(), @counter-style, symbols(), and the styles of counter_styles.odin in list-style-type.
+// Left out: @counter-style, symbols(), and the styles of counter_styles.odin in list-style-type.
 
 COUNTERS_MOST :: 128 // our choice: at one place of a page
 
@@ -18,10 +19,10 @@ Counters :: struct {
 
 @(private)
 Counter :: struct {
-	name:   Span,
+	name:   string,
 	value:  i32,
-	owner:  Id, // the element that made it
-	around: Id, // and the one that this is in
+	around: Id, // the element that the one that made it is in
+	reversed: bool, // list items count it down
 	is_wall: bool, // no counter, but where an element begins that keeps its counters to itself. `value` is Counters.quoted there
 }
 
@@ -36,9 +37,9 @@ counter_function_is :: proc "contextless" (name: string) -> bool {
 }
 
 // Whether a value is `none` or a list of names, each of which can have a number behind it. A name can be no word that
-// stands for something else. https://www.w3.org/TR/css-values-4/#custom-idents
+// stands for something else. https://www.w3.org/TR/css-values-4/#custom-idents With `reverses` it can also stand in reversed().
 @(private)
-names_check :: proc "contextless" (c: ^Sheets, from, to: int, numbers: bool) -> (kept: Span, ok: bool) {
+names_check :: proc "contextless" (c: ^Sheets, from, to: int, numbers: bool, reverses := false) -> (kept: Span, ok: bool) {
 	r := Reader{c, from, to}
 	count, behind_name := 0, false
 	for {
@@ -48,11 +49,24 @@ names_check :: proc "contextless" (c: ^Sheets, from, to: int, numbers: bool) -> 
 		case .Ident:
 			name := text_of(c, t.text)
 			#partial switch word_find(name) {
-			case .None: return {}, count == 0 && next_solid(&r).kind == .End
+			case .None: return span(from, to) if numbers else {}, count == 0 && next_solid(&r).kind == .End // no number is not the same as no word about it
 			case .Inherit, .Initial, .Unset, .Revert, .Revert_Layer: return
 			}
 			if !numbers && (html.same(name, "and") || html.same(name, "or") || html.same(name, "not")) {
 				return
+			}
+			count += 1
+			behind_name = true
+		case .Function:
+			if !reverses || !html.same(text_of(c, t.text), "reversed") {
+				return
+			}
+			name := next_solid(&r)
+			if name.kind != .Ident || next_solid(&r).kind != .Close {
+				return
+			}
+			#partial switch word_find(text_of(c, name.text)) {
+			case .None, .Inherit, .Initial, .Unset, .Revert, .Revert_Layer: return
 			}
 			count += 1
 			behind_name = true
@@ -66,26 +80,11 @@ names_check :: proc "contextless" (c: ^Sheets, from, to: int, numbers: bool) -> 
 	}
 }
 
-// Whether a style says itself where the numbers of list items begin
-items_reset :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
-	text := rare_of(c, s).counter_reset
-	if text.count == 0 {
-		return false
-	}
-	r := Reader{c, int(text.at), int(text.at + text.count)}
-	for t := next_solid(&r); t.kind != .End; t = next_solid(&r) {
-		if t.kind == .Ident && text_of(c, t.text) == LIST_ITEM {
-			return true
-		}
-	}
-	return false
-}
-
 // The place of the innermost counter of a name, or -1
 @(private)
-counter_find :: proc "contextless" (c: ^Sheets, all: ^Counters, name: string) -> int {
+counter_find :: proc "contextless" (all: ^Counters, name: string) -> int {
 	for i := all.count - 1; i >= 0; i -= 1 {
-		if !all.list[i].is_wall && text_of(c, all.list[i].name) == name {
+		if !all.list[i].is_wall && all.list[i].name == name {
 			return i
 		}
 	}
@@ -95,8 +94,8 @@ counter_find :: proc "contextless" (c: ^Sheets, all: ^Counters, name: string) ->
 // The same, but only if an element may change it: not from inside of one with `contain: style` around it.
 // https://www.w3.org/TR/css-contain-2/#containment-style
 @(private)
-counter_within :: proc "contextless" (c: ^Sheets, all: ^Counters, name: string) -> int {
-	at := counter_find(c, all, name)
+counter_within :: proc "contextless" (all: ^Counters, name: string) -> int {
+	at := counter_find(all, name)
 	for i := all.count - 1; i > at; i -= 1 {
 		if all.list[i].is_wall {
 			return -1
@@ -107,68 +106,346 @@ counter_within :: proc "contextless" (c: ^Sheets, all: ^Counters, name: string) 
 
 // https://www.w3.org/TR/css-lists-3/#instantiate-counter: one that the element before it made is replaced.
 @(private)
-counter_make :: proc "contextless" (c: ^Sheets, all: ^Counters, name: Span, value: i32, owner, around: Id) -> int {
-	at := counter_within(c, all, text_of(c, name))
-	if at < 0 || all.list[at].around != around {
+counter_make :: proc "contextless" (all: ^Counters, one: Counter) -> int {
+	at := counter_within(all, one.name)
+	if at < 0 || all.list[at].around != one.around {
 		if all.count == COUNTERS_MOST {
 			return -1
 		}
 		at = all.count
 		all.count += 1
 	}
-	all.list[at] = {name = name, value = value, owner = owner, around = around}
+	all.list[at] = one
 	return at
 }
 
-/*
-Does what the style of an element, or of its ::before, says about counters: `around` is the parent. `item` is its number
-in a list, or 0 if it is no item, and `step` how much more that is than the one before. https://www.w3.org/TR/css-lists-3/#auto-numbering
-*/
-counters_enter :: proc "contextless" (c: ^Sheets, all: ^Counters, s: ^Style, owner, around: Id, item := i32(0), step := i32(1)) {
-	r := rare_of(c, s)
-	each :: proc "contextless" (c: ^Sheets, all: ^Counters, text: Span, how: Others, owner, around: Id) -> (own_step: bool) {
-		if text.count == 0 {
-			return
-		}
-		reader := Reader{c, int(text.at), int(text.at + text.count)}
-		t := next_solid(&reader)
-		for t.kind == .Ident {
-			name := t.text
-			own_step |= text_of(c, name) == LIST_ITEM
-			value := i32(1 if how == .Counter_Increment else 0)
-			t = next_solid(&reader)
-			if t.kind == .Number {
-				value = i32(clamp(f64(t.number), -1 << 31, 1 << 31 - 1))
-				t = next_solid(&reader)
-			}
-			if how == .Counter_Reset {
-				counter_make(c, all, name, value, owner, around)
-				continue
-			}
-			at := counter_within(c, all, text_of(c, name))
-			if at < 0 {
-				at = counter_make(c, all, name, 0, owner, around)
-			}
-			if at >= 0 {
-				sum := i64(value) + (i64(all.list[at].value) if how == .Counter_Increment else 0)
-				all.list[at].value = i32(clamp(sum, -1 << 31, 1 << 31 - 1))
-			}
-		}
+// What counter-reset, counter-increment or counter-set says about one counter
+@(private = "file")
+Counter_Change :: struct {
+	name:     string,
+	value:    i32,
+	valued:   bool, // it says a number
+	reversed: bool,
+}
+
+@(private = "file")
+change_next :: proc "contextless" (r: ^Reader) -> (change: Counter_Change, ok: bool) {
+	t := next_solid(r)
+	#partial switch t.kind {
+	case .Ident:
+	case .Function:
+		t = next_solid(r)
+		next_solid(r) // its )
+		change.reversed = true
+	case: return
+	}
+	change.name = text_of(r.c, t.text)
+	if html.same(change.name, "none") {
 		return
 	}
-	each(c, all, r.counter_reset, .Counter_Reset, owner, around)
-	own_step := each(c, all, r.counter_increment, .Counter_Increment, owner, around)
-	if item != 0 && !own_step && c.item_name.count > 0 { // https://www.w3.org/TR/css-lists-3/#list-item-counter
-		if at := counter_within(c, all, LIST_ITEM); at >= 0 && all.list[at].owner == around {
-			all.list[at].value = i32(clamp(i64(all.list[at].value) + i64(step), -1 << 31, 1 << 31 - 1)) // the list says itself where it begins
-		} else {
-			counter_make(c, all, c.item_name, item, owner, around)
+	ahead := r^
+	if number := next_solid(&ahead); number.kind == .Number {
+		change.value, change.valued = integer_read(string(r.c.bytes[number.at:ahead.at]))
+		r^ = ahead
+	}
+	return change, true
+}
+
+@(private = "file")
+changes_of :: proc "contextless" (c: ^Sheets, text: Span) -> Reader {
+	return {c, int(text.at), int(text.at + text.count)}
+}
+
+// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-integers. A Token has not all digits of a large one.
+@(private = "file")
+integer_read :: proc "contextless" (text: string) -> (value: i32, ok: bool) {
+	text := text
+	text = strings.trim(text)
+	below := text != "" && text[0] == '-'
+	if below || text != "" && text[0] == '+' {
+		text = text[1:]
+	}
+	sum := i64(0)
+	for digit in transmute([]u8)text {
+		if !strings.is_digit(digit) {
+			break
+		}
+		sum = min(sum * 10 + i64(digit - '0'), 1 << 31)
+		ok = true
+	}
+	return i32(clamp(-sum if below else sum, -1 << 31, 1 << 31 - 1)), ok
+}
+
+@(private = "file")
+integer_attr :: proc "contextless" (c: ^Sheets, id: Id, name: string) -> (value: i32, ok: bool) {
+	return integer_read(html.attr(c.d, id, name) or_return)
+}
+
+// What a list does to the counter of its items if its style says nothing about counter-reset.
+// https://html.spec.whatwg.org/multipage/grouping-content.html#the-ol-element
+@(private = "file")
+list_begin :: proc "contextless" (c: ^Sheets, id: Id) -> (change: Counter_Change, ok: bool) {
+	if id == GENERATED || c.d.nodes[id].space != .None {
+		return
+	}
+	change.name = LIST_ITEM
+	#partial switch c.d.nodes[id].tag {
+	case .Ul, .Menu, .Dir:
+	case .Ol:
+		_, change.reversed = html.attr(c.d, id, "reversed")
+		if start, has_start := integer_attr(c, id, "start"); has_start {
+			change.value = i32(clamp(i64(start) + (1 if change.reversed else -1), -1 << 31, 1 << 31 - 1))
+			change.valued = true
+		}
+	case: return
+	}
+	return change, true
+}
+
+// How much a list item adds to their counter if its style does not name that. https://www.w3.org/TR/css-lists-3/#list-item-counter
+@(private = "file")
+item_step :: proc "contextless" (c: ^Sheets, s: ^Style, id: Id, reversed: bool) -> i32 {
+	if s.word[.Display] != .List_Item || id != GENERATED && c.d.nodes[id].tag == .Summary { // https://html.spec.whatwg.org/multipage/rendering.html#the-details-and-summary-elements
+		return 0
+	}
+	return -1 if reversed else 1
+}
+
+// https://html.spec.whatwg.org/multipage/grouping-content.html#attr-li-value
+@(private = "file")
+item_value :: proc "contextless" (c: ^Sheets, id: Id) -> (value: i32, ok: bool) {
+	if id == GENERATED || c.d.nodes[id].tag != .Li || c.d.nodes[id].space != .None {
+		return
+	}
+	return integer_attr(c, id, "value")
+}
+
+// The element itself, or the next one around it that has a box: no other one is there for counters
+@(private = "file")
+boxed :: proc "contextless" (c: ^Sheets, id: Id) -> Id {
+	id := id
+	for id != 0 && id != GENERATED && c.d.nodes[id].user != 0 && style_of(c, id).word[.Display] == .Contents {
+		id = html.flat_parent(c.d, id)
+	}
+	return id
+}
+
+/*
+Does what the style of an element, or of its ::before or ::marker, says about counters: `around` is the parent. What comes out is its
+number, if it is a list item. https://www.w3.org/TR/css-lists-3/#auto-numbering
+*/
+counters_enter :: proc "contextless" (c: ^Sheets, all: ^Counters, s: ^Style, owner, around: Id) -> (number: i32) {
+	if s.word[.Display] == .Contents {
+		return
+	}
+	around := around
+	around = boxed(c, around)
+	rare := rare_of(c, s)
+	reset :: proc "contextless" (c: ^Sheets, all: ^Counters, s: ^Style, change: Counter_Change, owner, around: Id) {
+		value := change.value
+		if change.reversed && !change.valued {
+			value = reversed_begin(c, s, change.name, owner, around)
+		}
+		counter_make(all, {name = change.name, value = value, around = around, reversed = change.reversed})
+	}
+	place :: proc "contextless" (all: ^Counters, name: string, around: Id) -> int {
+		at := counter_within(all, name)
+		return at if at >= 0 else counter_make(all, {name = name, around = around})
+	}
+	add :: proc "contextless" (one: ^Counter, step: i32) {
+		if sum := i64(one.value) + i64(step); sum >= -1 << 31 && sum < 1 << 31 { // else it stays: https://www.w3.org/TR/css-lists-3/#auto-numbering
+			one.value = i32(sum)
 		}
 	}
-	each(c, all, r.counter_set, .Counter_Set, owner, around)
-	if .Style in keeps_of(c, s) && s.word[.Display] != .Contents && all.count < COUNTERS_MOST {
-		all.list[all.count] = {value = i32(all.quoted), owner = owner, around = owner, is_wall = true}
+	r := changes_of(c, rare.counter_reset)
+	for change in change_next(&r) {
+		reset(c, all, s, change, owner, around)
+	}
+	if change, ok := list_begin(c, owner); ok && rare.counter_reset.count == 0 {
+		reset(c, all, s, change, owner, around)
+	}
+	named := false
+	r = changes_of(c, rare.counter_increment)
+	for change in change_next(&r) {
+		named |= change.name == LIST_ITEM
+		if at := place(all, change.name, around); at >= 0 {
+			add(&all.list[at], change.value if change.valued else 1)
+		}
+	}
+	is_item := s.word[.Display] == .List_Item
+	if is_item && !named {
+		if at := place(all, LIST_ITEM, around); at >= 0 {
+			add(&all.list[at], item_step(c, s, owner, all.list[at].reversed))
+		}
+	}
+	r = changes_of(c, rare.counter_set)
+	for change in change_next(&r) {
+		if at := place(all, change.name, around); at >= 0 {
+			all.list[at].value = change.value
+		}
+	}
+	if value, ok := item_value(c, owner); ok && rare.counter_set.count == 0 {
+		if at := place(all, LIST_ITEM, around); at >= 0 {
+			all.list[at].value = value
+		}
+	}
+	if is_item {
+		if at := counter_find(all, LIST_ITEM); at >= 0 {
+			number = all.list[at].value
+		}
+	}
+	if .Style in keeps_of(c, s) && all.count < COUNTERS_MOST {
+		all.list[all.count] = {value = i32(all.quoted), around = owner, is_wall = true}
 		all.count += 1
+	}
+	return
+}
+
+// Counts what all those take from a reversed counter that can change it
+@(private = "file")
+Countdown :: struct {
+	c:    ^Sheets,
+	name: string,
+	sum:  i64,
+	last: i64, // the last one that is not 0
+}
+
+@(private = "file")
+Counted :: enum u8 {
+	On,
+	Hidden, // the element makes another counter of that name
+	Done, // it sets the counter to a number, which is all that matters
+}
+
+@(private = "file")
+countdown_take :: proc "contextless" (d: ^Countdown, s: ^Style, id: Id, is_owner := false) -> Counted {
+	if s.word[.Display] == .Contents || s.word[.Display] == .None {
+		return .On
+	}
+	c := d.c
+	used := c.used // names with an escape in them take some
+	defer c.used = used
+	rare := rare_of(c, s)
+	is_list := d.name == LIST_ITEM
+	if !is_owner {
+		r := changes_of(c, rare.counter_reset)
+		for change in change_next(&r) {
+			if change.name == d.name {
+				return .Hidden
+			}
+		}
+		if _, ok := list_begin(c, id); ok && is_list && rare.counter_reset.count == 0 {
+			return .Hidden
+		}
+	}
+	step, named := i64(0), false
+	r := changes_of(c, rare.counter_increment)
+	for change in change_next(&r) {
+		if change.name == d.name {
+			step += i64(change.value) if change.valued else 1
+			named = true
+		}
+	}
+	if is_list && !named {
+		step = i64(item_step(c, s, id, true))
+	}
+	d.last = -step if step != 0 else d.last
+	value, sets := i32(0), false
+	r = changes_of(c, rare.counter_set)
+	for change in change_next(&r) {
+		if change.name == d.name {
+			value, sets = change.value, true
+		}
+	}
+	if is_list && rare.counter_set.count == 0 {
+		value, sets = item_value(c, id)
+	}
+	d.sum += i64(value) if sets else -step
+	return .Done if sets else .On
+}
+
+// What a reversed counter begins with if its style does not say that: so much that the last one that takes something from
+// it leaves as much as it takes. The counter is there for its element and all behind that in the same parent, up to where
+// another one of that name takes its place. https://drafts.csswg.org/css-lists-3/#instantiate-counter
+@(private = "file")
+reversed_begin :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, owner, around: Id) -> i32 {
+	d := Countdown{c = c, name = name}
+	countdown_walk(&d, s, owner, around)
+	return i32(clamp(d.sum + d.last, -1 << 31, 1 << 31 - 1))
+}
+
+@(private = "file")
+countdown_walk :: proc "contextless" (d: ^Countdown, s: ^Style, owner, top: Id) {
+	c := d.c
+	if owner == GENERATED { // our choice: not what is behind it in its element
+		countdown_take(d, s, owner, true)
+		return
+	}
+	id := owner
+	for {
+		n := &c.d.nodes[id]
+		behind := Id(0) // the element in which the rest does not count, as another counter of that name is there
+		enters := n.kind == .Element && n.user != 0 && html.details_shows(c.d, id)
+		if enters {
+			own := style_of(c, id)
+			switch countdown_take(d, own, id, id == owner) {
+			case .On:
+			case .Hidden: behind = boxed(c, html.flat_parent(c.d, id))
+			case .Done: return
+			}
+			display := own.word[.Display]
+			enters = display != .None && (display == .Contents || .Style not_in keeps_of(c, own))
+			#partial switch n.tag { // what is in them is not shown
+			case .Iframe, .Video, .Canvas, .Object, .Svg, .Select, .Textarea: enters = false
+			}
+			marker := n.user + u32(own.marker) if own.marker != 0 else 0
+			for number in ([2]u32{marker, own.before}) {
+				if !enters || behind != 0 || number == 0 {
+					continue
+				}
+				switch countdown_take(d, &c.styles[number], GENERATED) {
+				case .On:
+				case .Hidden: behind = boxed(c, id)
+				case .Done: return
+				}
+			}
+		}
+		if enters && behind == 0 {
+			if first := html.flat_first(c.d, id); first != 0 {
+				id = first
+				continue
+			}
+		}
+		for { // leaves it
+			if behind != 0 {
+				if behind == top {
+					return
+				}
+				id, behind = behind, 0
+			} else if enters {
+				if own := style_of(c, id); own.after != 0 {
+					switch countdown_take(d, &c.styles[own.after], GENERATED) {
+					case .On:
+					case .Hidden:
+						behind = boxed(c, id)
+						if behind != id {
+							continue
+						}
+						behind = 0 // nothing is left in it
+					case .Done: return
+					}
+				}
+			}
+			if next := html.flat_next(c.d, id); next != 0 {
+				id = next
+				break
+			}
+			id = html.flat_parent(c.d, id)
+			if id == top || id == 0 {
+				return
+			}
+			enters = true
+		}
 	}
 }
 
@@ -214,7 +491,9 @@ counter_show :: proc "contextless" (c: ^Sheets, all: ^Counters, r: ^Reader, seve
 		t = next_solid(&inner)
 		if t.kind == .Ident {
 			type = word_find(text_of(c, t.text))
-			style = counter_style_find(text_of(c, t.text)) if type == .None_Such else nil
+			if !word_fits(.List_Style_Type, type) { // `georgian` is also a word for fonts
+				style = counter_style_find(text_of(c, t.text))
+			}
 		}
 		if !word_fits(.List_Style_Type, type) {
 			type = .Decimal
@@ -223,7 +502,7 @@ counter_show :: proc "contextless" (c: ^Sheets, all: ^Counters, r: ^Reader, seve
 	write :: proc "contextless" (type: Word, style: ^Counter_Style, number: int, into: []u8) -> int {
 		return styled_write(style, number, into) if style != nil else number_write(type, number, into)
 	}
-	last := counter_find(c, all, text_of(c, name.text))
+	last := counter_find(all, text_of(c, name.text))
 	if last < 0 { // it is made here, with a 0
 		return write(type, style, 0, into)
 	}
@@ -231,7 +510,7 @@ counter_show :: proc "contextless" (c: ^Sheets, all: ^Counters, r: ^Reader, seve
 		return write(type, style, int(all.list[last].value), into)
 	}
 	for one in all.list[:last + 1] {
-		if text_of(c, one.name) != text_of(c, name.text) {
+		if one.is_wall || one.name != text_of(c, name.text) {
 			continue
 		}
 		if count > 0 {

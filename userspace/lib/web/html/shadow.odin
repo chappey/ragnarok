@@ -179,6 +179,24 @@ flat_following :: proc "contextless" (d: ^Document, id: Id, top := ROOT, skip :=
 	return 0
 }
 
+// Whether a node is to be seen if it stands in a <details>: its summary always, the rest if it is open.
+// https://html.spec.whatwg.org/multipage/rendering.html#the-details-and-summary-elements
+details_shows :: proc "contextless" (d: ^Document, id: Id) -> bool {
+	details := d.nodes[id].parent
+	if d.nodes[details].tag != .Details {
+		return true
+	}
+	if _, open := attr(d, details, "open"); open {
+		return true
+	}
+	for at := d.nodes[details].first; at != 0; at = d.nodes[at].next {
+		if d.nodes[at].tag == .Summary {
+			return at == id
+		}
+	}
+	return false
+}
+
 // -- Slots --
 
 @(private = "file")

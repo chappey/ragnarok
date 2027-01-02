@@ -289,7 +289,7 @@ Style :: struct {
 	emphasis:    Emphasis,
 	masked:      bool, // the background is only to be seen through a picture, that of Rare.mask
 	clips:       Clips, // what Rare.clip leaves of it
-	content:     Span, // for ::before and ::after, with \" \" around texts, as it stands in the sheet
+	content:     Span, // for ::before, ::after and ::marker, with \" \" around texts, as it stands in the sheet
 	before, after: u32, // the styles of those two, or 0
 	scope:       u32, // of custom properties
 	rare:        u32, // its place in Sheets.rares, or 0
@@ -470,7 +470,6 @@ Sheets :: struct {
 	use_count:    int,
 	has_context:  bool, // some rule has a :host-context()
 	root, host:   Id, // of the shadow tree whose rules are held against an element, or 0
-	item_name:    Span, // of the counter of list items, if a sheet asks for that
 	passed_over:  bool, // a value had something in it that is not known here
 	asked:        [ASKED_MOST]Asked, // the media queries that the sheets have, and what came out
 	asked_count:  int, // or more
@@ -686,7 +685,6 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.scope_count, c.custom_count, c.import_count, c.sheet_count = 1, 0, 0, 0
 	c.shows_attrs = false
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
-	c.item_name = {}
 	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false
 	c.has_border_shapes = false
 	c.quotes_count, c.asked_count, c.registered_count, c.font_face_count = 2, 0, 0, 0

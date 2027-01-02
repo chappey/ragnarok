@@ -993,7 +993,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			outline_show(l, b.style, own, {x, y, b.w, b.h})
 			return own, false
 		}
-		if s.word[.Display] == .List_Item && b.node != 0 && s.word[.List_Style_Type] != .None && !marker_is_text(s) && !b.marked &&
+		if s.word[.Display] == .List_Item && (b.node != 0 || b.generated) && (b.marks && b.mark != "" || !b.marks && s.word[.List_Style_Type] != .None && !marker_is_text(s)) && !b.marked &&
 			!(.Paint in keeps_of(l, place.box) && s.word[.List_Style_Position] != .Inside) { // that would be cut off
 			if first := y + max(b.baseline, 0); l.view == 0 || l.whole || in_view(&l.views[l.view], first) || b.baseline < 0 {
 				marker_show(l, place.box, x, y, own)
@@ -1224,8 +1224,12 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 	type := s.word[.List_Style_Type]
 	turned := from_right(s) // then it stands at the right
 	out := Out{kind = .Marker, frame = frame, style = number, node = b.node, y = y + baseline - ascent, h = ascent + descent, baseline = ascent}
-	if type != .Disc && type != .Circle && type != .Square {
-		value := item_number(l, b.node)
+	if b.marks {
+		out.text = b.mark
+		out.w = l.measure(l.user_ptr, own, out.text)
+		out.x = x - out.w if !turned else x + b.w
+	} else if type != .Disc && type != .Circle && type != .Square {
+		value := int(b.number)
 		start := l.text_used
 		count := 0
 		if turned { // as it is seen
@@ -1253,42 +1257,4 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 		out.x = x + b.pad[.Left] - out.w - 4 if !turned else x + b.w - b.pad[.Right] + 4 // the text does not make room for it
 	}
 	out_add(l, out)
-}
-
-// https://html.spec.whatwg.org/multipage/grouping-content.html#ordinal-value
-@(private)
-item_number :: proc "contextless" (l: ^Layout, id: Id) -> int {
-	d := l.d
-	number, step := 1, item_step(l, id)
-	back := 0
-	for at := id; at != 0; at = d.nodes[at].before {
-		if d.nodes[at].tag != .Li || d.nodes[at].kind != .Element {
-			continue
-		}
-		if value, ok := html.attr(d, at, "value"); ok {
-			return integer_of(value, 1) + back * step
-		}
-		back += 1
-	}
-	if value, ok := html.attr(d, d.nodes[id].parent, "start"); ok {
-		number = integer_of(value, 1)
-	} else if step < 0 {
-		number = 0
-		for at := d.nodes[d.nodes[id].parent].first; at != 0; at = d.nodes[at].next { // as above, only those right in the list
-			number += int(d.nodes[at].tag == .Li && d.nodes[at].kind == .Element)
-		}
-	}
-	return number + (back - 1) * step
-}
-
-// https://html.spec.whatwg.org/multipage/grouping-content.html#attr-ol-reversed. A list whose style begins the counter
-// anew counts up all the same, as no reversed() is known there.
-@(private)
-item_step :: proc "contextless" (l: ^Layout, id: Id) -> int {
-	list := l.d.nodes[id].parent
-	if l.d.nodes[list].tag != .Ol || css.items_reset(l.c, css.style_of(l.c, list)) {
-		return 1
-	}
-	_, reversed := html.attr(l.d, list, "reversed")
-	return -1 if reversed else 1
 }

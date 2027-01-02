@@ -455,7 +455,7 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		return true
 	}
 	if short == .None && property >= of_other(.Counter_Reset) && property <= of_other(.Counter_Set) {
-		names := names_check(c, from, to, true) or_return
+		names := names_check(c, from, to, true, property == of_other(.Counter_Reset)) or_return
 		put(c, property, {kind = .Text, span = names})
 		return true
 	}
@@ -539,11 +539,6 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 			return true
 		}
 		if property == of_other(.Content) {
-			for at := from; at + len(LIST_ITEM) <= to && c.item_name.count == 0; at += 1 {
-				if string(c.bytes[at:][:len(LIST_ITEM)]) == LIST_ITEM {
-					c.item_name = span(at, at + len(LIST_ITEM))
-				}
-			}
 			if !content_fits(c, from, to) {
 				return false
 			}

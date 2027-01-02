@@ -250,6 +250,9 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 				continue
 			}
 			if pseudo == .Marker {
+				if d := c.winners[of_other(.Content)]; d != nil && d.kind == .Text && word_find(text_of(c, d.span)) == .None {
+					s.content = d.span // unlike `normal`, which is the number or dot of the list
+				}
 				c.styles[made].marker = u8(one - made)
 				continue
 			}
@@ -274,8 +277,8 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	return made
 }
 
-// Leaves only what a ::marker takes of its declarations: how its text looks. https://www.w3.org/TR/css-lists-3/#marker-properties
-// Our choice: not yet `content`.
+// Leaves only what a ::marker takes of its declarations: its text, how that looks, and counters.
+// https://www.w3.org/TR/css-lists-3/#marker-properties
 @(private)
 marker_settle :: proc "contextless" (c: ^Sheets) {
 	WORDS :: bit_set[Words; u128] {
@@ -291,7 +294,7 @@ marker_settle :: proc "contextless" (c: ^Sheets) {
 		case:
 			#partial switch Others(at - P_OTHERS) {
 			case .Font_Size, .Font_Weight, .Font_Width, .Font_Family, .Line_Height, .Font_Ligatures, .Font_Size_Adjust, .Font_Variation, .Text_Shadow,
-			     .Emphasis_Style, .Emphasis_Color, .Emphasis_Position, .Skip_Ink: takes = true
+			     .Emphasis_Style, .Emphasis_Color, .Emphasis_Position, .Skip_Ink, .Content, .Quotes, .Counter_Reset, .Counter_Increment, .Counter_Set: takes = true
 			}
 		}
 		d = d if takes else nil

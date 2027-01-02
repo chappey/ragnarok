@@ -68,6 +68,9 @@ Box :: struct {
 	line_wide: bool, // in a line
 	shared:  bool, // its borders collapse with those beside it
 	is_flat: bool, // the margins above and below it are one
+	number:  i32, // of a list item
+	mark:    string, // and the text of its marker, if `marks`: else that is the number or a dot
+	marks:   bool,
 	marked:  bool, // its marker is a text in it, see marker_add
 	generated: bool, // it is the ::before or ::after of the element around it
 	vague:   bool, // in a flex container: a height in it is a part of another one
@@ -502,7 +505,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	root := box_new(l, 0, l.d.nodes[top].user, .Block, top)
 	l.counters.count, l.counters.quoted, l.letter = 0, 0, 0
 	used := l.c.used // names of counters can take some
-	css.counters_enter(l.c, &l.counters, style(l, root), top, html.flat_parent(l.d, top))
+	l.boxes[root].number = css.counters_enter(l.c, &l.counters, style(l, root), top, html.flat_parent(l.d, top))
 	children_build(l, root, top)
 	l.c.used = used
 	for box in 1 ..< u32(l.box_count) {
@@ -1233,21 +1236,6 @@ html_number :: proc "contextless" (text: string, other: int) -> int {
 		digits += 1
 	}
 	return value if digits > 0 else other
-}
-
-// The same for one that can be below 0. https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-integers
-@(private)
-integer_of :: proc "contextless" (text: string, other: int) -> int {
-	for c, i in transmute([]u8)text {
-		if html.is_space(c) {
-			continue
-		}
-		if c == '-' && i + 1 < len(text) && text[i + 1] >= '0' && text[i + 1] <= '9' {
-			return -html_number(text[i + 1:], other)
-		}
-		break
-	}
-	return html_number(text, other)
 }
 
 @(private)

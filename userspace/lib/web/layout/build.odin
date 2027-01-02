@@ -22,7 +22,13 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 	s := &l.c.styles[l.boxes[box].style]
 	outer := l.letter // of a box that begins with this one
 	l.letter = 0
-	if marker_is_text(s) {
+	if l.boxes[box].marks && s.word[.List_Style_Position] == .Inside {
+		number := marker_style(l, l.boxes[box].style)
+		l.boxes[box].marked = true
+		if l.boxes[box].mark != "" {
+			text_add(l, &b, top, l.boxes[box].mark, &l.c.styles[number], number)
+		}
+	} else if marker_is_text(s) {
 		mark: [8]u8
 		count := css.number_write(s.word[.List_Style_Type], 0, mark[:])
 		count += copy(mark[count:], " ")
@@ -93,11 +99,11 @@ marker_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 	box := &l.boxes[b.box]
 	s := style(l, b.box)
 	type := s.word[.List_Style_Type]
-	if box.kind != .Block || box.node == 0 || s.word[.Display] != .List_Item || s.word[.List_Style_Position] != .Inside || type == .None {
+	if box.kind != .Block || box.node == 0 || s.word[.Display] != .List_Item || s.word[.List_Style_Position] != .Inside || type == .None || box.marks {
 		return
 	}
 	text: [64]u8
-	count := css.number_write(type, item_number(l, id), text[:])
+	count := css.number_write(type, int(box.number), text[:])
 	if type != .Disc && type != .Circle && type != .Square {
 		count += copy(text[count:], ".")
 	}
@@ -152,7 +158,7 @@ order_sort :: proc "contextless" (l: ^Layout, box: u32) {
 node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	d := l.d
 	n := &d.nodes[id]
-	if d.nodes[n.parent].tag == .Details && !details_shows(d, n.parent, id) {
+	if !html.details_shows(d, id) {
 		return false
 	}
 	if n.kind == .Text {
@@ -175,7 +181,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	if display == .None {
 		return false
 	}
-	css.counters_enter(l.c, &l.counters, s, id, html.flat_parent(d, id), i32(item_number(l, id)) if display == .List_Item && l.c.item_name.count > 0 else 0, i32(item_step(l, id)))
+	number := css.counters_enter(l.c, &l.counters, s, id, html.flat_parent(d, id))
 	if display == .Contents {
 		if s.before != 0 {
 			generated_add(l, b, s.before, id)
@@ -254,10 +260,11 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 			if b.lines == 0 {
 				lines_open(l, b)
 			}
-			l.boxes[made].parent = b.lines
+			l.boxes[made].parent, l.boxes[made].number = b.lines, number
 			l.boxes[made].floats, l.boxes[made].out, l.boxes[made].line_wide, l.boxes[made].item = floats, out, true, b.above
 			item_add(l, b, {kind = .Float if floats else .Out if out else .Atom, node = id, style = n.user, box = made})
 			l.boxes[made].depth = l.boxes[b.lines].depth + 2 // laying it out takes more of the stack
+			marker_write(l, made, id)
 			inner_build(l, made, id)
 			return false
 		}
@@ -273,7 +280,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	if made == 0 {
 		return false
 	}
-	l.boxes[made].floats, l.boxes[made].out, l.boxes[made].item = floats, out, b.above
+	l.boxes[made].floats, l.boxes[made].out, l.boxes[made].item, l.boxes[made].number = floats, out, b.above, number
 	if kind == .Column {
 		l.boxes[parent].has_columns = true
 	}
@@ -283,8 +290,31 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 		value, _ = html.attr(d, id, "rowspan")
 		l.boxes[made].rows = u16(clamp(html_number(value, 1), 1, 1000))
 	}
+	marker_write(l, made, id)
 	inner_build(l, made, id)
 	return false
+}
+
+// Writes what the ::marker of a list item shows by its `content`, and does what that says about counters.
+// https://www.w3.org/TR/css-lists-3/#marker-pseudo
+@(private)
+marker_write :: proc "contextless" (l: ^Layout, box: u32, id: Id) {
+	b := &l.boxes[box]
+	s := style(l, box)
+	if s.word[.Display] != .List_Item || s.marker == 0 {
+		return
+	}
+	own := &l.c.styles[marker_style(l, b.style)]
+	css.counters_enter(l.c, &l.counters, own, css.GENERATED, id)
+	defer css.counters_leave(l.c, &l.counters, css.GENERATED)
+	if own.content == css.NONE {
+		return
+	}
+	text: [256]u8
+	count := css.content_read(l.c, own, text[:], &l.counters, id)
+	start := l.text_used
+	l.text_used += copy(l.texts[start:], text[:count])
+	b.mark, b.marks = string(l.texts[start:l.text_used]), true
 }
 
 @(private)
@@ -656,7 +686,7 @@ letter_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: Id, 
 @(private)
 generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: Id) {
 	s := &l.c.styles[number]
-	css.counters_enter(l.c, &l.counters, s, css.GENERATED, id)
+	item := css.counters_enter(l.c, &l.counters, s, css.GENERATED, id)
 	defer css.counters_leave(l.c, &l.counters, css.GENERATED)
 	text: [256]u8
 	shown := string(text[:css.content_read(l.c, s, text[:], &l.counters, id)])
@@ -694,7 +724,7 @@ generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: I
 	if made == 0 {
 		return
 	}
-	l.boxes[made].floats, l.boxes[made].out, l.boxes[made].item, l.boxes[made].generated = s.word[.Float] != .None, out, b.above, true
+	l.boxes[made].floats, l.boxes[made].out, l.boxes[made].item, l.boxes[made].generated, l.boxes[made].number = s.word[.Float] != .None, out, b.above, true, item
 	if in_line {
 		l.boxes[made].parent, l.boxes[made].line_wide = b.lines, true
 		item_add(l, b, {kind = .Out if out else .Float if s.word[.Float] != .None else .Atom, style = number, box = made})
@@ -717,21 +747,6 @@ has_summary :: proc "contextless" (d: ^html.Document, details: Id) -> bool {
 	for at := d.nodes[details].first; at != 0; at = d.nodes[at].next {
 		if d.nodes[at].tag == .Summary {
 			return true
-		}
-	}
-	return false
-}
-
-// Whether something in a <details> is to be seen: its summary always, the rest if it is open.
-// https://html.spec.whatwg.org/multipage/rendering.html#the-details-and-summary-elements
-@(private)
-details_shows :: proc "contextless" (d: ^html.Document, details, id: Id) -> bool {
-	if _, open := html.attr(d, details, "open"); open {
-		return true
-	}
-	for at := d.nodes[details].first; at != 0; at = d.nodes[at].next {
-		if d.nodes[at].tag == .Summary {
-			return at == id
 		}
 	}
 	return false
