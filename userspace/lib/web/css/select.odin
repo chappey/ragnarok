@@ -655,7 +655,7 @@ list_read :: proc "contextless" (r: ^Reader, nest: int, forgives, relative: bool
 		start := r.at
 		number, end, fine := selector_read(r, nest + 1, relative)
 		if !fine || c.selectors[number].pseudo != .None { // https://www.w3.org/TR/selectors-4/#matches: no pseudo-elements
-			if !forgives {
+			if !forgives || c.strict {
 				return
 			}
 			// One that is not valid does not spoil the others.

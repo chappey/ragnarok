@@ -547,12 +547,15 @@ supports_fits :: proc "contextless" (c: ^Sheets, from, to, depth: int) -> (all: 
 	return false
 }
 
+// One that is not valid counts even where a forgiving list would drop it.
 // https://www.w3.org/TR/css-conditional-4/#support-definition-ext
 @(private)
 selector_known :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 	r := Reader{c, from, to}
 	selector_count, part_count, used, cut := c.selector_count, c.part_count, c.used, c.cut
+	c.strict = true
 	number, end, ok := selector_read(&r, 1)
+	c.strict = false
 	ok &&= end.kind == .End && c.selectors[number].pseudo != .Other
 	c.selector_count, c.part_count, c.used, c.cut = selector_count, part_count, used, cut
 	return ok

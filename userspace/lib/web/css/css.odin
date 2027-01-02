@@ -458,6 +458,7 @@ Sheets :: struct {
 	has_near:     bool, // a length is a part of one of them
 	has_border_shapes: bool, // perhaps: a sheet speaks of them
 	in_has:       bool, // a :has() is being read
+	strict:       bool, // no list of selectors is forgiving: see selector_known
 	scope:        Id, // of the Question that is being asked, or 0
 	scripts:      bool, // of the page are run. For the caller to set
 	local:        u16, // the sheet for shadow trees that is being read, or 0. See shadow.odin
