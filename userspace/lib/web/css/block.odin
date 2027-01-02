@@ -710,6 +710,10 @@ joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) 
 			return false, false
 		}
 	}
+	if short == .Border_Radius {
+		radii_joined(b, start, texts)
+		return important, true
+	}
 	if short == .Margin_Inline || short == .Padding_Inline || short == .Inset_Inline { // the right side comes first in Lengths
 		texts[0], texts[1] = texts[1], texts[0]
 	}
@@ -734,6 +738,36 @@ joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) 
 }
 
 // The same if all sides that it sets agree. What a border has anyway is left out. https://drafts.csswg.org/cssom/#serialize-a-css-value
+// How far the corners reach across, and behind a / how far down, if that is not the same. What is written goes to `start`.
+// https://www.w3.org/TR/css-backgrounds-3/#border-radius
+@(private = "file")
+radii_joined :: proc "contextless" (b: ^Block, start: int, corners: [4]string) {
+	across, down := corners, corners
+	for corner, i in corners {
+		depth := 0
+		for char, at in transmute([]u8)corner {
+			depth += int(char == '(') - int(char == ')')
+			if char == ' ' && depth == 0 {
+				across[i], down[i] = corner[:at], corner[at + 1:]
+				break
+			}
+		}
+	}
+	from := b.out_count
+	for side, k in ([2][4]string{across, down}) {
+		if k == 1 && down == across {
+			break
+		}
+		out(b, " / " if k == 1 else "")
+		side := side
+		for text, i in side[:sides_needed(side)] {
+			out(b, " " if i > 0 else "")
+			out(b, text)
+		}
+	}
+	b.out_count = start + copy(b.out[start:], b.out[from:b.out_count])
+}
+
 @(private = "file")
 border_joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) {
 	start := b.out_count
@@ -1029,6 +1063,10 @@ out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
 			return
 		}
 		out(b, text_of(b.c, d.span))
+	}
+	if in_four(.Radius_Top_Left, d.property) && d.more.count > 0 { // how far the corner reaches down
+		out(b, " ")
+		out_tokens(b, &Entry{property = d.property, value = d.more}, int(d.more.at), int(d.more.at + d.more.count), 0)
 	}
 }
 
