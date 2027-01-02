@@ -961,6 +961,11 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Scale:             return &r.scale
 	case .Transform_Origin:  return &r.origin
 	case .Perspective_Origin: return &r.view_at
+	case .Offset_Path:       return &r.offset_path
+	case .Offset_Distance:   return &r.offset_distance
+	case .Offset_Position:   return &r.offset_position
+	case .Offset_Anchor:     return &r.offset_anchor
+	case .Offset_Rotate:     return &r.offset_rotate
 	case .Box_Shadow:        return &r.shadow
 	case .Object_Fit:        return &r.fit
 	case .Object_Position:   return &r.fit_at
@@ -1244,6 +1249,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Perspective_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
+	     .Offset_Path, .Offset_Distance, .Offset_Position, .Offset_Anchor, .Offset_Rotate,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
 	     .Anchor_Name, .Position_Anchor, .Position_Try_Order, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside,
 	     .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left, .Border_Shape:
@@ -1350,6 +1356,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Perspective_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
+	     .Offset_Path, .Offset_Distance, .Offset_Position, .Offset_Anchor, .Offset_Rotate,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
 	     .Anchor_Name, .Position_Anchor, .Position_Try_Order, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside,
 	     .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left, .Border_Shape:

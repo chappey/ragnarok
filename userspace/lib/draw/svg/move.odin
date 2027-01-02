@@ -12,6 +12,9 @@ import "lib:strings"
 // second one goes on top of any other transform.
 PAGE_TRANSFORM :: "-page-transform"
 PAGE_SINGLE    :: "-page-single"
+// Between both: where it puts a point of the box, by how many degrees it turns it around that, and which point that is: how far
+// from the corner, and what part of the width or height of the box on top of that, for each axis
+PAGE_OFFSET    :: "-page-offset"
 @(private)
 SHEET_TRANSFORM :: "-sheet-transform" // `transform` in a sheet, where numbers have units
 
@@ -20,6 +23,7 @@ Moves :: struct {
 	list:   string,
 	kind:   enum u8 {Attribute, Sheet, Page},
 	single: string,
+	offset: string,
 	origin: string,
 	box:    string,
 }
@@ -27,7 +31,7 @@ Moves :: struct {
 @(private)
 moves_apply :: proc "contextless" (r: ^Render, s: ^State, t: ^xml.Token, level, at, uses: int, used: ^Used) {
 	moves := s.moves
-	if moves.list == "" && moves.single == "" {
+	if moves.list == "" && moves.single == "" && moves.offset == "" {
 		return
 	}
 	box: [4]f64
@@ -42,12 +46,31 @@ moves_apply :: proc "contextless" (r: ^Render, s: ^State, t: ^xml.Token, level, 
 	case .Sheet:     m = transform_read(moves.list, true)
 	case .Page:      m = page_read(moves.list, box.zw)
 	}
+	origin := box.xy + origin_read(moves.origin, box.zw)
+	if moves.offset != "" {
+		to := draw.mat2d_concat(offset_read(moves.offset, box), draw.mat2d_translate(-origin.x, -origin.y))
+		m = draw.mat2d_concat(m, draw.mat2d_concat(draw.mat2d_translate(origin.x, origin.y), to))
+	}
 	if moves.single != "" {
 		m = draw.mat2d_concat(m, page_read(moves.single, box.zw))
 	}
-	origin := box.xy + origin_read(moves.origin, box.zw)
 	m = draw.mat2d_concat(draw.mat2d_concat(draw.mat2d_translate(-origin.x, -origin.y), m), draw.mat2d_translate(origin.x, origin.y))
 	s.m = draw.mat2d_concat(m, s.m)
+}
+
+@(private = "file")
+offset_read :: proc "contextless" (text: string, box: [4]f64) -> draw.Mat2D {
+	r := Reader{text = text}
+	n: [7]f64
+	for &v in n {
+		ok: bool
+		if v, ok = number_next(&r); !ok {
+			return draw.MAT2D_ONE
+		}
+	}
+	anchor := box.xy + {n[3] + n[4] * box.z, n[5] + n[6] * box.w}
+	m := draw.mat2d_concat(draw.mat2d_translate(-anchor.x, -anchor.y), draw.mat2d_rotate(math.radians(n[2])))
+	return draw.mat2d_concat(m, draw.mat2d_translate(n[0], n[1]))
 }
 
 @(private = "file")

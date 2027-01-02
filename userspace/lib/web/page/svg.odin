@@ -392,6 +392,15 @@ moves_write :: proc "contextless" (w: ^Svg_Text, id: Id) {
 			}
 		}
 	}
+	if zoom := c.zoom * s.zoom; zoom > 1e-3 {
+		ground := css.Motion_Ground{size = {f32(w.size.x), f32(w.size.y)}, d = d}
+		if offset, ok := css.part_offset(c, s, &ground); ok {
+			put(w, ";" + svg.PAGE_OFFSET + ":")
+			for v in offset {
+				put_decimal(w, v)
+			}
+		}
+	}
 	if moves.has_origin {
 		put(w, ";transform-origin:")
 		for one in moves.origin {

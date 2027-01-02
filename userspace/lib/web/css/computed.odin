@@ -610,6 +610,11 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Translate: span_put(c, t, rare.translate, "none")
 	case .Rotate:    span_put(c, t, rare.rotate, "none")
 	case .Scale:     span_put(c, t, rare.scale, "none")
+	case .Offset_Path:     span_put(c, t, rare.offset_path, "none")
+	case .Offset_Distance: span_put(c, t, rare.offset_distance, "0px")
+	case .Offset_Position: span_put(c, t, rare.offset_position, "normal")
+	case .Offset_Anchor:   span_put(c, t, rare.offset_anchor, "auto")
+	case .Offset_Rotate:   span_put(c, t, rare.offset_rotate, "auto")
 	case .Transform_Origin:
 		point := origin_of(c, s, w, h)
 		pixels_put(t, point.x)
@@ -932,7 +937,10 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 		case .Stroke_Width:     return plain(c, s, &w, p, r.stroke_width, "1px")
 		case .Background_Size, .Mask_Size, .Grid_Auto_Columns, .Grid_Auto_Rows: return plain(c, s, &w, p, rare_text(r, o)^, "auto")
 		case .Mask_Position:    return plain(c, s, &w, p, r.mask_at, "0% 0%")
-		case .Transform, .Translate, .Rotate, .Scale, .Filter, .Backdrop_Filter, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside, .Clip_Path, .Border_Shape:
+		case .Offset_Distance: return plain(c, s, &w, p, r.offset_distance, "0px")
+		case .Offset_Position: return plain(c, s, &w, p, r.offset_position, "normal")
+		case .Offset_Anchor, .Offset_Rotate: return plain(c, s, &w, p, rare_text(r, o)^, "auto")
+		case .Offset_Path, .Transform, .Translate, .Rotate, .Scale, .Filter, .Backdrop_Filter, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside, .Clip_Path, .Border_Shape:
 			return plain(c, s, &w, p, rare_text(r, o)^, "none")
 		case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left: return plain(c, s, &w, p, rare_text(r, o)^, "round")
 		case .Rule_Width, .Rule_Color, .Row_Rule_Width, .Row_Rule_Color:

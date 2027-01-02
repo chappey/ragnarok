@@ -85,7 +85,7 @@ will_of :: proc "contextless" (name: string) -> Effects {
 			return {.Context, .Root}
 		}
 	}
-	for one in ([?]string{"transform", "translate", "rotate", "scale", "perspective", "transform-style", "contain"}) {
+	for one in ([?]string{"transform", "translate", "rotate", "scale", "perspective", "transform-style", "contain", "offset-path"}) {
 		if html.same(name, one) {
 			return {.Moves}
 		}

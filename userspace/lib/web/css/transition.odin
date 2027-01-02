@@ -58,8 +58,8 @@ Start :: struct {
 }
 
 // Stands for a variable, which only its name says
-CUSTOM :: Property(255)
-#assert(PROPERTIES < 255)
+CUSTOM :: Property(max(u16))
+#assert(PROPERTIES < int(max(u16)))
 
 // What goes on at an element, one property at a time, and "" after the last: its name, what it has just now, and where it goes
 Transitioned :: #type proc "contextless" (user_ptr: rawptr, id: Id, pseudo, index: int) -> (name, value, end: string)

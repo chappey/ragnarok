@@ -156,7 +156,7 @@ flat_point :: #force_inline proc "contextless" (f: Flat, at: [2]f64) -> (to: [2]
 // how those in it are seen is one as well. https://www.w3.org/TR/css-transforms-2/#transform-style-property
 moves :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
 	r := rare_of(c, s)
-	return r.transform.count | r.translate.count | r.rotate.count | r.scale.count != 0 || bool(r.has_view) || s.word[.Transform_Style] == .Preserve_3d
+	return r.transform.count | r.translate.count | r.rotate.count | r.scale.count | r.offset_path.count != 0 || bool(r.has_view) || s.word[.Transform_Style] == .Preserve_3d
 }
 
 // Whether what is fixed in an element stays in it. https://www.w3.org/TR/css-position-3/#fixed-cb
@@ -164,19 +164,28 @@ holds_fixed :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
 	return moves(c, s) || effects_of(c, s) & {.Holds, .Moves} != {}
 }
 
-// For a box of that size, from its upper left corner: see box_of
-moved :: proc "contextless" (c: ^Sheets, s: ^Style, w, h: f32) -> Matrix {
+// For a box of that size, from its upper left corner: see box_of. `ground` is what an `offset-path` goes by.
+// https://www.w3.org/TR/css-transforms-2/#ctm
+moved :: proc "contextless" (c: ^Sheets, s: ^Style, w, h: f32, ground: ^Motion_Ground) -> Matrix {
 	r := rare_of(c, s)
 	sizes := sizes_of(c, s)
 	m := MATRIX_ONE
 	list_apply(c, r.transform, &sizes, w, h, &m)
-	singles_apply(c, r, &sizes, w, h, &m)
 	at := origin_of(c, s, w, h)
+	if r.offset_path.count > 0 {
+		offset := matrix_shift(at.x, at.y)
+		offset = matrix_join(offset, motion_matrix(motion_of(c, s, {w, h}, ground), anchor_of(c, s, {w, h})))
+		m = matrix_join(m, matrix_join(offset, matrix_shift(-at.x, -at.y)))
+	}
+	singles_apply(c, r, &sizes, w, h, &m)
 	m = matrix_around(m, at.x, at.y, at.z)
 	for v in m {
 		if !(abs(v) < 1e8) { // also what is no number
 			return MATRIX_ONE
 		}
+	}
+	if is_plane(m) && max(abs(m[0] - 1), abs(m[1]), abs(m[4]), abs(m[5] - 1)) < 1e-6 { // turns that undo each other leave a bare shift
+		m[0], m[1], m[4], m[5] = 1, 0, 0, 1
 	}
 	return m
 }

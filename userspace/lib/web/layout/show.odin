@@ -538,6 +538,34 @@ frame_around :: proc "contextless" (l: ^Layout, around: u32) -> (frame: u16) {
 	return
 }
 
+// The box that an `offset-path` goes by: that of the element that makes the containing block. `corner` is that of its own border box.
+// https://drafts.csswg.org/motion-1/#typedef-coord-box
+@(private = "file")
+ground_of :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, corner: [2]f32) -> (g: css.Motion_Ground) {
+	g.d = l.d
+	g.size = {l.width, l.height}
+	holder := l.boxes[box].parent
+	if position := style(l, box).word[.Position]; position == .Absolute || position == .Fixed {
+		item: u32
+		if holder, item = holder_of(l, box); item != 0 {
+			if area, ok := inline_area(l, holder, item); ok {
+				r, _ := box_place(l, holder)
+				g.at, g.size = {r.x + area.x, r.y + area.y}, {area.w, area.h}
+				return
+			}
+		}
+	} else {
+		for holder != 0 && (l.boxes[holder].kind == .Lines || l.boxes[holder].node == 0 && !l.boxes[holder].generated) {
+			holder = l.boxes[holder].parent
+		}
+	}
+	if holder != 0 {
+		r, _ := box_place(l, holder)
+		g.at, g.size, g.pad, g.style = {r.x, r.y}, {r.w, r.h}, l.boxes[holder].pad, style(l, holder)
+	}
+	return
+}
+
 // Adds the frame of a box that is moved by a transform, and gives it, or `place` if there is nothing to do.
 @(private)
 moved_frame :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, place: u16, frame: Frame) -> u16 {
@@ -556,7 +584,13 @@ moved_frame :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, place:
 		at = {f.x + b.pad[.Left], f.y + b.pad[.Top], b.w - across(b.pad), b.h - upright(b.pad)}
 	}
 	f.kind = .Moved
-	f.m = css.moved(l.c, s, at.w, at.h)
+	ground: css.Motion_Ground
+	if css.rare_of(l.c, s).offset_path.count > 0 {
+		ground = ground_of(l, box, {f.x, f.y})
+		ground.at -= {at.x, at.y}
+		ground.own = {f.x - at.x, f.y - at.y}
+	}
+	f.m = css.moved(l.c, s, at.w, at.h, &ground)
 	begins := !shares && css.is_deep(l.c, s)
 	if f.m == css.MATRIX_ONE && !shares && !begins && !css.rare_of(l.c, s).has_view {
 		return place

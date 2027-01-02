@@ -21,6 +21,7 @@ Lists and Counters 3, of November 2020        https://www.w3.org/TR/css-lists-3/
 Counter Styles 3, for counter() and counters(), without @counter-style and symbols()   https://www.w3.org/TR/css-counter-styles-3/
 Animations 1, of March 2023        https://www.w3.org/TR/css-animations-1/
 Anchor Positioning 1, without anchor-center and @position-try   https://drafts.csswg.org/css-anchor-position-1/
+Motion Path 1, without the shorthand   https://drafts.csswg.org/motion-1/
 Multi-column Layout 1, Fragmentation 3        https://www.w3.org/TR/css-multicol-1/ https://www.w3.org/TR/css-break-3/
 Shapes 1, for shape-outside and clip-path https://www.w3.org/TR/css-shapes-1/
 Viewport 1, for zoom               https://drafts.csswg.org/css-viewport/
@@ -133,6 +134,7 @@ Others :: enum u8 {
 	Grid_Columns, Grid_Rows, Grid_Auto_Columns, Grid_Auto_Rows, Grid_Areas, Column_Start, Column_End, Row_Start, Row_End,
 	Background_Size, Mask_Size, Mask_Position, Mask_Repeat, Fill, Stroke, Stroke_Width,
 	Transform, Translate, Rotate, Scale, Transform_Origin, Perspective_Origin, Perspective,
+	Offset_Path, Offset_Distance, Offset_Position, Offset_Anchor, Offset_Rotate, // see motion.odin
 	Box_Shadow, Object_Fit, Object_Position, Background_Origin, Background_Clip,
 	Container_Type, Container_Name, Aspect_Ratio, Counter_Reset, Counter_Increment, Counter_Set,
 	Outline_Style, Outline_Width, Outline_Offset, Outline_Color, // the style is worked out first
@@ -158,7 +160,7 @@ Others :: enum u8 {
 }
 
 // All of them in one row
-Property :: distinct u8
+Property :: distinct u16
 @(private)
 P_WORDS  :: len(Lengths)
 @(private)
@@ -321,6 +323,7 @@ Rare :: struct {
 	ground_places, ground_repeats: Span, // background-position and background-repeat, if they have one for each of several pictures
 	fill, stroke, stroke_width: Span, // of a part of an SVG drawing
 	transform, translate, rotate, scale, origin, view_at: Span, // see move.odin. The last one is perspective-origin
+	offset_path, offset_distance, offset_position, offset_anchor, offset_rotate: Span, // see motion.odin
 	shadow, fit, fit_at, ground_clip: Span, // see shine.odin
 	counter_reset, counter_increment, counter_set: Span, // see counters.odin
 	anchor_name, position_anchor, fallbacks, try_order: Span, // see anchor.odin

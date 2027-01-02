@@ -417,6 +417,9 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if short == .None && property >= of_other(.Transform) && property <= of_other(.Perspective_Origin) {
 		return move_read(c, property, from, to)
 	}
+	if short == .None && property >= of_other(.Offset_Path) && property <= of_other(.Offset_Rotate) {
+		return motion_read(c, property, from, to)
+	}
 	if short == .None && (property == of_other(.Filter) || property == of_other(.Backdrop_Filter)) {
 		return filter_read(c, property, from, to)
 	}
@@ -1190,6 +1193,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		d = {kind = .Number, number = clamp(d.number / (100 if d.kind == .Percent else 1), 0, 1)}
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
+	     .Offset_Path, .Offset_Distance, .Offset_Position, .Offset_Anchor, .Offset_Rotate,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Perspective_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Timing, .Animation_Compose, .Animation_Play,
@@ -1347,7 +1351,7 @@ line_measure_read :: proc "contextless" (c: ^Sheets, p: Others, piece: ^Piece) -
 @(private)
 text_decoration_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 	bits: bit_set[Decoration; u8]
-	has: bit_set[Others; u128]
+	has: bit_set[Others; [2]u128]
 	put(c, of_other(.Decoration_Color), {kind = .Current})
 	put(c, of_other(.Decoration_Style), {kind = .Word, word = .Solid})
 	put(c, of_other(.Decoration_Thickness), {kind = .Word, word = .Auto})

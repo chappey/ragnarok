@@ -769,7 +769,7 @@ child_move :: proc "contextless" (r: ^Render, s: ^State, t: ^xml.Token, at: int)
 	if top.is_out || top.is_hidden {
 		return
 	}
-	if top.moves.list != "" || top.moves.single != "" {
+	if top.moves.list != "" || top.moves.single != "" || top.moves.offset != "" {
 		// Its box is found with r.path, where the shape is that is cut
 		p, shape := &r.outline, r.path
 		r.path = draw.path_open(p.ops[CLIP_POINTS - CLIP_LETTER:], p.points[CLIP_POINTS - CLIP_LETTER:])
@@ -947,6 +947,7 @@ look_set :: proc "contextless" (r: ^Render, s: ^State, key, value: string, opaci
 		}
 	case PAGE_TRANSFORM:     s.moves.list, s.moves.kind = value, .Page
 	case PAGE_SINGLE:        s.moves.single = value
+	case PAGE_OFFSET:        s.moves.offset = value
 	case "transform-origin": s.moves.origin = value
 	case "transform-box":    s.moves.box = value
 	}

@@ -404,6 +404,7 @@ values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, par
 			}
 			write(&w, ")")
 		}
+	case .Offset_Path, .Offset_Distance, .Offset_Position, .Offset_Anchor, .Offset_Rotate: texts_mix(c, &w, a, b, {1 - part, part}, limits) or_return
 	case .Shape_Outside, .Clip_Path:
 		if !texts_mix(c, &w, a, b, {1 - part, part}, limits) {
 			w.count = 0

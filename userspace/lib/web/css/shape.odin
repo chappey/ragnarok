@@ -11,7 +11,7 @@ The shape that lines run along beside a float, instead of its margin box: https:
 And the one that is left of an element with `clip-path`: https://www.w3.org/TR/css-masking-1/#the-clip-path
 
 What comes out is a list of straight edges from the corner of the margin box, with curves in short pieces. Each line around a
-part of the shape is closed, and its edges come one after the other.
+part of the shape is closed, and its edges come one after the other. Or there is a Trail that only goes along them: see motion.odin.
 Left out: places in shape() that are said with three or four values.
 */
 
@@ -59,6 +59,9 @@ Edges :: struct {
 	has_both:  bool, // ellipse() needs both of its radii, or none
 	at:        [2]f32, // where the box begins that the coordinates are of
 	low, high: [2]f32, // the box around them
+	trail:     ^Trail, // goes along them instead. Then what does not say that it is closed is not
+	center:    [2]f32, // for circle() and ellipse() without a place, if `has_center`
+	has_center: bool,
 }
 
 // A length with a part of a size on top of it
@@ -188,29 +191,62 @@ shape_edges :: proc "contextless" (c: ^Sheets, s: ^Style, shape: ^Shape, size: [
 		sizes := sizes_of(c, s)
 		basic_read(c, shape.basic, &sizes, room, &e) or_return
 	} else {
-		corners: [4][2]f32
-		for &one, i in corners {
-			one = {max(of_side(s.length[Lengths(int(Lengths.Radius_Top_Left) + i)], size.x), 0), max(of_side(radius_down(c, s, i), size.y), 0)}
-		}
-		corners_fit(&corners, size)
-		less := box_less(s, shape.box, margin, pad)
-		for &one, i in corners { // https://www.w3.org/TR/css-shapes-1/#shapes-from-box-values
-			by := [2]f32{less[.Left if i == 0 || i == 3 else .Right], less[.Top if i < 2 else .Bottom]}
-			for &radius, k in one {
-				if out := -by[k]; out > radius && out > 0 { // so that a sharp corner stays sharp
-					part := radius / out - 1
-					radius += out * (1 + part * part * part)
-				} else {
-					radius -= by[k]
-				}
-			}
-			if one.x <= 0 || one.y <= 0 {
-				one = {}
-			}
-		}
-		round_add(&e, {}, room, &corners)
+		box_add(&e, c, s, shape.box, size, room, margin, pad)
 	}
 	return edges_done(&e)
+}
+
+// Goes along a shape around a box, from the corner of its border box on. `s` is the element that has it, and `center` is where circle()
+// and ellipse() are if they do not say so.
+@(private)
+shape_track :: proc "contextless" (c: ^Sheets, s: ^Style, shape: ^Shape, around: ^Style, size: [2]f32, pad: [Side]f32, center: [2]f32, trail: ^Trail) -> bool {
+	at, room := shape_box(around, shape.box, size, {}, pad)
+	e := Edges{at = at, trail = trail, center = center, has_center = true}
+	if shape.kind == .Basic {
+		sizes := sizes_of(c, s)
+		return basic_read(c, shape.basic, &sizes, room, &e)
+	}
+	trail.is_closed = true
+	box_add(&e, c, around, shape.box, size, room, {}, pad)
+	return true
+}
+
+// The same for a path that has its place already
+@(private)
+path_track :: proc "contextless" (p: ^draw.Path, at: [2]f32, zoom: f32, trail: ^Trail) {
+	path_add(&Edges{at = at, trail = trail}, p, zoom)
+}
+
+@(private)
+is_path :: proc "contextless" (c: ^Sheets, shape: ^Shape) -> bool {
+	r := Reader{c, int(shape.basic.at), int(shape.basic.at + shape.basic.count)}
+	return shape.kind == .Basic && html.same(text_of(c, next_solid(&r).text), "path")
+}
+
+// One of the boxes of an element, with its round corners
+@(private = "file")
+box_add :: proc "contextless" (e: ^Edges, c: ^Sheets, s: ^Style, box: Shape_Box, size, room: [2]f32, margin, pad: [Side]f32) {
+	corners: [4][2]f32
+	for &one, i in corners {
+		one = {max(of_side(s.length[Lengths(int(Lengths.Radius_Top_Left) + i)], size.x), 0), max(of_side(radius_down(c, s, i), size.y), 0)}
+	}
+	corners_fit(&corners, size)
+	less := box_less(s, box, margin, pad)
+	for &one, i in corners { // https://www.w3.org/TR/css-shapes-1/#shapes-from-box-values
+		by := [2]f32{less[.Left if i == 0 || i == 3 else .Right], less[.Top if i < 2 else .Bottom]}
+		for &radius, k in one {
+			if out := -by[k]; out > radius && out > 0 { // so that a sharp corner stays sharp
+				part := radius / out - 1
+				radius += out * (1 + part * part * part)
+			} else {
+				radius -= by[k]
+			}
+		}
+		if one.x <= 0 || one.y <= 0 {
+			one = {}
+		}
+	}
+	round_add(e, {}, room, &corners)
 }
 
 @(private = "file")
@@ -263,8 +299,13 @@ drawing_edges :: proc "contextless" (c: ^Sheets, shape: ^Shape, at, room: [2]f32
 	return edges_done(&e)
 }
 
+// `way_a` and `way_b` are where a curve goes at both ends of the piece, if it is one of a curve.
 @(private = "file")
-edge_add :: proc "contextless" (e: ^Edges, a, b: [2]f32) {
+edge_add :: proc "contextless" (e: ^Edges, a, b: [2]f32, way_a := [2]f32{}, way_b := [2]f32{}) {
+	if e.trail != nil {
+		trail_add(e.trail, a + e.at, b + e.at, way_a, way_b)
+		return
+	}
 	if a == b || e.into == nil {
 		return
 	}
@@ -284,12 +325,13 @@ edge_add :: proc "contextless" (e: ^Edges, a, b: [2]f32) {
 quarter_add :: proc "contextless" (e: ^Edges, a, b: [2]f32, is_upright: bool) {
 	center := [2]f32{a.x, b.y} if is_upright else [2]f32{b.x, a.y}
 	steps := clamp(int(math.sqrt(max(abs(a.x - b.x), abs(a.y - b.y))) * 6), 8, 64) // our choice: 1/100 of a pixel off at most, up to a radius of 100
-	last := a
+	last, way := a, b - center
 	for i in 1 ..= steps {
 		sine, cosine := math.sincos(f32(i) / f32(steps) * math.PI / 2)
 		next_ := center + (a - center) * cosine + (b - center) * sine if i < steps else b
-		edge_add(e, last, next_)
-		last = next_
+		next_way := (b - center) * cosine - (a - center) * sine if i < steps else center - a
+		edge_add(e, last, next_, way, next_way)
+		last, way = next_, next_way
 	}
 }
 
@@ -346,6 +388,9 @@ basic_is :: proc "contextless" (name: string) -> bool {
 basic_read :: proc "contextless" (c: ^Sheets, text: Span, sizes: ^Sizes, box: [2]f32, e: ^Edges) -> bool {
 	r := Reader{c, int(text.at), int(text.at + text.count)}
 	name := text_of(c, next_solid(&r).text)
+	if e.trail != nil {
+		e.trail.is_closed = true // path() and shape() say it themselves
+	}
 	if r.end > r.at && c.bytes[r.end - 1] == ')' { // the end of a sheet closes it too
 		r.end -= 1
 	}
@@ -504,7 +549,7 @@ circle_read :: proc "contextless" (r: ^Reader, is_circle: bool, sizes: ^Sizes, b
 	}
 	radii := [2]Radius{{is_side = true}, {is_side = true}}
 	count := 0
-	center := box / 2
+	center := e.center - e.at if e.has_center else box / 2
 	loop: for {
 		t := next_solid(r)
 		if t.kind == .End {
@@ -567,14 +612,17 @@ circle_read :: proc "contextless" (r: ^Reader, is_circle: bool, sizes: ^Sizes, b
 	}
 	size.y = size.x if is_circle else size.y
 	if size.x <= 0 || size.y <= 0 {
+		if e.trail != nil {
+			edge_add(e, center, center)
+		}
 		return true
 	}
 	top, right := [2]f32{center.x, center.y - size.y}, [2]f32{center.x + size.x, center.y}
 	bottom, left := [2]f32{center.x, center.y + size.y}, [2]f32{center.x - size.x, center.y}
-	quarter_add(e, top, right, true)
-	quarter_add(e, right, bottom, false)
+	quarter_add(e, right, bottom, false) // https://drafts.csswg.org/css-shapes-1/#basic-shape-path: they begin at the right
 	quarter_add(e, bottom, left, true)
 	quarter_add(e, left, top, false)
+	quarter_add(e, top, right, true)
 	return true
 }
 
@@ -937,13 +985,22 @@ path_add :: proc "contextless" (e: ^Edges, p: ^draw.Path, zoom: f32) {
 	}
 	start, at: [2]f32
 	next_ := 0
+	is_trail := e.trail != nil
+	if is_trail {
+		e.trail.is_closed = p.op_count > 0 && p.ops[p.op_count - 1] == .Close
+	}
 	for op in p.ops[:p.op_count] {
 		n := p.points[next_:]
 		switch op {
 		case .Move:
-			edge_add(e, at, start)
+			if !is_trail {
+				edge_add(e, at, start)
+			}
 			start = narrow(n[0], zoom)
 			at = start
+			if is_trail {
+				edge_add(e, at, at)
+			}
 			next_ += 1
 		case .Line:
 			to := narrow(n[0], zoom)
@@ -957,12 +1014,14 @@ path_add :: proc "contextless" (e: ^Edges, p: ^draw.Path, zoom: f32) {
 			bend := math.sqrt(max(first.x * first.x + first.y * first.y, second.x * second.x + second.y * second.y)) * (0.75 / draw.STRAY) // as lib:draw has it for a path
 			steps := int(math.ceil(math.sqrt(clamp(bend, 1, 256 * 256))))
 			from := at
+			way := a - from
 			for i in 1 ..= steps {
 				t := f32(i) / f32(steps)
 				u := 1 - t
 				point := u * u * u * from + 3 * u * u * t * a + 3 * u * t * t * b + t * t * t * to if i < steps else to
-				edge_add(e, at, point)
-				at = point
+				next_way := u * u * (a - from) + 2 * u * t * (b - a) + t * t * (to - b)
+				edge_add(e, at, point, way, next_way)
+				at, way = point, next_way
 			}
 			next_ += 3
 		case .Close:
@@ -970,5 +1029,7 @@ path_add :: proc "contextless" (e: ^Edges, p: ^draw.Path, zoom: f32) {
 			at = start
 		}
 	}
-	edge_add(e, at, start)
+	if !is_trail {
+		edge_add(e, at, start)
+	}
 }
