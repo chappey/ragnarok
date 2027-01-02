@@ -25,6 +25,7 @@ grounds_of :: proc "contextless" (c: ^Sheets, s: ^Style, all: ^[GROUNDS_MOST]Gro
 	if text.count == 0 {
 		return
 	}
+	rare := rare_of(c, s)
 	r := Reader{c, int(text.at), int(text.at + text.count)}
 	from := r.at
 	if !has_fold(text_of(c, text), "(") { // the address in an old attribute
@@ -44,7 +45,7 @@ grounds_of :: proc "contextless" (c: ^Sheets, s: ^Style, all: ^[GROUNDS_MOST]Gro
 		g := Ground{pick = layer.pick, size = layer.size, repeat = s.word[.Background_Repeat]}
 		g.place = {s.length[.Background_X], s.length[.Background_Y]}
 		if g.size.count == 0 {
-			g.size = rare_of(c, s).ground_size
+			g.size = ground_list_at(c, rare.ground_size, count)
 		}
 		if count > 0 {
 			if layer.at.count > 0 {
@@ -52,6 +53,14 @@ grounds_of :: proc "contextless" (c: ^Sheets, s: ^Style, all: ^[GROUNDS_MOST]Gro
 			}
 			if word := word_find(text_of(c, layer.repeat)); layer.repeat.count > 0 && word_fits(.Background_Repeat, word) {
 				g.repeat = word
+			}
+			if rare.ground_places.count > 0 {
+				g.place = place_of(c, s, ground_list_at(c, rare.ground_places, count))
+			}
+			if rare.ground_repeats.count > 0 {
+				own := ground_list_at(c, rare.ground_repeats, count)
+				inner := Reader{c, int(own.at), int(own.at + own.count)}
+				g.repeat = word_find(text_of(c, next_solid(&inner).text))
 			}
 		}
 		all[count] = g

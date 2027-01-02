@@ -283,6 +283,13 @@ Piece :: struct {
 @(private)
 PIECES_MOST :: 48
 
+// All that they were read from
+@(private)
+pieces_text :: proc "contextless" (pieces: []Piece) -> Span {
+	last := pieces[len(pieces) - 1].text
+	return span(int(pieces[0].text.at), int(last.at + last.count))
+}
+
 @(private)
 pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces: ^[PIECES_MOST]Piece) -> (count: int, ok: bool) {
 	r := Reader{c, from, to}
@@ -819,6 +826,15 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 			return false
 		}
 		put(c, property, {kind = .Word, word = word})
+		return true
+	}
+	if property == of_word(.Background_Repeat) && len(pieces) > 1 { // one for each picture
+		for piece, i in pieces {
+			if piece.comma != (i > 0) || piece.slash || piece.d.kind != .Word || !word_fits(.Background_Repeat, piece.d.word) {
+				return false
+			}
+		}
+		put(c, property, {kind = .Word, word = pieces[0].d.word, more = pieces_text(pieces)})
 		return true
 	}
 	if at >= P_WORDS && at < P_OTHERS && len(pieces) != 1 {
@@ -1949,6 +1965,15 @@ border_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) ->
 @(private)
 position_put :: proc "contextless" (c: ^Sheets, pieces: []Piece, s: ^Sizes) -> bool {
 	both := position_take(c, pieces, s, true) or_return
+	both[0].more, both[1].more = {}, {}
+	for &piece, i in pieces {
+		if piece.comma { // the others are read again once they are drawn
+			piece.comma = false
+			position_take(c, pieces[i:], s, true) or_return
+			both[0].more = pieces_text(pieces)
+			both[1].more = both[0].more
+		}
+	}
 	put(c, of_length(.Background_X), both[0])
 	put(c, of_length(.Background_Y), both[1])
 	return true

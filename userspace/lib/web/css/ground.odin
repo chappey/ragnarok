@@ -5,7 +5,8 @@ import "lib:web/html"
 
 // Pictures behind a box, and those through which it is seen: where they are and how large.
 // https://www.w3.org/TR/css-backgrounds-3/#backgrounds https://www.w3.org/TR/css-masking-1/#positioned-masks
-// The values stay texts until something is drawn. Of masks only the first counts.
+// The values stay texts until something is drawn. Of masks only the first counts, and so does that of background-origin and
+// background-clip.
 
 // One of several, of `background` or `mask`
 @(private)
@@ -104,19 +105,18 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 		if word := word_find(text_of(c, span(from, to))); word == .None && (p == .Box_Shadow || p == .Text_Shadow) {
 			end = from
 		}
-	case .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat: // up to the next layer
-		r := Reader{c, from, to}
-		for {
-			t := next(&r)
-			if t.kind == .End {
-				break
-			} else if t.kind == .Comma {
-				end = int(t.at)
-				break
-			} else if t.kind == .Function || t.kind == .Open {
-				block_skip(&r)
+	case .Background_Size: // one for each picture
+		for at := from; at <= to; {
+			next_at := comma_find(c, at, to)
+			pieces: [PIECES_MOST]Piece
+			sizes := Sizes{font = 16, root = 16, line = 18}
+			if count, ok := pieces_read(c, at, next_at, &sizes, &pieces); !ok || count > 2 {
+				return false
 			}
+			at = next_at + 1
 		}
+	case .Mask_Size, .Mask_Position, .Mask_Repeat: // up to the next layer
+		end = comma_find(c, from, to)
 		pieces: [PIECES_MOST]Piece
 		sizes := Sizes{font = 16, root = 16, line = 18}
 		count, ok := pieces_read(c, from, end, &sizes, &pieces)
@@ -126,6 +126,56 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 	}
 	text(c, p, span(from, end))
 	return true
+}
+
+// Where the next comma is that is in no function, or else `to`
+@(private)
+comma_find :: proc "contextless" (c: ^Sheets, from, to: int) -> int {
+	r := Reader{c, from, to}
+	for {
+		t := next(&r)
+		#partial switch t.kind {
+		case .End: return to
+		case .Comma: return int(t.at)
+		case .Function, .Open: block_skip(&r)
+		}
+	}
+}
+
+// The value for one of the pictures. If there are fewer values than pictures, they begin again.
+// https://www.w3.org/TR/css-backgrounds-3/#layering
+@(private)
+ground_list_at :: proc "contextless" (c: ^Sheets, list: Span, index: int) -> Span {
+	from, to := int(list.at), int(list.at + list.count)
+	at, left := from, index
+	for {
+		end := comma_find(c, at, to)
+		if left == 0 {
+			return span(at, end)
+		}
+		left -= 1
+		at = end + 1
+		if end >= to { // that was the last one
+			at, left = from, left % (index - left)
+		}
+	}
+}
+
+// Keeps the values for all pictures, if `p` is a property that can have several. Of a position, what is down comes after what
+// is across, and there is a list only if both are from the same one.
+@(private)
+ground_list_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, list: Span) {
+	is_across, is_down := p == of_length(.Background_X), p == of_length(.Background_Y)
+	if !is_across && !is_down && p != of_word(.Background_Repeat) || list.count == 0 && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		switch {
+		case is_across: r.ground_places = list
+		case is_down:   r.ground_places = list if list == r.ground_places else {}
+		case:           r.ground_repeats = list
+		}
+	}
 }
 
 @(private)

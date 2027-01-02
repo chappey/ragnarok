@@ -318,6 +318,7 @@ Rare :: struct {
 	columns, rows, auto_columns, auto_rows, areas: Span, // of a grid, for tracks_read and areas_read
 	lines: [4]Span, // in a grid, for line_read: first and last column, first and last row
 	ground_size, ground_origin, mask, mask_size, mask_at, mask_repeat: Span, // see ground.odin
+	ground_places, ground_repeats: Span, // background-position and background-repeat, if they have one for each of several pictures
 	fill, stroke, stroke_width: Span, // of a part of an SVG drawing
 	transform, translate, rotate, scale, origin, view_at: Span, // see move.odin. The last one is perspective-origin
 	shadow, fit, fit_at, ground_clip: Span, // see shine.odin

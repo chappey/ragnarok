@@ -828,11 +828,13 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 				i := at - int(Lengths.Radius_Top_Left)
 				radius_down_put(c, s, i, len_grown(radius_down(c, source, i), by))
 			}
+			ground_list_put(c, s, Property(at), rare_of(c, source).ground_places)
 		case at < P_COLORS:
 			s.word[Words(at - P_WORDS)] = source.word[Words(at - P_WORDS)]
 			if Words(at - P_WORDS) == .Font_Style {
 				s.lean = source.lean
 			}
+			ground_list_put(c, s, Property(at), rare_of(c, source).ground_repeats)
 		case at < P_OTHERS:
 			color := Colors(at - P_COLORS)
 			s.color[color], s.tint[color] = source.color[color], source.tint[color]
@@ -865,6 +867,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 			case .Stretch:     l.kind = .Stretch_To
 			case .Fit_Content: l.kind = .Fit_To
 			}
+			ground_list_put(c, s, Property(at), d.more)
 			if in_four(.Radius_Top_Left, Property(at)) {
 				down := l^
 				pieces: [PIECES_MOST]Piece
@@ -881,6 +884,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 		if Words(at - P_WORDS) == .Font_Style {
 			s.lean = d.number
 		}
+		ground_list_put(c, s, Property(at), d.more)
 	case at < P_OTHERS:
 		color := Colors(at - P_COLORS)
 		if d.kind == .Color {
