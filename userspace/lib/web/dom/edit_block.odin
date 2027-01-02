@@ -1303,6 +1303,9 @@ selection_delete_all :: proc "contextless" (e: ^Edit, flags: bit_set[Delete_Flag
 		select_at(e, at)
 	}
 	order: Space_Order = .Same if .In_Line in flags else .Left
+	if order == .Left && places_compare(d, starts(e), ends(e)) == 0 {
+		order = .Typed // Nothing goes, and what is typed next counts on that order.
+	}
 	at := starts(e)
 	space_canonicalize(e, at.node, at.offset, true, order)
 	at = ends(e)
