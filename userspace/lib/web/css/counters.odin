@@ -23,6 +23,7 @@ Counter :: struct {
 	value:  i32,
 	around: Id, // the element that the one that made it is in
 	reversed: bool, // list items count it down
+	implied: bool, // nothing made it but that something changed it
 	is_wall: bool, // no counter, but where an element begins that keeps its counters to itself. `value` is Counters.quoted there
 }
 
@@ -250,7 +251,7 @@ counters_enter :: proc "contextless" (c: ^Sheets, all: ^Counters, s: ^Style, own
 	}
 	place :: proc "contextless" (all: ^Counters, name: string, around: Id) -> int {
 		at := counter_within(all, name)
-		return at if at >= 0 else counter_make(all, {name = name, around = around})
+		return at if at >= 0 else counter_make(all, {name = name, around = around, implied = true})
 	}
 	add :: proc "contextless" (one: ^Counter, step: i32) {
 		if sum := i64(one.value) + i64(step); sum >= -1 << 31 && sum < 1 << 31 { // else it stays: https://www.w3.org/TR/css-lists-3/#auto-numbering
@@ -264,6 +265,13 @@ counters_enter :: proc "contextless" (c: ^Sheets, all: ^Counters, s: ^Style, own
 	if change, ok := list_begin(c, owner); ok && rare.counter_reset.count == 0 {
 		reset(c, all, s, change, owner, around)
 	}
+	is_item := s.word[.Display] == .List_Item
+	// One that is in no list belongs to its parent: https://html.spec.whatwg.org/multipage/grouping-content.html#list-owner
+	if is_item && owner != GENERATED && c.d.nodes[owner].tag == .Li && c.d.nodes[owner].space == .None {
+		if at := counter_within(all, LIST_ITEM); at >= 0 && all.list[at].implied && all.list[at].around != around {
+			counter_make(all, {name = LIST_ITEM, around = around, implied = true})
+		}
+	}
 	named := false
 	r = changes_of(c, rare.counter_increment)
 	for change in change_next(&r) {
@@ -272,7 +280,6 @@ counters_enter :: proc "contextless" (c: ^Sheets, all: ^Counters, s: ^Style, own
 			add(&all.list[at], change.value if change.valued else 1)
 		}
 	}
-	is_item := s.word[.Display] == .List_Item
 	if is_item && !named {
 		if at := place(all, LIST_ITEM, around); at >= 0 {
 			add(&all.list[at], item_step(c, s, owner, all.list[at].reversed))

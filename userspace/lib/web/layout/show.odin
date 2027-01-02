@@ -993,7 +993,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			outline_show(l, b.style, own, {x, y, b.w, b.h})
 			return own, false
 		}
-		if s.word[.Display] == .List_Item && (b.node != 0 || b.generated) && (b.marks && b.mark != "" || !b.marks && s.word[.List_Style_Type] != .None && !marker_is_text(s)) && !b.marked &&
+		if s.word[.Display] == .List_Item && (b.node != 0 || b.generated) && s.word[.List_Style_Type] != .None && !marker_is_text(s) && !b.marked &&
 			!(.Paint in keeps_of(l, place.box) && s.word[.List_Style_Position] != .Inside) { // that would be cut off
 			if first := y + max(b.baseline, 0); l.view == 0 || l.whole || in_view(&l.views[l.view], first) || b.baseline < 0 {
 				marker_show(l, place.box, x, y, own)
@@ -1224,11 +1224,7 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 	type := s.word[.List_Style_Type]
 	turned := from_right(s) // then it stands at the right
 	out := Out{kind = .Marker, frame = frame, style = number, node = b.node, y = y + baseline - ascent, h = ascent + descent, baseline = ascent}
-	if b.marks {
-		out.text = b.mark
-		out.w = l.measure(l.user_ptr, own, out.text)
-		out.x = x - out.w if !turned else x + b.w
-	} else if type != .Disc && type != .Circle && type != .Square {
+	if type != .Disc && type != .Circle && type != .Square {
 		value := int(b.number)
 		start := l.text_used
 		count := 0

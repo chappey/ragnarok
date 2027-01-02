@@ -22,13 +22,7 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 	s := &l.c.styles[l.boxes[box].style]
 	outer := l.letter // of a box that begins with this one
 	l.letter = 0
-	if l.boxes[box].marks && s.word[.List_Style_Position] == .Inside {
-		number := marker_style(l, l.boxes[box].style)
-		l.boxes[box].marked = true
-		if l.boxes[box].mark != "" {
-			text_add(l, &b, top, l.boxes[box].mark, &l.c.styles[number], number)
-		}
-	} else if marker_is_text(s) {
+	if marker_is_text(s) {
 		mark: [8]u8
 		count := css.number_write(s.word[.List_Style_Type], 0, mark[:])
 		count += copy(mark[count:], " ")
@@ -99,7 +93,7 @@ marker_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 	box := &l.boxes[b.box]
 	s := style(l, b.box)
 	type := s.word[.List_Style_Type]
-	if box.kind != .Block || box.node == 0 || s.word[.Display] != .List_Item || s.word[.List_Style_Position] != .Inside || type == .None || box.marks {
+	if box.kind != .Block || box.node == 0 || s.word[.Display] != .List_Item || s.word[.List_Style_Position] != .Inside || type == .None {
 		return
 	}
 	text: [64]u8
@@ -264,7 +258,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 			l.boxes[made].floats, l.boxes[made].out, l.boxes[made].line_wide, l.boxes[made].item = floats, out, true, b.above
 			item_add(l, b, {kind = .Float if floats else .Out if out else .Atom, node = id, style = n.user, box = made})
 			l.boxes[made].depth = l.boxes[b.lines].depth + 2 // laying it out takes more of the stack
-			marker_write(l, made, id)
+			marker_count(l, made, id)
 			inner_build(l, made, id)
 			return false
 		}
@@ -290,31 +284,18 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 		value, _ = html.attr(d, id, "rowspan")
 		l.boxes[made].rows = u16(clamp(html_number(value, 1), 1, 1000))
 	}
-	marker_write(l, made, id)
+	marker_count(l, made, id)
 	inner_build(l, made, id)
 	return false
 }
 
-// Writes what the ::marker of a list item shows by its `content`, and does what that says about counters.
-// https://www.w3.org/TR/css-lists-3/#marker-pseudo
+// Does what the ::marker of a list item says about counters. https://www.w3.org/TR/css-lists-3/#marker-pseudo
 @(private)
-marker_write :: proc "contextless" (l: ^Layout, box: u32, id: Id) {
-	b := &l.boxes[box]
-	s := style(l, box)
-	if s.word[.Display] != .List_Item || s.marker == 0 {
-		return
+marker_count :: proc "contextless" (l: ^Layout, box: u32, id: Id) {
+	if s := style(l, box); s.word[.Display] == .List_Item && s.marker != 0 {
+		css.counters_enter(l.c, &l.counters, &l.c.styles[marker_style(l, l.boxes[box].style)], css.GENERATED, id)
+		css.counters_leave(l.c, &l.counters, css.GENERATED)
 	}
-	own := &l.c.styles[marker_style(l, b.style)]
-	css.counters_enter(l.c, &l.counters, own, css.GENERATED, id)
-	defer css.counters_leave(l.c, &l.counters, css.GENERATED)
-	if own.content == css.NONE {
-		return
-	}
-	text: [256]u8
-	count := css.content_read(l.c, own, text[:], &l.counters, id)
-	start := l.text_used
-	l.text_used += copy(l.texts[start:], text[:count])
-	b.mark, b.marks = string(l.texts[start:l.text_used]), true
 }
 
 @(private)

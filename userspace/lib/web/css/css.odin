@@ -289,7 +289,7 @@ Style :: struct {
 	emphasis:    Emphasis,
 	masked:      bool, // the background is only to be seen through a picture, that of Rare.mask
 	clips:       Clips, // what Rare.clip leaves of it
-	content:     Span, // for ::before, ::after and ::marker, with \" \" around texts, as it stands in the sheet
+	content:     Span, // for ::before and ::after, with \" \" around texts, as it stands in the sheet
 	before, after: u32, // the styles of those two, or 0
 	scope:       u32, // of custom properties
 	rare:        u32, // its place in Sheets.rares, or 0
