@@ -249,6 +249,7 @@ Side :: struct {
 feature_ask :: proc "contextless" (inside: Reader, around: ^Around) -> Truth {
 	r := inside
 	c := r.c
+	around.sizes.bare = true // a percentage is of nothing here, also inside of a sign()
 	sides: [3]Side
 	signs: [2]u8
 	equal: [2]bool
@@ -403,7 +404,7 @@ side_read :: proc "contextless" (r: ^Reader, side: ^Side, sizes: ^Sizes) -> bool
 			name := text_of(r.c, t.text)
 			if math_is(name) {
 				sum = function_read(r, sizes, name, 0)
-				return t, sum, sum.ok && sum.percent == 0
+				return t, sum, sum.ok
 			}
 		}
 		return
