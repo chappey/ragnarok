@@ -4,6 +4,7 @@ package dom
 import "base:intrinsics"
 import "lib:crypto/certificate"
 import "lib:crypto/curve"
+import "lib:crypto/kem"
 import "lib:crypto/secret"
 import "lib:web/js"
 
@@ -16,7 +17,7 @@ the memory of the VM like everything else of the page. https://w3c.github.io/web
 @(private)
 K_ALGORITHM, K_HASH, K_CURVE, K_TYPE, K_EXPORTS, K_USES, K_BYTES, K_POINT, K_ABOUT, K_USAGES :: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
 // K_BYTES is the secret, or of a public key the point; K_POINT is the point of a private key, or UNDEFINED. Of RSA, K_BYTES is the
-// RSAPublicKey or RSAPrivateKey in DER.
+// RSAPublicKey or RSAPrivateKey in DER. Of ML-KEM the secret is the seed that the private key is made from.
 
 @(private)
 Key_Type :: enum i32 {Secret, Private, Public}
@@ -24,7 +25,7 @@ Key_Type :: enum i32 {Secret, Private, Public}
 @(private, rodata)
 KEY_TYPES := [Key_Type]string{.Secret = "secret", .Private = "private", .Public = "public"}
 
-// No algorithm here has the last four, but a script may name them. https://wicg.github.io/webcrypto-modern-algos/
+// https://wicg.github.io/webcrypto-modern-algos/
 @(private)
 Key_Use :: enum i32 {
 	Encrypt, Decrypt, Sign, Verify, Derive_Key, Derive_Bits, Wrap, Unwrap,
@@ -59,10 +60,11 @@ ED448_BYTES :: 57
 @(private)
 X448_BYTES :: 56
 
-// Enough for the secret key of any curve
+// Enough for the secret key of any curve, and for a seed of ML-KEM
 @(private)
-NUMBER_BYTES_MOST :: max(curve.ECDH_SECRET_BYTES_MOST, ED448_BYTES)
-#assert(curve.ECDH_PUBLIC_BYTES_MOST >= ED448_BYTES) // so that it is enough for any public one
+NUMBER_BYTES_MOST :: max(curve.ECDH_SECRET_BYTES_MOST, ED448_BYTES, KEM_SEED_BYTES)
+@(private)
+PUBLIC_BYTES_MOST :: max(curve.ECDH_PUBLIC_BYTES_MOST, ED448_BYTES, kem.PUBLIC_KEY_BYTES_MOST)
 
 @(private)
 CHACHA_BITS :: 256
@@ -137,7 +139,7 @@ use_named :: proc "contextless" (vm: ^VM, v: Value) -> (use: Key_Use, is_known: 
 }
 
 // What a key can be used for at most
-@(private="file")
+@(private)
 uses_most :: proc "contextless" (algorithm: Algorithm, type: Key_Type) -> Key_Uses {
 	#partial switch algorithm {
 	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Ocb, .Chacha20_Poly1305: return {.Encrypt, .Decrypt, .Wrap, .Unwrap}
@@ -148,11 +150,13 @@ uses_most :: proc "contextless" (algorithm: Algorithm, type: Key_Type) -> Key_Us
 	case .Ecdh, .X25519, .X448: return {.Derive_Key, .Derive_Bits} if type == .Private else {}
 	case .Rsa_Oaep:      return {.Decrypt, .Unwrap} if type == .Private else {.Encrypt, .Wrap}
 	case .Rsa_Pss, .Rsa_Pkcs1: return {.Sign} if type == .Private else {.Verify}
+	case .Ml_Kem_512, .Ml_Kem_768, .Ml_Kem_1024:
+		return {.Decapsulate_Key, .Decapsulate_Bits} if type == .Private else {.Encapsulate_Key, .Encapsulate_Bits}
 	}
 	return {}
 }
 
-@(private="file")
+@(private)
 uses_check :: proc "contextless" (d: ^Dom, uses, most: Key_Uses, needs_one: bool) -> bool {
 	if uses - most != {} {
 		return throw_dom(d, .Syntax, "A key of this algorithm has no such use")
@@ -191,7 +195,7 @@ text_put :: proc "contextless" (vm: ^VM, o: ^js.Object, name, text: string) -> b
 	return value_put(vm, o, name, text_value(vm, text) or_return)
 }
 
-@(private="file")
+@(private)
 value_put :: proc "contextless" (vm: ^VM, o: ^js.Object, name: string, v: Value) -> bool {
 	js.keep(vm, v)
 	return js.define(vm, o, js.key_of(vm, name) or_return, v)
@@ -278,14 +282,19 @@ subtle_generate :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 		uses := uses_take(vm, args[2]) or_return
 		p := params_take(d, args[0], .Generate) or_return
 		exports := js.to_boolean(args[1])
-		if algorithm_is_curve(p.algorithm) || algorithm_is_okp(p.algorithm) {
+		if algorithm_is_curve(p.algorithm) || algorithm_is_okp(p.algorithm) || algorithm_is_kem(p.algorithm) {
 			private, public := uses_most(p.algorithm, .Private), uses_most(p.algorithm, .Public)
 			uses_check(d, uses, private + public, false) or_return
 			uses_check(d, uses & private, private, true) or_return
 			number: [NUMBER_BYTES_MOST]u8
-			room: [curve.ECDH_PUBLIC_BYTES_MOST]u8
+			room: [PUBLIC_BYTES_MOST]u8
 			defer secret.wipe(&number)
-			raw := number[:okp_bytes(p.algorithm) if algorithm_is_okp(p.algorithm) else curve.ecdh_secret_bytes(p.curve)]
+			raw := number[:curve.ecdh_secret_bytes(p.curve)]
+			if algorithm_is_okp(p.algorithm) {
+				raw = number[:okp_bytes(p.algorithm)]
+			} else if algorithm_is_kem(p.algorithm) {
+				raw = number[:KEM_SEED_BYTES]
+			}
 			shown: []u8
 			for is_number := false; !is_number; {
 				js.burn(vm, CURVE_COST) or_return
@@ -320,8 +329,8 @@ subtle_generate :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 
 // -- Reading --
 
-@(private="file")
-Key_Format :: enum u8 {Raw, Raw_Secret, Raw_Public, Pkcs8, Spki, Jwk}
+@(private)
+Key_Format :: enum u8 {Raw, Raw_Secret, Raw_Public, Raw_Seed, Pkcs8, Spki, Jwk}
 
 @(private="file")
 format_take :: proc "contextless" (vm: ^VM, v: Value) -> (format: Key_Format, ok: bool) {
@@ -331,6 +340,7 @@ format_take :: proc "contextless" (vm: ^VM, v: Value) -> (format: Key_Format, ok
 	case "raw":   return .Raw, true
 	case "raw-secret": return .Raw_Secret, true
 	case "raw-public": return .Raw_Public, true
+	case "raw-seed": return .Raw_Seed, true
 	case "pkcs8": return .Pkcs8, true
 	case "spki":  return .Spki, true
 	case "jwk":   return .Jwk, true
@@ -340,21 +350,23 @@ format_take :: proc "contextless" (vm: ^VM, v: Value) -> (format: Key_Format, ok
 
 // `raw` for the newer names of it, if keys of the algorithm have them. The newest algorithms have no `raw` itself.
 // https://wicg.github.io/webcrypto-modern-algos/#SubtleCrypto-method-importKey
-@(private="file")
+@(private)
 format_check :: proc "contextless" (d: ^Dom, format: Key_Format, algorithm: Algorithm) -> (plain: Key_Format, ok: bool) {
-	is_public, is_rsa := algorithm_is_curve(algorithm) || algorithm_is_okp(algorithm), algorithm_is_rsa(algorithm)
+	is_kem, is_rsa := algorithm_is_kem(algorithm), algorithm_is_rsa(algorithm)
+	is_public := algorithm_is_curve(algorithm) || algorithm_is_okp(algorithm) || is_kem
 	plain, ok = format, true
 	#partial switch format {
-	case .Raw:        ok = !is_rsa && algorithm != .Aes_Ocb && algorithm != .Chacha20_Poly1305
+	case .Raw:        ok = !is_rsa && !is_kem && algorithm != .Aes_Ocb && algorithm != .Chacha20_Poly1305
 	case .Raw_Secret: plain, ok = .Raw, !is_rsa && !is_public
 	case .Raw_Public: plain, ok = .Raw, is_public
+	case .Raw_Seed:   ok = is_kem
 	case .Pkcs8, .Spki: ok = is_rsa || is_public
 	case .Jwk:        ok = algorithm != .Pbkdf2 && algorithm != .Hkdf
 	}
 	return plain, ok || throw_dom(d, .Not_Supported, "A key of this algorithm has no such format")
 }
 
-@(private="file")
+@(private)
 key_refuse :: proc "contextless" (d: ^Dom) -> bool {
 	return throw_dom(d, .Data, "This is no key for the algorithm")
 }
@@ -375,7 +387,8 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		uses := uses_take(vm, args[4]) or_return
 		p := params_take(d, args[2], .Import) or_return
 		is_curve, is_okp, is_rsa := algorithm_is_curve(p.algorithm), algorithm_is_okp(p.algorithm), algorithm_is_rsa(p.algorithm)
-		is_pair := is_curve || is_okp || is_rsa
+		is_kem := algorithm_is_kem(p.algorithm)
+		is_pair := is_curve || is_okp || is_rsa || is_kem
 		format = format_check(d, format, p.algorithm) or_return
 		if format == .Jwk {
 			if is_curve {
@@ -387,6 +400,9 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 			if is_rsa {
 				return key_import_rsa_jwk(d, p, args[1], exports, uses)
 			}
+			if is_kem {
+				return key_import_kem_jwk(d, p, args[1], exports, uses)
+			}
 			return key_import_jwk(d, p, args[1], exports, uses)
 		}
 		bytes := bytes_of(args[1])
@@ -397,6 +413,8 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		switch format {
 		case .Raw, .Raw_Secret, .Raw_Public, .Jwk:
 			return key_import_point(d, p, bytes, exports, uses)
+		case .Raw_Seed:
+			return key_import_number(d, p, bytes, nil, exports, uses)
 		case .Spki: // [spec:rfc-5480#2]
 			outer := certificate.Der{data = bytes}
 			inner := certificate.Der{data = certificate.der_read(&outer, certificate.SEQUENCE)}
@@ -421,6 +439,9 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 				}
 				if is_rsa {
 					return key_import_rsa(d, p, .Private, text.data, exports, uses)
+				}
+				if is_kem {
+					return key_import_kem_der(d, p, text, exports, uses)
 				}
 				number := certificate.der_read(&text, certificate.OCTET_STRING) // https://www.rfc-editor.org/rfc/rfc8410.html#section-7
 				if !certificate.der_done(&text) {
@@ -478,21 +499,29 @@ key_import_raw :: proc "contextless" (d: ^Dom, p: Crypto_Params, bytes: []u8, ex
 	return key_new(d, p, .Secret, exports, uses, bytes)
 }
 
-@(private="file")
+@(private)
 key_import_point :: proc "contextless" (d: ^Dom, p: Crypto_Params, point: []u8, exports: bool, uses: Key_Uses) -> (key: Value, ok: bool) {
 	uses_check(d, uses, uses_most(p.algorithm, .Public), false) or_return
-	if !(len(point) == okp_bytes(p.algorithm) if algorithm_is_okp(p.algorithm) else curve.ecdh_public_check(p.curve, point)) {
+	is_point: bool
+	if size, is_kem := kem_size(p.algorithm); is_kem {
+		is_point = len(point) == kem.public_key_bytes(size) // what is in it is looked at when it is used
+	} else if algorithm_is_okp(p.algorithm) {
+		is_point = len(point) == okp_bytes(p.algorithm)
+	} else {
+		is_point = curve.ecdh_public_check(p.curve, point)
+	}
+	if !is_point {
 		return js.UNDEFINED, key_refuse(d)
 	}
 	return key_new(d, p, .Public, exports, uses, point)
 }
 
 // `point` is what came with it, or nil
-@(private="file")
+@(private)
 key_import_number :: proc "contextless" (d: ^Dom, p: Crypto_Params, number, point: []u8, exports: bool, uses: Key_Uses) -> (key: Value, ok: bool) {
 	uses_check(d, uses, uses_most(p.algorithm, .Private), true) or_return
 	js.burn(&d.vm, CURVE_COST) or_return
-	room: [curve.ECDH_PUBLIC_BYTES_MOST]u8
+	room: [PUBLIC_BYTES_MOST]u8
 	made, is_number := public_make(p, number, room[:])
 	if !is_number || point != nil && string(point) != string(made) {
 		return js.UNDEFINED, key_refuse(d)
@@ -503,6 +532,16 @@ key_import_number :: proc "contextless" (d: ^Dom, p: Crypto_Params, number, poin
 // The public key of a secret one, in `room`. False if the algorithm has no such secret key.
 @(private="file")
 public_make :: proc "contextless" (p: Crypto_Params, number, room: []u8) -> (public: []u8, ok: bool) {
+	if size, is_kem := kem_size(p.algorithm); is_kem {
+		if len(number) != KEM_SEED_BYTES {
+			return
+		}
+		private: [kem.PRIVATE_KEY_BYTES_MOST]u8
+		defer secret.wipe(&private)
+		public = room[:kem.public_key_bytes(size)]
+		kem_expand(size, number, public, private[:kem.private_key_bytes(size)])
+		return public, true
+	}
 	if !algorithm_is_okp(p.algorithm) {
 		public = room[:curve.ecdh_public_bytes(p.curve)]
 		return public, curve.ecdh_public(p.curve, number, public)
@@ -599,7 +638,7 @@ key_import_rsa :: proc "contextless" (d: ^Dom, p: Crypto_Params, type: Key_Type,
 // -- JSON Web Keys: https://www.rfc-editor.org/rfc/rfc7517 --
 
 // What a member of one says, which is kept, or UNDEFINED
-@(private="file")
+@(private)
 jwk_get :: proc "contextless" (vm: ^VM, o: Value, name: string) -> (text: string, has: bool, ok: bool) {
 	v := option_get(vm, o, name) or_return
 	if v == js.UNDEFINED {
@@ -612,7 +651,7 @@ jwk_get :: proc "contextless" (vm: ^VM, o: Value, name: string) -> (text: string
 }
 
 // The bytes that a member has as base64url without padding: https://www.rfc-editor.org/rfc/rfc7515.html#section-2
-@(private="file")
+@(private)
 jwk_bytes :: proc "contextless" (d: ^Dom, o: Value, name: string, room: []u8) -> (bytes: []u8, has: bool, ok: bool) {
 	text: string
 	text, has = jwk_get(&d.vm, o, name) or_return
@@ -643,7 +682,7 @@ jwk_bytes :: proc "contextless" (d: ^Dom, o: Value, name: string, room: []u8) ->
 }
 
 // What all of them have: the sort of the key, for what it is, and whether it may be exported
-@(private="file")
+@(private)
 jwk_check :: proc "contextless" (d: ^Dom, o: Value, sort, algorithm, use: string, exports: bool, uses: Key_Uses) -> bool {
 	vm := &d.vm
 	text, has := jwk_get(vm, o, "kty") or_return
@@ -849,6 +888,9 @@ about_of :: proc "contextless" (algorithm: Algorithm, which: curve.Curve) -> str
 	case .Ed448:        return "\x06\x03\x2B\x65\x71"
 	case .X448:         return "\x06\x03\x2B\x65\x6F"
 	case .Rsa_Oaep, .Rsa_Pss, .Rsa_Pkcs1: return RSA_DER
+	case .Ml_Kem_512:   return "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x04\x01" // https://www.rfc-editor.org/rfc/rfc9935.html#section-3
+	case .Ml_Kem_768:   return "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x04\x02"
+	case .Ml_Kem_1024:  return "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x04\x03"
 	}
 	return ""
 }
@@ -894,7 +936,8 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		key := key_given(vm, args[1]) or_return
 		algorithm, type := key_algorithm(key), key_type(key)
 		is_curve, is_okp, is_rsa := algorithm_is_curve(algorithm), algorithm_is_okp(algorithm), algorithm_is_rsa(algorithm)
-		is_pair := is_curve || is_okp || is_rsa
+		is_kem := algorithm_is_kem(algorithm)
+		is_pair := is_curve || is_okp || is_rsa || is_kem
 		if algorithm == .Pbkdf2 || algorithm == .Hkdf { // these can be read, but never written
 			return js.UNDEFINED, throw_dom(d, .Not_Supported, "A key of this algorithm cannot be exported")
 		}
@@ -902,7 +945,7 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		if slot(key, K_EXPORTS)^ != js.TRUE {
 			return js.UNDEFINED, throw_dom(d, .Invalid_Access, "The key may not be exported")
 		}
-		if is_pair && format != .Jwk && (format == .Pkcs8) != (type == .Private) {
+		if is_pair && format != .Jwk && (format == .Pkcs8 || format == .Raw_Seed) != (type == .Private) {
 			return js.UNDEFINED, throw_dom(d, .Invalid_Access, "The other key of the pair has this format")
 		}
 		bytes := bytes_of(slot(key, K_BYTES)^)
@@ -911,7 +954,7 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		end := w.at
 		about := about_of(algorithm, key_curve(key))
 		switch format {
-		case .Raw, .Raw_Secret, .Raw_Public:
+		case .Raw, .Raw_Secret, .Raw_Public, .Raw_Seed:
 			return buffer_from(d, bytes)
 		case .Spki:
 			der_put(&w, string(bytes))
@@ -926,6 +969,9 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 			} else if is_okp {
 				der_put(&w, string(bytes))
 				der_head(&w, certificate.OCTET_STRING, end)
+			} else if is_kem {
+				der_put(&w, string(bytes))
+				der_head(&w, certificate.CONTEXT, end)
 			} else {
 				der_put(&w, string(bytes_of(slot(key, K_POINT)^)))
 				der_put(&w, "\x00")
@@ -963,6 +1009,14 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 				value_put(vm, o, "x", js.base64_text(vm, point, true, true) or_return) or_return
 				if type == .Private {
 					value_put(vm, o, "d", js.base64_text(vm, bytes, true, true) or_return) or_return
+				}
+			} else if is_kem {
+				text_put(vm, o, "kty", "AKP") or_return
+				text_put(vm, o, "alg", ALGORITHM_NAMES[algorithm]) or_return
+				point := bytes if type == .Public else bytes_of(slot(key, K_POINT)^)
+				value_put(vm, o, "pub", js.base64_text(vm, point, true, true) or_return) or_return
+				if type == .Private {
+					value_put(vm, o, "priv", js.base64_text(vm, bytes, true, true) or_return) or_return
 				}
 			} else if !is_curve {
 				text_put(vm, o, "kty", "oct") or_return

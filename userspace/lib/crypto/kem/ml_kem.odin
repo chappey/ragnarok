@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 /*
-ML-KEM-768, a key exchange that also withstands quantum computers. FIPS 203. It is constant time: no branch and no index
+ML-KEM, a key exchange that also withstands quantum computers. FIPS 203. The system itself uses ML-KEM-768, which has types of its own
+here; the other two sizes are for scripts. It is constant time: no branch and no index
 depends on a secret, and nothing is divided. It works in a global buffer, which it wipes afterwards, so only one thread of
 a program can use it. Services 25
 */
@@ -13,18 +14,49 @@ import "../secret"
 // [spec:fips-203#8], table 2
 @(private)
 Q :: 3329
-@(private)
-K :: 3
-@(private)
-DU :: 10 // bits for each number of the vector of a ciphertext
-@(private)
-DV :: 4 // and of the rest
 
-// [spec:fips-203#8], table 3
-PUBLIC_KEY_BYTES  :: 384 * K + 32
-PRIVATE_KEY_BYTES :: 768 * K + 96
-CIPHERTEXT_BYTES  :: 32 * (DU * K + DV)
-#assert(PUBLIC_KEY_BYTES == 1184 && PRIVATE_KEY_BYTES == 2400 && CIPHERTEXT_BYTES == 1088)
+Size :: enum u8 {Kem_512, Kem_768, Kem_1024}
+
+@(private)
+Params :: struct {
+	k:      int, // polynomials in a vector
+	noise:  int, // how many bits are in each sum for the secrets: the standard's eta 1. It is 2 for all else
+	du, dv: int, // bits for each number of the vector of a ciphertext, and of the rest
+}
+
+@(private, rodata)
+PARAMS := [Size]Params {
+	.Kem_512  = {k = 2, noise = 3, du = 10, dv = 4},
+	.Kem_768  = {k = 3, noise = 2, du = 10, dv = 4},
+	.Kem_1024 = {k = 4, noise = 2, du = 11, dv = 5},
+}
+
+@(private)
+K_MOST :: 4
+
+// [spec:fips-203#8], table 3. These are of ML-KEM-768.
+PUBLIC_KEY_BYTES  :: 1184
+PRIVATE_KEY_BYTES :: 2400
+CIPHERTEXT_BYTES  :: 1088
+
+// And these of ML-KEM-1024
+PUBLIC_KEY_BYTES_MOST  :: 384 * K_MOST + 32
+PRIVATE_KEY_BYTES_MOST :: 768 * K_MOST + 96
+CIPHERTEXT_BYTES_MOST  :: 32 * (11 * K_MOST + 5)
+#assert(PUBLIC_KEY_BYTES_MOST == 1568 && PRIVATE_KEY_BYTES_MOST == 3168 && CIPHERTEXT_BYTES_MOST == 1568)
+
+public_key_bytes :: proc "contextless" (size: Size) -> int {
+	return 384 * PARAMS[size].k + 32
+}
+
+private_key_bytes :: proc "contextless" (size: Size) -> int {
+	return 768 * PARAMS[size].k + 96
+}
+
+ciphertext_bytes :: proc "contextless" (size: Size) -> int {
+	p := PARAMS[size]
+	return 32 * (p.du * p.k + p.dv)
+}
 
 // What the standard calls the encapsulation key and the decapsulation key.
 Public_Key  :: [PUBLIC_KEY_BYTES]u8
@@ -34,14 +66,14 @@ Ciphertext  :: [CIPHERTEXT_BYTES]u8
 @(private)
 Poly :: [256]u16 // each below Q
 @(private)
-Vector :: [K]Poly
+Vector :: [K_MOST]Poly
 
 // In one place, so that one call wipes it.
 @(private)
 g_work: struct {
 	s, e, t: Vector,
 	v, one:  Poly,
-	again:   Ciphertext,
+	again:   [CIPHERTEXT_BYTES_MOST]u8,
 }
 
 // What `stack_wipe` has to reach below the three operations: seeds, messages, and the states of hashes
@@ -59,51 +91,63 @@ traces_wipe :: proc "contextless" () {
 
 // Makes a pair of keys. The caller brings the random bytes. [spec:fips-203], algorithms 16 and 19
 key_make :: proc "contextless" (d, z: [32]u8, public: ^Public_Key, private: ^Private_Key) {
-	key_make_from(d, z, public, private)
+	key_make_sized(.Kem_768, d, z, public[:], private[:])
+}
+
+// The same for any size. Both have to be as long as `public_key_bytes` and `private_key_bytes` say.
+key_make_sized :: proc "contextless" (size: Size, d, z: [32]u8, public, private: []u8) {
+	key_make_from(PARAMS[size], d, z, public, private)
 	traces_wipe()
 }
 
 @(private)
-key_make_from :: #force_no_inline proc "contextless" (d, z: [32]u8, public: ^Public_Key, private: ^Private_Key) {
+key_make_from :: #force_no_inline proc "contextless" (p: Params, d, z: [32]u8, public, private: []u8) {
+	k := p.k
 	d, z, w := d, z, &g_work
-	seeds := hash_512(d[:], {K}) // for the matrix, and for the secrets. Algorithm 13
+	seeds := hash_512(d[:], {u8(k)}) // for the matrix, and for the secrets. Algorithm 13
 	rho, sigma := seeds[:32], seeds[32:]
-	for i in 0 ..< K {
-		noise_sample(&w.s[i], sigma, u8(i))
-		noise_sample(&w.e[i], sigma, u8(K + i))
+	for i in 0 ..< k {
+		noise_sample(&w.s[i], sigma, u8(i), p.noise)
+		noise_sample(&w.e[i], sigma, u8(k + i), p.noise)
 		ntt(&w.s[i])
 		ntt(&w.e[i])
 	}
-	for i in 0 ..< K {
-		for j in 0 ..< K {
+	for i in 0 ..< k {
+		for j in 0 ..< k {
 			matrix_sample(&w.one, rho, u8(j), u8(i))
 			product_add(&w.e[i], &w.one, &w.s[j])
 		}
 		encode(&w.e[i], 12, public[384 * i:][:384])
 		encode(&w.s[i], 12, private[384 * i:][:384])
 	}
-	copy(public[384 * K:], rho)
-	rest := private[384 * K:]
-	copy(rest, public[:])
-	digest := hash_256(public[:])
-	copy(rest[PUBLIC_KEY_BYTES:], digest[:])
-	copy(rest[PUBLIC_KEY_BYTES + 32:], z[:])
+	copy(public[384 * k:], rho)
+	rest := private[384 * k:]
+	copy(rest, public)
+	digest := hash_256(public)
+	copy(rest[len(public):], digest[:])
+	copy(rest[len(public) + 32:], z[:])
 }
 
 // Makes a secret, and what tells it to the holder of the private key. The caller brings the random bytes.
 // Not ok if that is no public key. [spec:fips-203#7.2] and algorithm 17
 encapsulate :: proc "contextless" (public: []u8, m: [32]u8, ciphertext: ^Ciphertext) -> (shared: [32]u8, ok: bool) {
-	ok = encapsulate_to(public, m, ciphertext, &shared)
+	return encapsulate_sized(.Kem_768, public, m, ciphertext[:])
+}
+
+// The same for any size. It is also not ok if `ciphertext` is not as long as `ciphertext_bytes` says.
+encapsulate_sized :: proc "contextless" (size: Size, public: []u8, m: [32]u8, ciphertext: []u8) -> (shared: [32]u8, ok: bool) {
+	ok = encapsulate_to(size, public, m, ciphertext, &shared)
 	traces_wipe()
 	return
 }
 
 @(private)
-encapsulate_to :: #force_no_inline proc "contextless" (public: []u8, m: [32]u8, ciphertext: ^Ciphertext, shared: ^[32]u8) -> bool {
-	if len(public) != PUBLIC_KEY_BYTES {
+encapsulate_to :: #force_no_inline proc "contextless" (size: Size, public: []u8, m: [32]u8, ciphertext: []u8, shared: ^[32]u8) -> bool {
+	p := PARAMS[size]
+	if len(public) != public_key_bytes(size) || len(ciphertext) != ciphertext_bytes(size) {
 		return false
 	}
-	for i in 0 ..< K { // each number has to be below Q, so that there is one way to write it
+	for i in 0 ..< p.k { // each number has to be below Q, so that there is one way to write it
 		same: [384]u8
 		decode(public[384 * i:][:384], 12, &g_work.one)
 		encode(&g_work.one, 12, same[:])
@@ -114,7 +158,7 @@ encapsulate_to :: #force_no_inline proc "contextless" (public: []u8, m: [32]u8, 
 	m := m
 	digest := hash_256(public)
 	keys := hash_512(m[:], digest[:])
-	encrypt(public, m[:], keys[32:], ciphertext)
+	encrypt(p, public, m[:], keys[32:], ciphertext)
 	copy(shared[:], keys[:32])
 	return true
 }
@@ -126,22 +170,29 @@ learns nothing. FIPS 203, 7.3 and algorithm 18
 */
 // [spec:fips-203#7.3]
 decapsulate :: proc "contextless" (private: ^Private_Key, ciphertext: []u8) -> (shared: [32]u8, ok: bool) {
-	ok = decapsulate_to(private, ciphertext, &shared)
+	return decapsulate_sized(.Kem_768, private[:], ciphertext)
+}
+
+// The same for any size
+decapsulate_sized :: proc "contextless" (size: Size, private, ciphertext: []u8) -> (shared: [32]u8, ok: bool) {
+	ok = decapsulate_to(size, private, ciphertext, &shared)
 	traces_wipe()
 	return
 }
 
 @(private)
-decapsulate_to :: #force_no_inline proc "contextless" (private: ^Private_Key, ciphertext: []u8, shared: ^[32]u8) -> bool {
-	if len(ciphertext) != CIPHERTEXT_BYTES {
+decapsulate_to :: #force_no_inline proc "contextless" (size: Size, private, ciphertext: []u8, shared: ^[32]u8) -> bool {
+	p := PARAMS[size]
+	k := p.k
+	if len(private) != private_key_bytes(size) || len(ciphertext) != ciphertext_bytes(size) {
 		return false
 	}
-	public := private[384 * K:][:PUBLIC_KEY_BYTES]
-	digest, z := private[768 * K + 32:][:32], private[768 * K + 64:][:32]
+	public := private[384 * k:][:public_key_bytes(size)]
+	digest, z := private[768 * k + 32:][:32], private[768 * k + 64:][:32]
 	if sum := hash_256(public); string(sum[:]) != string(digest) { // both are public
 		return false
 	}
-	m := decrypt(private[:384 * K], ciphertext)
+	m := decrypt(p, private[:384 * k], ciphertext)
 	keys := hash_512(m[:], digest)
 	rejected: [32]u8
 	s: Sponge
@@ -150,9 +201,10 @@ decapsulate_to :: #force_no_inline proc "contextless" (private: ^Private_Key, ci
 	sponge_add(&s, ciphertext)
 	sponge_take(&s, rejected[:])
 
-	encrypt(public, m[:], keys[32:], &g_work.again)
+	again := g_work.again[:len(ciphertext)]
+	encrypt(p, public, m[:], keys[32:], again)
 	differs := u8(0)
-	for b, i in g_work.again {
+	for b, i in again {
 		differs |= b ~ ciphertext[i]
 	}
 	good := u8((u32(differs) - 1) >> 8) // all ones if nothing differs, or else 0
@@ -166,49 +218,49 @@ decapsulate_to :: #force_no_inline proc "contextless" (private: ^Private_Key, ci
 
 // Algorithm 14
 @(private)
-encrypt :: proc "contextless" (public, m, randomness: []u8, ciphertext: ^Ciphertext) {
-	w := &g_work
-	rho := public[384 * K:]
-	for i in 0 ..< K {
-		noise_sample(&w.s[i], randomness, u8(i))
+encrypt :: proc "contextless" (p: Params, public, m, randomness: []u8, ciphertext: []u8) {
+	w, k, du := &g_work, p.k, p.du
+	rho := public[384 * k:]
+	for i in 0 ..< k {
+		noise_sample(&w.s[i], randomness, u8(i), p.noise)
 		ntt(&w.s[i])
 	}
 	w.v = {}
-	for i in 0 ..< K {
+	for i in 0 ..< k {
 		w.t[i] = {}
-		for j in 0 ..< K {
+		for j in 0 ..< k {
 			matrix_sample(&w.one, rho, u8(i), u8(j)) // the transposed matrix
 			product_add(&w.t[i], &w.one, &w.s[j])
 		}
 		ntt_inverse(&w.t[i])
-		noise_sample(&w.one, randomness, u8(K + i))
+		noise_sample(&w.one, randomness, u8(k + i), 2)
 		add(&w.t[i], &w.one)
-		encode(&w.t[i], DU, ciphertext[32 * DU * i:][:32 * DU])
+		encode(&w.t[i], uint(du), ciphertext[32 * du * i:][:32 * du])
 
 		decode(public[384 * i:][:384], 12, &w.one)
 		product_add(&w.v, &w.one, &w.s[i])
 	}
 	ntt_inverse(&w.v)
-	noise_sample(&w.one, randomness, 2 * K)
+	noise_sample(&w.one, randomness, u8(2 * k), 2)
 	add(&w.v, &w.one)
 	decode(m, 1, &w.one)
 	add(&w.v, &w.one)
-	encode(&w.v, DV, ciphertext[32 * DU * K:])
+	encode(&w.v, uint(p.dv), ciphertext[32 * du * k:])
 }
 
 // Algorithm 15
 @(private)
-decrypt :: proc "contextless" (private, ciphertext: []u8) -> (m: [32]u8) {
-	w := &g_work
+decrypt :: proc "contextless" (p: Params, private, ciphertext: []u8) -> (m: [32]u8) {
+	w, k, du := &g_work, p.k, p.du
 	w.v = {}
-	for i in 0 ..< K {
-		decode(ciphertext[32 * DU * i:][:32 * DU], DU, &w.t[i])
+	for i in 0 ..< k {
+		decode(ciphertext[32 * du * i:][:32 * du], uint(du), &w.t[i])
 		ntt(&w.t[i])
 		decode(private[384 * i:][:384], 12, &w.one)
 		product_add(&w.v, &w.one, &w.t[i])
 	}
 	ntt_inverse(&w.v)
-	decode(ciphertext[32 * DU * K:], DV, &w.one)
+	decode(ciphertext[32 * du * k:], uint(p.dv), &w.one)
 	for &c, i in w.one {
 		c = reduce_once(c + Q - w.v[i])
 	}
@@ -258,15 +310,27 @@ matrix_sample :: proc "contextless" (f: ^Poly, rho: []u8, column, row: u8) {
 	}
 }
 
-// Algorithm 8: small numbers, each the difference of two sums of two random bits.
+// Algorithm 8: small numbers, each the difference of two sums of two random bits, or of three.
 @(private)
-noise_sample :: proc "contextless" (f: ^Poly, seed: []u8, number: u8) {
-	bytes: [128]u8
+noise_sample :: proc "contextless" (f: ^Poly, seed: []u8, number: u8, bits: int) {
+	room: [192]u8
+	bytes := room[:64 * bits]
 	s: Sponge
 	shake_256_begin(&s)
 	sponge_add(&s, seed)
 	sponge_add(&s, {number})
-	sponge_take(&s, bytes[:])
+	sponge_take(&s, bytes)
+	if bits == 3 {
+		for i in 0 ..< 64 {
+			b := u32(bytes[3 * i]) | u32(bytes[3 * i + 1]) << 8 | u32(bytes[3 * i + 2]) << 16
+			sums := b & 0x249249 + b >> 1 & 0x249249 + b >> 2 & 0x249249 // eight of them, of three bits each
+			for j in 0 ..< 4 {
+				pair := u16(sums >> uint(6 * j) & 63)
+				f[4 * i + j] = reduce_once(pair & 7 + Q - pair >> 3)
+			}
+		}
+		return
+	}
 	for b, i in bytes {
 		sums := u16(b & 0x55 + b >> 1 & 0x55) // four of them, of two bits each
 		f[2 * i] = reduce_once(sums & 3 + Q - sums >> 2 & 3)

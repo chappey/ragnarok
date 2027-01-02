@@ -16,7 +16,7 @@ https://w3c.github.io/webcrypto/
 
 Left out: `wrapKey` and `unwrapKey`, so keys of AES-KW can only be made, read and written, all of RSA but reading and writing
 its keys, P-521, tags of AES-GCM below 128 bits and nonces of it that do not have 96. Of https://wicg.github.io/webcrypto-modern-algos/
-only AES-OCB and ChaCha20-Poly1305 are here. A key cannot be cloned, so none can be in a database or a message.
+only AES-OCB, ChaCha20-Poly1305 and ML-KEM are here. A key cannot be cloned, so none can be in a database or a message.
 */
 
 @(private)
@@ -26,6 +26,7 @@ Algorithm :: enum i32 {
 	Aes_Cbc, Aes_Ctr, Aes_Gcm, Aes_Kw, Aes_Ocb, Chacha20_Poly1305,
 	Hmac, Pbkdf2, Hkdf, Ecdsa, Ecdh, Ed25519, X25519, Ed448, X448,
 	Rsa_Oaep, Rsa_Pss, Rsa_Pkcs1,
+	Ml_Kem_512, Ml_Kem_768, Ml_Kem_1024,
 }
 
 @(private, rodata)
@@ -36,11 +37,12 @@ ALGORITHM_NAMES := [Algorithm]string {
 	.Hmac = "HMAC", .Pbkdf2 = "PBKDF2", .Hkdf = "HKDF", .Ecdsa = "ECDSA", .Ecdh = "ECDH", .Ed25519 = "Ed25519", .X25519 = "X25519",
 	.Ed448 = "Ed448", .X448 = "X448",
 	.Rsa_Oaep = "RSA-OAEP", .Rsa_Pss = "RSA-PSS", .Rsa_Pkcs1 = "RSASSA-PKCS1-v1_5",
+	.Ml_Kem_512 = "ML-KEM-512", .Ml_Kem_768 = "ML-KEM-768", .Ml_Kem_1024 = "ML-KEM-1024",
 }
 
-// What an algorithm is asked for. Decrypting is Encrypt here, and verifying Sign, as they take the same.
+// What an algorithm is asked for. Decrypting is Encrypt here, verifying Sign, and decapsulating Encapsulate, as they take the same.
 @(private)
-Crypto_Op :: enum u8 {Digest, Generate, Import, Encrypt, Sign, Derive, Length}
+Crypto_Op :: enum u8 {Digest, Generate, Import, Encrypt, Sign, Derive, Length, Encapsulate}
 
 @(private, rodata)
 ALGORITHM_OPS := [Algorithm]bit_set[Crypto_Op] {
@@ -52,6 +54,7 @@ ALGORITHM_OPS := [Algorithm]bit_set[Crypto_Op] {
 	.Ed25519 = {.Generate, .Import, .Sign}, .X25519 = {.Generate, .Import, .Derive},
 	.Ed448 = {.Generate, .Import, .Sign}, .X448 = {.Generate, .Import, .Derive},
 	.Rsa_Oaep = {.Import}, .Rsa_Pss = {.Import}, .Rsa_Pkcs1 = {.Import},
+	.Ml_Kem_512 = {.Generate, .Import, .Encapsulate}, .Ml_Kem_768 = {.Generate, .Import, .Encapsulate}, .Ml_Kem_1024 = {.Generate, .Import, .Encapsulate},
 }
 
 // What a script has said about it. The values are kept until the native returns.
@@ -149,7 +152,7 @@ params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Cryp
 		return p, unknown_algorithm(d)
 	}
 	switch p.algorithm {
-	case .None, .Sha1, .Sha256, .Sha384, .Sha512, .Ed25519:
+	case .None, .Sha1, .Sha256, .Sha384, .Sha512, .Ed25519, .Ml_Kem_512, .Ml_Kem_768, .Ml_Kem_1024:
 	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw, .Aes_Ocb:
 		if op == .Generate || op == .Length {
 			p.length = number_take(vm, v, "length", 0xFFFF) or_return
@@ -276,7 +279,7 @@ bytes_take :: proc "contextless" (vm: ^VM, v: Value, name: string, is_needed := 
 	return given, is_bytes || js.throw_type(vm, "The %s of the algorithm is not an ArrayBuffer or a view of one", name)
 }
 
-@(private="file")
+@(private)
 data_check :: proc "contextless" (vm: ^VM, v: Value) -> bool {
 	_, is_bytes := js.vm_bytes(v)
 	return is_bytes || js.throw_type(vm, "The data is not an ArrayBuffer or a view of one")
