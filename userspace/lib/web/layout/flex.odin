@@ -806,12 +806,13 @@ flex_measure :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item
 			return
 		}
 		// What is in the item has parts of its height only if that is known: https://www.w3.org/TR/css-flexbox-1/#definite-sizes
+		// Where rows run down, it always is, as how long a line of text can be.
 		s := style(l, item)
 		basis := s.length[.Flex_Basis]
 		if basis.kind == .Auto {
 			basis = s.length[.Height]
 		}
-		is_fixed := f.known || basis.kind == .Length && basis.part == 0
+		is_fixed := f.known || f.turned || basis.kind == .Length && basis.part == 0
 		if !is_fixed && (k.kind == .Block || k.kind == .Picture || k.kind == .Control) {
 			k.h = k.flexed
 		} else if abs(k.flexed - k.h) > 0.01 || is_fixed && k.vague && !k.definite {
@@ -839,16 +840,24 @@ flex_measure :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item
 	line.size = max(line.size, k.h + upright(k.margin))
 	line.natural = max(line.natural, natural + upright(k.margin))
 	if align_of(l, f.box, item) == .Baseline {
-		up := baseline_in(k)
+		up := baseline_in(l, f, item)
 		line.up = max(line.up, k.margin[.Top] + up)
 		line.down = max(line.down, k.margin[.Bottom] + k.h - up)
 	}
 }
 
-// Where an item has its baseline. Without text that is its lower side. https://www.w3.org/TR/css-align-3/#synthesize-baseline
+// Where an item has its baseline. Without text that is its lower side, or its middle if its lines and those of the container run down.
+// https://www.w3.org/TR/css-align-3/#synthesize-baseline
 @(private)
-baseline_in :: proc "contextless" (k: ^Box) -> f32 {
-	return k.baseline if k.baseline >= 0 else k.h
+baseline_in :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) -> f32 {
+	k := &l.boxes[item]
+	if k.baseline >= 0 {
+		return k.baseline
+	}
+	if mode := style(l, item).word[.Writing_Mode]; f.turned && (mode == .Vertical_Rl || mode == .Vertical_Lr) {
+		return k.h / 2
+	}
+	return k.h
 }
 
 // Gives an item that is laid out another size. Only some see a difference in what is in them.
@@ -976,7 +985,7 @@ flex_across :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item:
 	case .Flex_End: return 0 if f.upside else spare
 	case .Baseline:
 		up := line.up if !f.upside else line.size - line.down
-		return up - (k.margin[.Top] + baseline_in(k) if f.is_row else margin_beside(f, k))
+		return up - (k.margin[.Top] + baseline_in(l, f, item) if f.is_row else margin_beside(f, k))
 	case .Start, .Self_Start: return 0
 	}
 	return spare if f.upside else 0
