@@ -115,7 +115,7 @@ Box :: struct {
 	leaks:   bool, // there is a positioned box in it whose place goes by one around it, in the same strip
 	pushed:  f32, // how much of `y` is because of the cuts between columns
 	grown:   f32, // and of `h`
-	gaps:    u32, // Grid: in Layout.gaps, if there are lines in its gaps
+	gaps:    u32, // Grid, Flex: in Layout.gaps, if there are lines in its gaps
 }
 
 Item_Kind :: enum u8 {

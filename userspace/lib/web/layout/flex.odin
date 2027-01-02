@@ -191,13 +191,18 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 		}
 	}
 	b.stands = !f.is_row && len(lines) > 1
+	spots := flex_keep(l, &f, len(lines))
 	for &line, i in lines {
 		item := line.first
 		for _ in 0 ..< line.count {
 			l.boxes[item].column = u16(min(i, 65535))
 			item = item_next(l, l.boxes[item].next)
 		}
-		flex_place(l, &f, &line, f.cross - at - line.size if f.upside else at)
+		side := f.cross - at - line.size if f.upside else at
+		flex_place(l, &f, &line, side)
+		if len(spots) > 0 {
+			spots[i] = {b.pad[.Top] + side if f.is_row else b.pad[.Left] + (f.room - side - line.size if f.back else side), line.size}
+		}
 		at += line.size + gap_cross + between
 	}
 	for item := item_next(l, b.first); item != 0 && f.back; item = item_next(l, l.boxes[item].next) { // from here on x is from the left

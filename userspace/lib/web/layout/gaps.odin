@@ -4,7 +4,7 @@ import "lib:dsa"
 import "lib:web/css"
 
 /*
-The lines in the gaps of a grid. https://drafts.csswg.org/css-gaps-1/
+The lines in the gaps of a grid or a flex container. https://drafts.csswg.org/css-gaps-1/
 
 Where the tracks are is kept when a grid is laid out, and the lines are made from that and from where its items are when it is
 shown, as the cuts between columns can have moved those by then. "Along" a line is the axis that it runs on, and it stands in
@@ -12,6 +12,9 @@ a gap of the other one. Everything here is from the corner of the border box, an
 
 In a gap, a joint is where others meet it, and a block is where an item goes across it. What is between those is a stretch,
 and rule-break and rule-visibility-items say which stretches become one line.
+
+Of a flex container, only where its lines are is kept, in the order in which they are filled. Between two of them is a gap as
+in a grid, where those between their items are the joints. One between items is as long as their line is wide.
 */
 
 // Whether a grid has lines if it has neither lanes nor the tracks of a grid around it. All here is ready for that, and with it
@@ -21,7 +24,7 @@ and rule-break and rule-visibility-items say which stretches become one line.
 @(private = "file")
 PLAIN_LINES :: false
 
-// What is kept of a grid that has lines
+// What is kept of a grid or a flex container that has lines
 Gaps :: struct {
 	first:  u32, // of its tracks, in Layout.spots: columns, then rows
 	room:   u32, // and how many can be there
@@ -30,6 +33,8 @@ Gaps :: struct {
 	gap:    f32, // Lanes: between two items of one
 	begin:  f32, // and where they begin, as Entry.at
 	lanes:  bool, // see lanes_is
+	flex:   bool, // the spots are the lines of a flex container, one below the other
+	stack:  int, // or beside each other if this is 0
 	lane:   int,
 	mirrored: bool, // the first column is at the right
 	turned: [2]bool, // what comes first on an axis is at its other end
@@ -91,11 +96,59 @@ Work :: struct {
 	bits:    []Bit,
 	joined:  []bit_set[Beside; u32], // for each track along a line
 	bit_count: int,
+	last:    Out, // what line_show has made, but not shown yet
+	has_last: bool,
 }
 
 @(private = "file")
 spots_of :: proc "contextless" (l: ^Layout, g: ^Gaps, axis: int) -> []Spot {
 	return l.spots[g.first + (g.count[0] if axis == 1 else 0):][:g.count[axis]]
+}
+
+// Finds room for all that g.count says, and a number for the box
+@(private = "file")
+spots_take :: proc "contextless" (l: ^Layout, b: ^Box, g: ^Gaps) -> bool {
+	need := g.count[0] + g.count[1]
+	if at := b.gaps; at != 0 && l.gaps[at].room >= need { // it was laid out before
+		g.first, g.room = l.gaps[at].first, l.gaps[at].room
+		return true
+	}
+	if b.gaps == 0 && l.gaps_count >= len(l.gaps) || l.spot_count + int(need) > len(l.spots) {
+		l.cut, b.gaps = true, 0
+		return false
+	}
+	if b.gaps == 0 {
+		b.gaps = u32(l.gaps_count)
+		l.gaps_count += 1
+	}
+	g.first, g.room = u32(l.spot_count), need
+	l.spot_count += int(need)
+	return true
+}
+
+// Keeps where the lines of a flex container are. Returns a spot for each of them, for the caller to fill, or nothing if no
+// rules can be seen in it.
+@(private)
+flex_keep :: proc "contextless" (l: ^Layout, f: ^Flex, lines: int) -> []Spot {
+	b := &l.boxes[f.box]
+	s := style(l, f.box)
+	if s.rare == 0 || lines == 0 {
+		return nil
+	}
+	if r := css.rare_of(l.c, s); !css.rule_shows(r, 0) && !css.rule_shows(r, 1) {
+		return nil
+	}
+	g := Gaps{flex = true, stack = 1 if f.is_row else 0, mirrored = f.back}
+	g.count[g.stack] = u32(lines)
+	g.turned[1 - g.stack] = f.backwards != (f.is_row && f.back)
+	g.turned[g.stack] = f.upside != (!f.is_row && f.back)
+	if !spots_take(l, b, &g) {
+		return nil
+	}
+	g.low = {b.pad[.Left], b.pad[.Top]}
+	g.high = g.low + ([2]f32{f.main, f.cross} if f.is_row else [2]f32{f.cross, f.main})
+	l.gaps[b.gaps] = g
+	return spots_of(l, &g, g.stack)
 }
 
 /*
@@ -115,20 +168,8 @@ gaps_keep :: proc "contextless" (l: ^Layout, p: ^Plan, start, end: f32, whole: [
 		g.count[i] = u32(a.count) if !p.lanes || i == p.lane else 0
 		g.turned[i] = p.back[i] != (i == 0 && g.mirrored)
 	}
-	need := g.count[0] + g.count[1]
-	if at := b.gaps; at != 0 && l.gaps[at].room >= need { // it was laid out before
-		g.first, g.room = l.gaps[at].first, l.gaps[at].room
-	} else {
-		if at == 0 && l.gaps_count >= len(l.gaps) || l.spot_count + int(need) > len(l.spots) {
-			l.cut, b.gaps = true, 0
-			return
-		}
-		if at == 0 {
-			b.gaps = u32(l.gaps_count)
-			l.gaps_count += 1
-		}
-		g.first, g.room = u32(l.spot_count), need
-		l.spot_count += int(need)
+	if !spots_take(l, b, &g) {
+		return
 	}
 	room := [2]f32{max(b.w - across(b.pad), 0), max(b.h - upright(b.pad), 0)}
 	edge := [2]f32{b.pad[.Left], b.pad[.Top]}
@@ -242,7 +283,7 @@ entries_free :: proc "contextless" (l: ^Layout) -> []Entry {
 	return ([^]Entry)(raw_data(rest))[:len(rest) * size_of(f32) / size_of(Entry)]
 }
 
-// Shows all lines of a grid, before the items in it.
+// Shows all lines of a grid or a flex container, before the items in it.
 @(private)
 gaps_show :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, place: ^Late) {
 	s := style(l, box)
@@ -264,11 +305,15 @@ gaps_show :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, place: ^
 		}
 		moved := ([^]Spot)(raw_data(l.columns[l.column_count:]))[:len(w.spots[1])]
 		l.column_count += 2 * len(moved)
-		spots_move(l, box, w.spots[1], moved)
+		if g.flex {
+			lines_move(l, box, w.spots[1], moved)
+		} else {
+			spots_move(l, box, w.spots[1], moved)
+		}
 		v := &l.views[l.view]
 		w.spots[1] = moved
 		high := g.high[1] + l.boxes[box].grown
-		for spot in moved { // the cuts can have taken gaps, and the box can have a height of its own
+		for spot in moved[:0 if g.flex else len(moved)] { // the cuts can have taken gaps, and the box can have a height of its own
 			high = spot.at + spot.size if spot.size >= 0 && !g.lanes else high
 		}
 		w.high[1] = min(high, v.bottom - place.y)
@@ -294,12 +339,17 @@ gaps_show :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, place: ^
 		if !w.shows[axis] {
 			continue
 		}
-		if g.lanes && axis != g.lane {
+		if g.flex && axis == g.stack {
+			between_lines_show(&w)
+		} else if g.flex {
+			between_items_show(&w)
+		} else if g.lanes && axis != g.lane {
 			stack_show(&w)
 		} else {
 			tracks_show(&w, axis)
 		}
 	}
+	last_show(&w)
 }
 
 // Where the rows of a grid are after the cuts between columns have moved the items
@@ -325,6 +375,23 @@ spots_move :: proc "contextless" (l: ^Layout, box: u32, spots, moved: []Spot) {
 	for &spot, i in moved {
 		by = spot.at if spot.at > -1e9 else by
 		spot.at = spots[i].at + by
+	}
+}
+
+// The same for the lines of a flex container that are below each other
+@(private = "file")
+lines_move :: proc "contextless" (l: ^Layout, box: u32, spots, moved: []Spot) {
+	copy(moved, spots)
+	item := item_next(l, l.boxes[box].first)
+	for &spot, i in moved {
+		first, end := f32(1e9), f32(-1e9)
+		for ; item != 0 && int(l.boxes[item].column) == i; item = item_next(l, l.boxes[item].next) {
+			k := &l.boxes[item]
+			first, end = min(first, k.pushed), max(end, k.pushed + k.grown)
+		}
+		if first <= end {
+			spot = {spot.at + first, max(spot.size + end - first, 0)}
+		}
 	}
 }
 
@@ -409,6 +476,129 @@ stack_show :: proc "contextless" (w: ^Work) {
 		if to > from + NEAR {
 			line_show(w, stack, &rule, at + g.gap / 2, from, to, &ends[0] if has[0] else nil, &ends[1] if has[1] else nil)
 		}
+	}
+}
+
+// From where to where the gap between two items or two lines of a flex container goes that are behind each other. Margins can
+// move them over each other, so that where they are does not say which one is first.
+@(private = "file")
+gap_between :: proc "contextless" (w: ^Work, axis: int, one, next: [2]f32) -> (from, to: f32) {
+	if w.g.turned[axis] {
+		return next[1], one[0]
+	}
+	return one[1], next[0]
+}
+
+// Where an item is on an axis, with its margins
+@(private = "file")
+item_reach :: proc "contextless" (k: ^Box, axis: int) -> [2]f32 {
+	if axis == 0 {
+		return {k.x - k.margin[.Left], k.x + k.w + k.margin[.Right]}
+	}
+	return {k.y - k.margin[.Top], k.y + k.h + k.margin[.Bottom]}
+}
+
+@(private = "file")
+spot_reach :: proc "contextless" (spot: Spot) -> [2]f32 {
+	return {spot.at, spot.at + spot.size}
+}
+
+// How many gaps are between the items of a flex container, in all of its lines
+@(private = "file")
+item_gaps :: proc "contextless" (w: ^Work) -> (count: int) {
+	l := w.l
+	last := -1
+	for item := item_next(l, l.boxes[w.box].first); item != 0; item = item_next(l, l.boxes[item].next) {
+		count += 1 if int(l.boxes[item].column) == last else 0
+		last = int(l.boxes[item].column)
+	}
+	return
+}
+
+// The gaps between the lines of a flex container. Those between the items of the two beside one are its joints.
+@(private = "file")
+between_lines_show :: proc "contextless" (w: ^Work) {
+	l := w.l
+	stack := w.g.stack
+	along := 1 - stack
+	spots := w.spots[stack]
+	count := item_gaps(w)
+	first, first_gap := item_next(l, l.boxes[w.box].first), 0 // of the line before the gap
+	for i in 0 ..< len(spots) - 1 {
+		w.bit_count = 0
+		item, gap := first, first_gap
+		for line in i ..= i + 1 {
+			kind := Bit_Kind.Low if (line == i) != w.g.turned[stack] else .High
+			if line == i + 1 {
+				first, first_gap = item, gap
+			}
+			before := u32(0)
+			for ; item != 0 && int(l.boxes[item].column) == line; item = item_next(l, l.boxes[item].next) {
+				reach := item_reach(&l.boxes[item], along)
+				bit_add(w, along, {kind = kind, from = reach[0], to = reach[1]})
+				if before != 0 {
+					from, to := gap_between(w, along, item_reach(&l.boxes[before], along), reach)
+					bit_add(w, along, {kind = .Joint, crossed = true, from = from, to = to, width = width_at(w, along, gap, count)})
+					gap += 1
+				}
+				before = item
+			}
+		}
+		rule := css.rule_at(&w.lists[stack], i, len(spots) - 1)
+		from, to := gap_between(w, stack, spot_reach(spots[i]), spot_reach(spots[i + 1]))
+		if css.rule_is_seen(&rule) && (stack == 0 || is_whole(w, from, to)) {
+			bits_join(w)
+			gap_show(w, stack, &rule, (from + to) / 2)
+		}
+	}
+}
+
+// The gaps between the items in each line of a flex container. They are counted through all lines, in the order of the items.
+// Each goes from one side of its line to the other, and there it meets the gap between that line and the next one.
+@(private = "file")
+between_items_show :: proc "contextless" (w: ^Work) {
+	l := w.l
+	stack := w.g.stack
+	axis := 1 - stack
+	spots := w.spots[stack]
+	count := item_gaps(w)
+	gap := 0
+	before := u32(0)
+	for item := item_next(l, l.boxes[w.box].first); item != 0; item = item_next(l, l.boxes[item].next) {
+		defer before = item
+		line := int(l.boxes[item].column)
+		if before == 0 || int(l.boxes[before].column) != line || line >= len(spots) {
+			continue
+		}
+		rule := css.rule_at(&w.lists[axis], gap, count)
+		gap += 1
+		from, to := gap_between(w, axis, item_reach(&l.boxes[before], axis), item_reach(&l.boxes[item], axis))
+		if !css.rule_is_seen(&rule) || axis == 1 && !is_whole(w, from, to) {
+			continue
+		}
+		reach := spot_reach(spots[line])
+		ends: [2]Bit
+		has: [2]bool
+		for other in ([2]int{line - 1, line + 1}) {
+			if other < 0 || other >= len(spots) {
+				continue
+			}
+			bit := Bit{kind = .Joint, crossed = true, width = width_at(w, stack, min(line, other), len(spots) - 1)}
+			bit.from, bit.to = gap_between(w, stack, spot_reach(spots[min(line, other)]), spot_reach(spots[max(line, other)]))
+			side := 0 if (other < line) != w.g.turned[stack] else 1
+			ends[side], has[side] = bit, stack == 0 || is_whole(w, bit.from, bit.to)
+		}
+		if stack == 1 && l.view != 0 && !l.whole { // it goes on in the next slice
+			v := &l.views[l.view]
+			low, high := reach[0] if v.is_first else max(reach[0], v.top - w.place.y), min(reach[1], v.bottom - w.place.y)
+			if high <= low + NEAR {
+				continue
+			}
+			has[0] &&= low == reach[0]
+			has[1] &&= high == reach[1]
+			reach = {low, high}
+		}
+		line_show(w, axis, &rule, (from + to) / 2, reach[0], reach[1], &ends[0] if has[0] else nil, &ends[1] if has[1] else nil)
 	}
 }
 
@@ -520,6 +710,12 @@ bits_find :: proc "contextless" (w: ^Work, axis, before, after: int) {
 			i = next
 		}
 	}
+	bits_join(w)
+}
+
+// Sorts what was found, and makes one of those of a kind that overlap.
+@(private = "file")
+bits_join :: proc "contextless" (w: ^Work) {
 	bits := w.bits[:w.bit_count]
 	dsa.sort(bits, proc "contextless" (a, b: ^Bit) -> bool {
 		return a.kind < b.kind || a.kind == b.kind && a.from < b.from
@@ -760,5 +956,24 @@ line_show :: proc "contextless" (w: ^Work, axis: int, rule: ^css.Outline, middle
 	} else {
 		out.x, out.y, out.w, out.h = w.place.x + ends[0], w.place.y + middle - rule.width / 2, size, rule.width
 	}
-	out_add(l, out, out.w) // nobody has to scroll to it
+	if at := &w.last; w.has_last && at.turned == out.turned && at.line == out.line && at.ink == out.ink { // parts that overlap are one
+		if axis == 0 && at.x == out.x && at.w == out.w && out.y >= at.y && out.y < at.y + at.h - NEAR {
+			at.h = max(at.h, out.y + out.h - at.y)
+			return
+		}
+		if axis == 1 && at.y == out.y && at.h == out.h && out.x >= at.x && out.x < at.x + at.w - NEAR {
+			at.w = max(at.w, out.x + out.w - at.x)
+			return
+		}
+	}
+	last_show(w)
+	w.last, w.has_last = out, true
+}
+
+@(private = "file")
+last_show :: proc "contextless" (w: ^Work) {
+	if w.has_last {
+		out_add(w.l, w.last, w.last.w) // nobody has to scroll to it
+	}
+	w.has_last = false
 }
