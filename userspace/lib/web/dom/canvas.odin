@@ -79,7 +79,7 @@ C_POINTS :: 1
 @(private = "file")
 C_HEAD   :: 2 // a Head, or for a Path2D only its path
 @(private = "file")
-C_NODE   :: 3 // the element
+C_NODE   :: 3 // the element or OffscreenCanvas
 @(private = "file")
 C_PIXELS :: 4 // UNDEFINED if there are none
 @(private = "file")
@@ -100,6 +100,7 @@ Head :: struct {
 	width, height: int, // of its pixels
 	is_stale:      bool, // the size of the element was set, so it begins anew
 	is_tainted:    bool,
+	space:         canvas.Space, // of its pixels. Always sRGB for an element, as the page shows them as they are
 }
 
 @(private)
@@ -185,7 +186,13 @@ canvas_note :: proc "contextless" (d: ^Dom, id: Id, name: string) {
 	}
 }
 
-@(private = "file")
+// The same for an OffscreenCanvas
+@(private)
+context_resized :: proc "contextless" (h: ^js.Host) {
+	head_of(h).is_stale = true
+}
+
+@(private)
 buffer_of :: #force_inline proc "contextless" (v: Value) -> ^js.Buffer {
 	return (^js.Buffer)(js.as_object(v))
 }
@@ -240,8 +247,13 @@ this_context :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.Ho
 @(private = "file")
 pixels_begin :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 	head := head_of(h)
-	id, _ := node_in(d, slot(h, C_NODE)^)
-	size := canvas_size(d, id)
+	size: [2]int
+	if off, is_off := host_in(slot(h, C_NODE)^, .Offscreen); is_off {
+		size = offscreen_size(off)
+	} else {
+		id, _ := node_in(d, slot(h, C_NODE)^)
+		size = canvas_size(d, id)
+	}
 	if size.x > SIDE_MOST || size.y > SIDE_MOST || size.x * size.y > AREA_MOST {
 		size = 0
 	}
@@ -281,19 +293,28 @@ canvas_context :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	if d.canvas.key == js.UNDEFINED {
 		d.canvas.key = js.hidden_name(vm) or_return
 	}
+	h := context_make(d, this, .Context_2D, .Srgb) or_return
+	holder, _ := js.as_host(this)
+	js.hidden_set(vm, holder, d.canvas.key, js.object_value(h)) or_return
+	return js.object_value(h), true
+}
+
+@(private)
+context_make :: proc "contextless" (d: ^Dom, holder: Value, which: Interface, space: canvas.Space) -> (h: ^js.Host, ok: bool) {
+	vm := &d.vm
 	values: [C_COUNT]Value
 	for &v in values {
 		v = js.UNDEFINED
 	}
-	values[C_NODE] = this
+	values[C_NODE] = holder
 	head := js.vm_new_buffer(vm, size_of(Head)) or_return
 	values[C_HEAD] = js.object_value(head)
-	h := record_new(d, .Context_2D, .Canvas, &RECORD_CLASS, ..values[:]) or_return
+	h = record_new(d, which, .Canvas, &RECORD_CLASS, ..values[:]) or_return
+	js.keep(vm, js.object_value(h))
+	head_of(h).space = space
 	path_room(d, h) or_return
 	pixels_begin(d, h) or_return
-	holder, _ := js.as_host(this)
-	js.hidden_set(vm, holder, d.canvas.key, js.object_value(h)) or_return
-	return js.object_value(h), true
+	return h, true
 }
 
 // Room for one more piece of a path, whatever it is: the largest has some 40 points.
@@ -568,7 +589,7 @@ brush_make :: proc "contextless" (d: ^Dom, h: ^js.Host, ink: Ink, image: ^canvas
 	head := head_of(h)
 	s := state_of(head)
 	b = {raster = &d.canvas.raster, clip = &s.clip, mode = s.mode, to = {pixels_of(h), head.width, head.height}}
-	b.paint = {color = s.colors[ink], alpha = u8(clamp(s.alpha, 0, 1) * 255 + 0.5)}
+	b.paint = {color = canvas.color_for(s.colors[ink], head.space), alpha = u8(clamp(s.alpha, 0, 1) * 255 + 0.5)}
 	clip_ready(h)
 	paint, is_host := js.as_host(state_slot(h, int(ink))^)
 	if !is_host {
@@ -833,7 +854,7 @@ text_show :: proc "contextless" (vm: ^VM, this: Value, args: []Value, ink: Ink) 
 	finite := numbers(vm, args[1:], n[:], 2) or_return
 	d, h, head := this_context(vm, this) or_return
 	has_most := js.arg(args, 3) != js.UNDEFINED
-	if !finite || head.width == 0 || has_most && n[2] <= 0 {
+	if !finite || head.width == 0 || has_most && n[2] <= 0 || d.view == nil { // a worker has no fonts
 		return js.UNDEFINED, true
 	}
 	tools_ready(d, head.width, head.height) or_return
@@ -893,10 +914,13 @@ context_measure :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	taken := 0
 	spelled := text_take(d, text, &taken) or_return
 	s := state_of(head)
-	fonts := fonts_of(d)
-	width := canvas.text_width(&fonts, &s.font, spelled)
-	up, down := canvas.text_reach(&fonts, &s.font)
-	shift := baseline_shift(s, &fonts)
+	width, up, down, shift: f64
+	if d.view != nil { // a worker has no fonts
+		fonts := fonts_of(d)
+		width = canvas.text_width(&fonts, &s.font, spelled)
+		up, down = canvas.text_reach(&fonts, &s.font)
+		shift = baseline_shift(s, &fonts)
+	}
 	left := width * align_part(s.align)
 	rows := [?]struct {name: string, value: f64} {
 		{"width", width}, {"actualBoundingBoxLeft", left}, {"actualBoundingBoxRight", width - left}, {"fontBoundingBoxAscent", up - shift},
@@ -1172,7 +1196,7 @@ gradient_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_rad
 	n: [6]f64
 	count := 6 if is_radial else 4
 	finite := numbers(vm, args, n[:count], count) or_return
-	d, _, _ := this_context(vm, this) or_return
+	d, _, head := this_context(vm, this) or_return
 	if !finite {
 		return js.UNDEFINED, js.throw_type(vm, "A number is not finite")
 	}
@@ -1187,7 +1211,7 @@ gradient_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_rad
 	} else {
 		g.from, g.to = {n[0], n[1], 0}, {n[2], n[3], 0}
 	}
-	h := record_new(d, .Canvas_Gradient, .Gradient, &RECORD_CLASS, js.object_value(b)) or_return
+	h := record_new(d, .Canvas_Gradient, .Gradient, &RECORD_CLASS, js.object_value(b), js.int_value(i32(head.space))) or_return
 	return js.object_value(h), true
 }
 
@@ -1210,6 +1234,7 @@ gradient_stop :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	if !good {
 		return js.UNDEFINED, throw_dom(d, .Syntax, "There is no such color")
 	}
+	color = canvas.color_for(color, canvas.Space(int_of(h, 1)))
 	g := (^draw.Gradient)(buffer_of(slot(h, 0)^).bytes)
 	if g.count == draw.GRADIENT_STOPS_MOST {
 		return js.UNDEFINED, true
@@ -1224,19 +1249,68 @@ gradient_stop :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	return js.UNDEFINED, true
 }
 
-@(private = "file")
-Source :: struct {
+@(private)
+Drawable :: struct {
 	pixels:        []u32,
 	pitch:         int,
 	size:          [2]int, // in these pixels
 	whole:         [2]f64, // as a script knows it
 	is_foreign:    bool,
 	is_there:      bool, // otherwise nothing is drawn
+	space:         canvas.Space,
 }
 
-// The pixels of an <img>, <canvas> or <video>. They stay until a script runs or another picture is asked for.
-@(private = "file")
-source_read :: proc "contextless" (d: ^Dom, v: Value) -> (s: Source, ok: bool) {
+// What `source_read` has, in the colors of a canvas. Of a VideoFrame as well.
+@(private)
+source_for :: proc "contextless" (d: ^Dom, v: Value, space: canvas.Space) -> (s: Drawable, ok: bool) {
+	if f, is_frame := host_in(v, .Video_Frame); is_frame {
+		return video_frame_source(d, f, space)
+	}
+	s = source_read(d, v) or_return
+	if s.space == space || !s.is_there {
+		return s, true
+	}
+	b := js.vm_new_buffer(&d.vm, s.size.x * s.size.y * 4) or_return
+	s = source_read(d, v) or_return // making room can have taken it away
+	if !s.is_there || s.size.x * s.size.y * 4 != int(b.length) {
+		s.is_there = false
+		return s, true
+	}
+	to := ([^]u32)(b.bytes)[:s.size.x * s.size.y]
+	c: canvas.Converter
+	canvas.converter_open(&c, canvas.space_primaries(s.space), .Srgb, space)
+	for y in 0 ..< s.size.y {
+		for x in 0 ..< s.size.x {
+			to[y * s.size.x + x] = canvas.convert_pixel(&c, s.pixels[y * s.pitch + x])
+		}
+	}
+	spend(d, len(to) / 2)
+	s.pixels, s.pitch, s.space = to, s.size.x, space
+	return s, true
+}
+
+// The pixels of an <img>, <canvas>, <video> or OffscreenCanvas. They stay until a script runs or another picture is asked for.
+// Of a canvas that nobody has drawn on, there is only the size.
+@(private)
+source_read :: proc "contextless" (d: ^Dom, v: Value) -> (s: Drawable, ok: bool) {
+	if off, is_off := host_in(v, .Offscreen); is_off {
+		s.size = offscreen_size(off)
+		s.whole = {f64(s.size.x), f64(s.size.y)}
+		if s.size.x == 0 || s.size.y == 0 {
+			return s, throw_dom(d, .Invalid_State, "The canvas is empty")
+		}
+		if h, has := js.as_host(slot(off, OFF_CONTEXT)^); has {
+			head := head_of(h)
+			if head.is_stale {
+				pixels_begin(d, h) or_return
+			}
+			s.space, s.is_foreign = head.space, head.is_tainted
+			if head.width > 0 {
+				s.pixels, s.pitch, s.is_there = pixels_of(h), head.width, true
+			}
+		}
+		return s, true
+	}
 	id := node_in(d, v) or_else 0
 	if id == 0 {
 		return s, js.throw_type(&d.vm, "This is nothing that can be drawn")
@@ -1251,7 +1325,7 @@ source_read :: proc "contextless" (d: ^Dom, v: Value) -> (s: Source, ok: bool) {
 			return s, throw_dom(d, .Invalid_State, "The picture is broken")
 		}
 		if from, is_ours := d.hooks.picture_pixels(d.hooks.user_ptr, html.ref_of(doc(d), id)); p.state == .There && from.pixels != nil {
-			s = {from.pixels[:from.pitch * from.height], from.pitch, {from.width, from.height}, {f64(p.width), f64(p.height)}, !is_ours, p.width > 0 && p.height > 0}
+			s = {from.pixels[:from.pitch * from.height], from.pitch, {from.width, from.height}, {f64(p.width), f64(p.height)}, !is_ours, p.width > 0 && p.height > 0, .Srgb}
 		}
 		return s, true
 	case .Canvas:
@@ -1259,13 +1333,14 @@ source_read :: proc "contextless" (d: ^Dom, v: Value) -> (s: Source, ok: bool) {
 		if size.x == 0 || size.y == 0 {
 			return s, throw_dom(d, .Invalid_State, "The canvas is empty")
 		}
+		s.size, s.whole = size, {f64(size.x), f64(size.y)}
 		if from.pixels != nil {
-			s = {from.pixels[:size.x * size.y], from.pitch, size, {f64(size.x), f64(size.y)}, head_of(context_of(d, id)).is_tainted, true}
+			s = {from.pixels[:size.x * size.y], from.pitch, size, s.whole, head_of(context_of(d, id)).is_tainted, true, .Srgb}
 		}
 		return s, true
 	case .Video:
 		if from, size, is_ours := video_surface(d, id); from.pixels != nil {
-			s = {from.pixels[:from.pitch * from.height], from.pitch, {from.width, from.height}, {f64(size.x), f64(size.y)}, !is_ours, true}
+			s = {from.pixels[:from.pitch * from.height], from.pitch, {from.width, from.height}, {f64(size.x), f64(size.y)}, !is_ours, true, .Srgb}
 		}
 		return s, true // nothing is drawn before its file is there
 	}
@@ -1282,7 +1357,7 @@ context_picture :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	if head.width > 0 {
 		tools_ready(d, head.width, head.height) or_return
 	}
-	source := source_read(d, args[0]) or_return
+	source := source_for(d, args[0], head.space) or_return
 	if !finite || !source.is_there || head.width == 0 {
 		return js.UNDEFINED, true
 	}
@@ -1348,7 +1423,7 @@ context_picture :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 @(private = "file")
 context_pattern :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 2) or_return
-	d, _, _ := this_context(vm, this) or_return
+	d, _, head := this_context(vm, this) or_return
 	repeats := [2]bool{true, true}
 	if !js.is_nullish(args[1]) {
 		buffer: [16]u8
@@ -1361,13 +1436,13 @@ context_pattern :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 		}
 	}
 	info := js.vm_new_buffer(vm, size_of(canvas.Image)) or_return
-	source := source_read(d, args[0]) or_return
+	source := source_for(d, args[0], head.space) or_return
 	if !source.is_there {
 		return js.NULL, true
 	}
 	size := source.size
 	b := js.vm_new_buffer(vm, size.x * size.y * 4) or_return
-	source = source_read(d, args[0]) or_return // making room can have taken it away
+	source = source_for(d, args[0], head.space) or_return // making room can have taken it away
 	if !source.is_there || source.size != size {
 		return js.NULL, true
 	}
@@ -1398,10 +1473,10 @@ pattern_transform :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 // -- Pixels --
 
 @(private = "file")
-Pixels_Get :: enum i32 {Data, Width, Height}
+Pixels_Get :: enum i32 {Data, Width, Height, Space}
 
 @(private = "file")
-pixels_new :: proc "contextless" (d: ^Dom, width, height: int, proto: ^js.Object = nil, data := js.UNDEFINED) -> (h: ^js.Host, bytes: []u8, ok: bool) {
+pixels_new :: proc "contextless" (d: ^Dom, width, height: int, space: canvas.Space, proto: ^js.Object = nil, data := js.UNDEFINED) -> (h: ^js.Host, bytes: []u8, ok: bool) {
 	on := proto
 	if on == nil {
 		on = proto_of(d, .Image_Data) or_return
@@ -1415,7 +1490,7 @@ pixels_new :: proc "contextless" (d: ^Dom, width, height: int, proto: ^js.Object
 		v := js.vm_new_view(&d.vm, .Uint8_Clamped, b, 0, width * height * 4) or_return
 		view = js.object_value(v)
 	}
-	h = record_on(d, on, .Pixels, &RECORD_CLASS, view, js.int_value(i32(width)), js.int_value(i32(height))) or_return
+	h = record_on(d, on, .Pixels, &RECORD_CLASS, view, js.int_value(i32(width)), js.int_value(i32(height)), js.int_value(i32(space))) or_return
 	bytes, _ = js.vm_bytes(view)
 	return h, bytes, true
 }
@@ -1424,7 +1499,36 @@ pixels_new :: proc "contextless" (d: ^Dom, width, height: int, proto: ^js.Object
 pixels_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	what := js.as_int(vm.callee.data[0])
 	_, h := this_record(vm, this, .Pixels) or_return
+	if Pixels_Get(what) == .Space {
+		return text_value(vm, canvas.SPACE_NAMES[canvas.Space(int_of(h, int(what)))])
+	}
 	return slot(h, int(what))^, true
+}
+
+// The member `colorSpace` of ImageDataSettings and others. https://html.spec.whatwg.org/multipage/canvas.html#predefinedcolorspace
+@(private)
+space_option :: proc "contextless" (vm: ^VM, options: Value, usual: canvas.Space) -> (space: canvas.Space, ok: bool) {
+	options_check(vm, options) or_return
+	if !js.is_object(options) {
+		return usual, true
+	}
+	v := option_get(vm, options, "colorSpace") or_return
+	return enum_read(vm, v, &canvas.SPACE_NAMES, usual)
+}
+
+// A value of an enumeration of Web IDL, by its names
+@(private)
+enum_read :: proc "contextless" (vm: ^VM, v: Value, names: ^[$E]string, usual: E) -> (which: E, ok: bool) {
+	if v == js.UNDEFINED {
+		return usual, true
+	}
+	buffer: [32]u8
+	s := js.to_string(vm, v) or_return
+	text := js.string_text(s, buffer[:])
+	if found, has := name_find(names, text); has && text != "" {
+		return found, true
+	}
+	return usual, js.throw_type(vm, "An option has a value that does not exist")
 }
 
 // https://html.spec.whatwg.org/multipage/canvas.html#dom-imagedata
@@ -1445,14 +1549,19 @@ pixels_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 		if !(n[0] >= 1 && n[0] <= SIDE_MOST) || len(bytes) / 4 % int(n[0]) != 0 || len(args) > 2 && args[2] != js.UNDEFINED && n[1] != f64(len(bytes) / 4 / int(n[0])) {
 			return js.UNDEFINED, throw_dom(d, .Index_Size, "The array does not have that many pixels")
 		}
-		h, _ := pixels_new(d, int(n[0]), len(bytes) / 4 / int(n[0]), proto, args[0]) or_return
+		space := space_option(vm, js.arg(args, 3), .Srgb) or_return
+		if bytes, _ = js.vm_bytes(args[0]); len(bytes) == 0 { // a script may have run
+			return js.UNDEFINED, throw_dom(d, .Invalid_State, "The array has no whole pixels")
+		}
+		h, _ := pixels_new(d, int(n[0]), len(bytes) / 4 / int(n[0]), space, proto, args[0]) or_return
 		return js.object_value(h), true
 	}
 	numbers(vm, args, n[:], 2) or_return
 	if !(n[0] >= 1 && n[1] >= 1 && n[0] <= SIDE_MOST && n[1] <= SIDE_MOST) {
 		return js.UNDEFINED, throw_dom(d, .Index_Size, "There is no picture of that size")
 	}
-	h, _ := pixels_new(d, int(n[0]), int(n[1]), proto) or_return
+	space := space_option(vm, js.arg(args, 2), .Srgb) or_return
+	h, _ := pixels_new(d, int(n[0]), int(n[1]), space, proto) or_return
 	return js.object_value(h), true
 }
 
@@ -1461,17 +1570,18 @@ context_new_pixels :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	need(vm, args, 1) or_return
 	d := of(vm)
 	if other, is_host := js.as_host(args[0]); is_host && what_of(other) == .Pixels {
-		h, _ := pixels_new(d, int_of(other, 1), int_of(other, 2)) or_return
+		h, _ := pixels_new(d, int_of(other, 1), int_of(other, 2), canvas.Space(int_of(other, 3))) or_return
 		return js.object_value(h), true
 	}
 	n: [2]f64
 	numbers(vm, args, n[:], 2) or_return
-	_, _, _ = this_context(vm, this) or_return
+	_, _, head := this_context(vm, this) or_return
+	space := space_option(vm, js.arg(args, 2), head.space) or_return
 	w, h := abs(n[0]), abs(n[1])
 	if !(w >= 1 && h >= 1 && w <= SIDE_MOST && h <= SIDE_MOST) {
 		return js.UNDEFINED, throw_dom(d, .Index_Size, "There is no picture of that size")
 	}
-	made, _ := pixels_new(d, int(w), int(h)) or_return
+	made, _ := pixels_new(d, int(w), int(h), space) or_return
 	return js.object_value(made), true
 }
 
@@ -1479,7 +1589,9 @@ context_new_pixels :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 context_get_pixels :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	n: [4]f64
 	numbers(vm, args, n[:], 4) or_return
-	d, h, head := this_context(vm, this) or_return
+	_, _, head := this_context(vm, this) or_return
+	space := space_option(vm, js.arg(args, 4), head.space) or_return
+	d, h, _ := this_context(vm, this) or_return // a script may have run
 	if head.is_tainted {
 		return js.UNDEFINED, throw_dom(d, .Security, "The canvas has a picture of another site")
 	}
@@ -1494,17 +1606,19 @@ context_get_pixels :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	}
 	x, w = min(x, x + w), abs(w)
 	y, high = min(y, y + high), abs(high)
-	made, bytes := pixels_new(d, w, high) or_return
+	made, bytes := pixels_new(d, w, high, space) or_return
 	spend(d, w * high / 16)
 	if head.width == 0 {
 		return js.object_value(made), true
 	}
+	c: canvas.Converter
+	canvas.converter_open(&c, canvas.space_primaries(head.space), .Srgb, space)
 	from := pixels_of(h)
 	for row in max(y, 0) ..< min(y + high, head.height) {
 		for column in max(x, 0) ..< min(x + w, head.width) {
-			c := from[row * head.width + column]
+			color := canvas.convert_pixel(&c, from[row * head.width + column])
 			to := bytes[((row - y) * w + column - x) * 4:][:4]
-			to[0], to[1], to[2], to[3] = u8(c >> 16), u8(c >> 8), u8(c), u8(c >> 24)
+			to[0], to[1], to[2], to[3] = u8(color >> 16), u8(color >> 8), u8(color), u8(color >> 24)
 		}
 	}
 	return js.object_value(made), true
@@ -1539,11 +1653,13 @@ context_put_pixels :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 		return js.UNDEFINED, true
 	}
 	drawn(d, h, seen.w * seen.h / 16)
+	converter: canvas.Converter
+	canvas.converter_open(&converter, canvas.space_primaries(canvas.Space(int_of(from, 3))), .Srgb, head.space)
 	to := pixels_of(h)
 	for row in seen.y ..< seen.y + seen.h {
 		for column in seen.x ..< seen.x + seen.w {
 			c := bytes[((row - y) * w + column - x) * 4:][:4]
-			to[row * head.width + column] = u32(c[3]) << 24 | u32(c[0]) << 16 | u32(c[1]) << 8 | u32(c[2])
+			to[row * head.width + column] = canvas.convert_pixel(&converter, u32(c[3]) << 24 | u32(c[0]) << 16 | u32(c[1]) << 8 | u32(c[2]))
 		}
 	}
 	return js.UNDEFINED, true
@@ -1558,6 +1674,11 @@ canvas_file :: proc "contextless" (d: ^Dom, this: Value) -> (file: ^js.Buffer, s
 		return nil, 0, throw_dom(d, .Security, "The canvas has a picture of another site")
 	}
 	from, whole := canvas_surface(d, id)
+	return surface_file(d, from, whole)
+}
+
+@(private)
+surface_file :: proc "contextless" (d: ^Dom, from: draw.Surface, whole: [2]int) -> (file: ^js.Buffer, size: int, ok: bool) {
 	if whole.x == 0 || whole.y == 0 || whole.x > SIDE_MOST || whole.y > SIDE_MOST || whole.x * whole.y > AREA_MOST {
 		return nil, 0, true
 	}
@@ -1612,12 +1733,17 @@ canvas_blob :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	file, size := canvas_file(d, this) or_return
 	blob := js.NULL
 	if file != nil {
-		b := js.vm_new_buffer(vm, size) or_return
-		copy(b.bytes[:size], file.bytes[:size])
-		blob = blob_new(d, js.object_value(b), text_value(vm, "image/png") or_return) or_return
+		blob = file_blob(d, file, size) or_return
 	}
 	_ = later(d, canvas_blob_run, args[0], blob) or_return
 	return js.UNDEFINED, true
+}
+
+@(private)
+file_blob :: proc "contextless" (d: ^Dom, file: ^js.Buffer, size: int) -> (blob: Value, ok: bool) {
+	b := js.vm_new_buffer(&d.vm, size) or_return
+	copy(b.bytes[:size], file.bytes[:size])
+	return blob_new(d, js.object_value(b), text_value(&d.vm, "image/png") or_return)
 }
 
 @(private = "file")
@@ -1661,4 +1787,5 @@ PATTERN_METHODS := [?]js.Method{{"setTransform", pattern_transform, 0}}
 @(private)
 PIXELS_ROWS := [?]js.Accessor_Row {
 	{"data", pixels_get, nil, i32(Pixels_Get.Data)}, {"width", pixels_get, nil, i32(Pixels_Get.Width)}, {"height", pixels_get, nil, i32(Pixels_Get.Height)},
+	{"colorSpace", pixels_get, nil, i32(Pixels_Get.Space)},
 }

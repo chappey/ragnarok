@@ -5,3 +5,4 @@
 - **97.3 Pictures:** Between pixels when they get larger, and the mean of up to 8x8 when they get smaller.
 - **97.4 Text:** Letters are outlines in the fonts of the page, without hints, so they can be turned and scaled. `font_parse` reads the size, weight, slant and family of a CSS `font`.
 - **97.5 Left out:** Hue, saturation, color and luminosity as ways to mix.
+- **97.6 Color spaces: `space.odin`:** Canvases are in sRGB or Display P3, and video frames come with the primaries and curves of [WebCodecs](https://w3c.github.io/webcodecs/#videocolorspace). `Converter` goes from those to a canvas by way of linear light, with tables in place of powers. Colors outside of the canvas are cut off. *(Trade-off: so is all of HDR that is brighter than its reference white, as nothing maps it into the range of the screen.)*

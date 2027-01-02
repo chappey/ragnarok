@@ -85,6 +85,9 @@ What :: enum u32 {
 	Gradient,
 	Pattern,
 	Pixels, // an ImageData
+	Offscreen, // an OffscreenCanvas. See offscreen.odin
+	Video_Frame, // see video_frame.odin, also for the next one
+	Video_Space, // a VideoColorSpace
 	Port, // one end of a MessageChannel
 	Socket, // a WebSocket
 	Motion, // an Animation

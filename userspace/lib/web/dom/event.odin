@@ -410,7 +410,7 @@ target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
 	}
 	#partial switch what_of(h) {
 	case .Node, .Target, .Signal, .Names, .Window_Frame, .Media, .Xhr, .Port, .Socket, .Motion, .Worker, .File_Reader, .Base_Request, .Base_Link, .Base_Transaction,
-	     .Text_Track, .Track_List, .Cue:
+	     .Text_Track, .Track_List, .Cue, .Offscreen:
 		js.keep(&d.vm, v)
 		return h
 	}

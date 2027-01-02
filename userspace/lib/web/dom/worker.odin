@@ -61,6 +61,8 @@ IN_WORKERS := #partial [Interface]bool {
 	.Writable_Stream = true, .Writable_Writer = true, .Writable_Controller = true, .Transform_Stream = true, .Transform_Controller = true,
 	.Text_Decoder_Stream = true, .Text_Encoder_Stream = true, .Worker_Scope = true,
 	.Subtle_Crypto = true, .Crypto_Key = true,
+	.Offscreen_Canvas = true, .Offscreen_Context = true, .Canvas_Gradient = true, .Canvas_Pattern = true, .Image_Data = true, .Path = true,
+	.Text_Metrics = true, .Dom_Rect = true, .Video_Frame = true, .Video_Space = true,
 	.Version_Event = true, .Text_List = true, .Base_Factory = true, .Base_Request = true, .Base_Open_Request = true, .Base_Link = true,
 	.Base_Transaction = true, .Base_Store = true, .Base_Index = true, .Base_Cursor = true, .Base_Cursor_Value = true, .Base_Range = true,
 }

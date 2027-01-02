@@ -31,6 +31,7 @@ Interface :: enum u8 {
 	Writable_Stream, Writable_Writer, Writable_Controller, Transform_Stream, Transform_Controller, Text_Decoder_Stream, Text_Encoder_Stream,
 	Text_List, Base_Factory, Base_Request, Base_Open_Request, Base_Link, Base_Transaction, Base_Store, Base_Index, Base_Cursor, Base_Cursor_Value, Base_Range,
 	Subtle_Crypto, Crypto_Key,
+	Offscreen_Canvas, Offscreen_Context, Video_Frame, Video_Space,
 }
 
 @(private)
@@ -87,6 +88,8 @@ KINDS := [Interface]Kind {
 	.Storage = {"Storage", .None}, .Mutation_Observer = {"MutationObserver", .None}, .Mutation_Record = {"MutationRecord", .None},
 	.Headers = {"Headers", .None}, .Request = {"Request", .None}, .Response = {"Response", .None}, .Form_Data = {"FormData", .None},
 	.Blob = {"Blob", .None}, .File = {"File", .Blob}, .Subtle_Crypto = {"SubtleCrypto", .None}, .Crypto_Key = {"CryptoKey", .None},
+	.Offscreen_Canvas = {"OffscreenCanvas", .Event_Target}, .Offscreen_Context = {"OffscreenCanvasRenderingContext2D", .None},
+	.Video_Frame = {"VideoFrame", .None}, .Video_Space = {"VideoColorSpace", .None},
 	.Xhr_Target = {"XMLHttpRequestEventTarget", .Event_Target}, .Xhr = {"XMLHttpRequest", .Xhr_Target}, .Xhr_Upload = {"XMLHttpRequestUpload", .Xhr_Target},
 	.Event = {"Event", .None}, .Custom_Event = {"CustomEvent", .Event}, .Ui_Event = {"UIEvent", .Event}, .Mouse_Event = {"MouseEvent", .Ui_Event},
 	.Wheel_Event = {"WheelEvent", .Mouse_Event}, .Pointer_Event = {"PointerEvent", .Mouse_Event}, .Keyboard_Event = {"KeyboardEvent", .Ui_Event},
@@ -437,6 +440,11 @@ classes_fill :: proc "contextless" () {
 	of(.Performance_List, WATCHED_METHODS[:], {})
 	of(.Path, PATH_METHODS[:], {})
 	of(.Context_2D, CONTEXT_METHODS[:], CONTEXT_ROWS[:])
+	of(.Offscreen_Context, CONTEXT_METHODS[:], {})
+	classes[.Offscreen_Context].accessors = classes[.Context_2D].accessors
+	of(.Offscreen_Canvas, OFFSCREEN_METHODS[:], OFFSCREEN_ROWS[:])
+	of(.Video_Frame, VIDEO_FRAME_METHODS[:], VIDEO_FRAME_ROWS[:])
+	of(.Video_Space, VIDEO_SPACE_METHODS[:], VIDEO_SPACE_ROWS[:])
 	of(.Canvas_Gradient, GRADIENT_METHODS[:], {})
 	of(.Canvas_Pattern, PATTERN_METHODS[:], {})
 	of(.Image_Data, {}, PIXELS_ROWS[:])
@@ -526,6 +534,9 @@ classes_fill :: proc "contextless" () {
 	maker(.File_Reader, file_reader_construct)
 	maker(.Path, path_construct)
 	maker(.Image_Data, pixels_construct, 2)
+	maker(.Offscreen_Canvas, offscreen_construct, 2)
+	maker(.Video_Frame, video_frame_construct, 1)
+	maker(.Video_Space, video_space_construct)
 	maker(.Performance_Observer, watcher_construct, 1)
 	classes[.Performance_Observer].static_accessors = WATCHER_STATICS[:]
 	classes[.File_Reader].constants = FILE_READER_CONSTANTS[:]
