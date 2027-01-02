@@ -972,7 +972,9 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Counter_Set:       return &r.counter_set
 	case .Anchor_Name:       return &r.anchor_name
 	case .Position_Anchor:   return &r.position_anchor
+	case .Position_Area:     return &r.area
 	case .Position_Try_Fallbacks: return &r.fallbacks
+	case .Position_Try_Order: return &r.try_order
 	case .Block_Ellipsis:    return &r.block_ellipsis
 	case .Filter:            return &r.filter
 	case .Backdrop_Filter:   return &r.backdrop_filter
@@ -1235,11 +1237,15 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Clip_Path:
 		s.clips = from.clips
 		rare_put(c, s, p, rare_of(c, from).clip)
+	case .Position_Area, .Position_Try_Fallbacks: // these can have an area that goes by an anchor
+		text := rare_text(rare_of(c, from), p)^
+		c.has_anchored ||= text.count > 0
+		rare_put(c, s, p, text)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Perspective_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside,
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Order, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside,
 	     .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left, .Border_Shape:
 		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
 	}
@@ -1338,11 +1344,14 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Clip_Path:
 		s.clips = clips_of(c, d.span)
 		rare_put(c, s, p, d.span)
+	case .Position_Area, .Position_Try_Fallbacks:
+		c.has_anchored ||= d.span.count > 0
+		rare_put(c, s, p, d.span)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Perspective_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside,
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Order, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside,
 	     .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left, .Border_Shape:
 		rare_put(c, s, p, d.span)
 	case .Quotes: s.quotes = quotes_keep(c, d.span)

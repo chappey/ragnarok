@@ -483,6 +483,14 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		put(c, property, {kind = .Text, span = span(from, to) if shape.kind != .None else {}})
 		return true
 	}
+	if short == .None && property == of_other(.Position_Area) {
+		put(c, property, {kind = .Text, span = area_check(c, from, to) or_return})
+		return true
+	}
+	if short == .None && property == of_other(.Position_Try_Order) {
+		put(c, property, {kind = .Text, span = try_order_read(c, from, to) or_return})
+		return true
+	}
 	if short == .None && property == of_other(.Position_Try_Fallbacks) {
 		put(c, property, {kind = .Text, span = fallbacks_read(c, from, to) or_return})
 		return true
@@ -1186,7 +1194,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Timing, .Animation_Compose, .Animation_Play,
 	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside, .Clip_Path,
+	     .Anchor_Name, .Position_Anchor, .Position_Area, .Position_Try_Fallbacks, .Position_Try_Order, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside, .Clip_Path,
 	     .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left, .Border_Shape:
 		return false // see value_read
 	}

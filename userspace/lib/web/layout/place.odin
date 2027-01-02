@@ -258,6 +258,7 @@ insets_of :: proc "contextless" (l: ^Layout, id: Id) -> (insets: [css.Side]css.L
 			.Bottom = b.base + h - y - b.h - b.margin[.Bottom],
 			.Left   = x - b.margin[.Left] - b.flexed,
 		}
+		other = {} if b.in_part else other
 	} else {
 		around, more, has := around_of(l, id, box)
 		steps += more

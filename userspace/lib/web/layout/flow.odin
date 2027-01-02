@@ -1008,22 +1008,54 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 		area = {area.x + b.flexed, area.y + b.base, b.w, b.h}
 		static = area if holder == b.parent else static
 	}
-	p := Placing{box, holder, item, px, py, area, static, word, back, l.strip_count > 1 && !b.fixed && (parent.kind == .Grid || parent.kind == .Flex)}
+	p := Placing{box, holder, item, px, py, area, area, {}, static, word, back, l.strip_count > 1 && !b.fixed && (parent.kind == .Grid || parent.kind == .Flex)}
+	options: [FALLBACKS_MOST + 1]css.Option
 	fits := placing_try(l, &p, {})
-	if !fits { // https://drafts.csswg.org/css-anchor-position-1/#fallback-apply
-		flips: [FALLBACKS_MOST][2]bool
-		count := css.fallbacks_of(l.c, s, flips[:], is_upright(s))
-		for flip in flips[:count] {
+	if order := css.try_order_of(l.c, s); order != .Normal {
+		// https://drafts.csswg.org/css-anchor-position-1/#position-try-order-property: what has the most room is tried first
+		down := order == .Most_Height || order == (.Most_Inline if is_upright(s) else .Most_Block)
+		count := 1 + css.fallbacks_of(l.c, s, options[1:], is_upright(s)) // the first is the box as it is
+		rooms: [FALLBACKS_MOST + 1]f32
+		for i in 0 ..< count {
+			if i > 0 {
+				if !may_repeat(l) {
+					count = i
+					break
+				}
+				placing_try(l, &p, options[i])
+			}
+			option, room := options[i], p.room[1 if down else 0]
+			at := i
+			for ; at > 0 && rooms[at - 1] < room; at -= 1 {
+				options[at], rooms[at] = options[at - 1], rooms[at - 1]
+			}
+			options[at], rooms[at] = option, room
+		}
+		if count > 1 {
+			fits = false
+			for option in options[:count] {
+				fits = placing_try(l, &p, option)
+				if fits {
+					break
+				}
+			}
+			if !fits {
+				placing_try(l, &p, {})
+			}
+		}
+	} else if !fits { // https://drafts.csswg.org/css-anchor-position-1/#fallback-apply
+		count := css.fallbacks_of(l.c, s, options[:FALLBACKS_MOST], is_upright(s))
+		for option in options[:count] {
 			if fits || !may_repeat(l) {
 				break
 			}
-			fits = placing_try(l, &p, flip)
+			fits = placing_try(l, &p, option)
 		}
 		if !fits && count > 0 {
 			placing_try(l, &p, {})
 		}
 	}
-	b.flexed, b.base, b.least, b.most = area.x, area.y, area.w, area.h // for insets_of
+	b.flexed, b.base, b.least, b.most = p.used.x, p.used.y, p.used.w, p.used.h // for insets_of
 	b.placing, b.placed = false, true
 	out_break(l, box, holder, item)
 }
@@ -1035,7 +1067,10 @@ FALLBACKS_MOST :: 8 // our choice: the specification wants five
 Placing :: struct {
 	box, holder, item: u32,
 	px, py:       f32, // where its parent is on the page
-	area, static: Rect,
+	area:         Rect, // that it is placed in
+	used:         Rect, // the same, or what position-area makes of it
+	room:         [2]f32, // between the insets
+	static:       Rect,
 	word:         [2]css.Word,
 	back:         bool,
 	in_strip:     bool, // `static` is a container that can be cut into columns, which the area is not in
@@ -1071,24 +1106,37 @@ static_room :: proc "contextless" (p: ^Placing, axis: int) -> f32 {
 // Lays a positioned box out, and says whether it fits in between its insets. Flipped, that is done in a mirror, so that all
 // that is said for the one side counts for the other.
 @(private = "file")
-placing_try :: proc "contextless" (l: ^Layout, p: ^Placing, flipped: [2]bool) -> (fits: bool) {
+placing_try :: proc "contextless" (l: ^Layout, p: ^Placing, option: css.Option) -> (fits: bool) {
 	box, holder, area, static := p.box, p.holder, p.area, p.static
 	b, s := &l.boxes[box], style(l, box)
-	anchors_use(l, box, holder, p.item, area, flipped)
+	flipped := option.flips
+	part, in_part := anchors_use(l, box, holder, p.item, area, option)
+	if in_part {
+		area = part.area
+	}
+	p.used = area
 	edges_make(l, box, area.w)
 	own := [2]css.Word{s.word[.Justify_Self], s.word[.Align_Self]}
 	brings := b.kind == .Picture || b.kind == .Control
 	size := [2]f32{-1, -1}
 	insets := [2][2]css.Len{{s.length[.Left], s.length[.Right]}, {s.length[.Top], s.length[.Bottom]}}
+	if in_part { // https://drafts.csswg.org/css-anchor-position-1/#position-area: no inset is auto then
+		for &pair in insets {
+			for &inset in pair {
+				inset = {} if is_auto(inset) else inset
+			}
+		}
+	}
 	stretches: [2]bool
 	for i in 0 ..< 2 {
 		first, last := css.Lengths.Margin_Left if i == 0 else .Margin_Top, css.Lengths.Margin_Right if i == 0 else .Margin_Bottom
 		held := !is_auto(insets[i][0]) && !is_auto(insets[i][1])
 		normal := own[i] == .Auto || own[i] == .Normal
-		stretches[i] = held && !brings && b.kind != .Table && (normal || own[i] == .Stretch && !is_auto(s.length[first]) && !is_auto(s.length[last]))
+		stretches[i] = held && !brings && b.kind != .Table && (normal && !in_part || own[i] == .Stretch && (in_part || !is_auto(s.length[first]) && !is_auto(s.length[last])))
 	}
 	x0, x1 := area.x + length(insets[0][0], area.w), area.x + area.w - length(insets[0][1], area.w)
 	y0, y1 := area.y + length(insets[1][0], area.h), area.y + area.h - length(insets[1][1], area.h)
+	p.room = {x1 - x0, y1 - y0}
 	// https://www.w3.org/TR/css-position-3/#abspos-auto-size
 	ratio := ratio_of(l, box)
 	outer_room := l.room
@@ -1127,8 +1175,16 @@ placing_try :: proc "contextless" (l: ^Layout, p: ^Placing, flipped: [2]bool) ->
 		b.flipped[i] &&= !is_auto(insets[i][0]) || !is_auto(insets[i][1])
 	}
 	turned := (around != 0 && from_right(style(l, around))) != b.flipped.x // https://www.w3.org/TR/CSS22/visudet.html#abs-non-replaced-width
-	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], p.word[0], s.length[.Margin_Left], s.length[.Margin_Right], &b.margin[.Left], &b.margin[.Right], turned = turned, back = p.back)
-	y := abs_place(insets[1], {y0, y1}, {static.y, static.y + static.h}, b.h, own[1], p.word[1], s.length[.Margin_Top], s.length[.Margin_Bottom], &b.margin[.Top], &b.margin[.Bottom], true, turned = b.flipped.y)
+	margins := [4]css.Len{s.length[.Margin_Left], s.length[.Margin_Right], s.length[.Margin_Top], s.length[.Margin_Bottom]}
+	if in_part { // and no margin
+		margins = {}
+	}
+	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], p.word[0], margins[0], margins[1], &b.margin[.Left], &b.margin[.Right], turned = turned, back = p.back)
+	y := abs_place(insets[1], {y0, y1}, {static.y, static.y + static.h}, b.h, own[1], p.word[1], margins[2], margins[3], &b.margin[.Top], &b.margin[.Bottom], true, turned = b.flipped.y)
+	if in_part {
+		x = b.margin[.Left] + part_place(l, box, holder, &part, 0, {x0, x1}, b.w + across(b.margin), own[0])
+		y = b.margin[.Top] + part_place(l, box, holder, &part, 1, {y0, y1}, b.h + upright(b.margin), own[1])
+	}
 	if stands := ([2]bool{is_auto(insets[0][0]) && is_auto(insets[0][1]), is_auto(insets[1][0]) && is_auto(insets[1][1])}); p.in_strip && stands != {} { // first comes its place in there, and then where that is
 		own_y := y if stands.y else abs_place({{kind = .Auto}, {kind = .Auto}}, {}, {static.y, static.y + static.h}, b.h, own[1], p.word[1], {}, {}, &b.margin[.Top], &b.margin[.Bottom], true)
 		to_x, to_y := place_out(l, b.parent, holder, p.item, x if stands.x else static.x, own_y)

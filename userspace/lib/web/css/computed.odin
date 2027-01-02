@@ -668,7 +668,18 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Shape_Threshold:   number_put(t, rare.shape_threshold)
 	case .Anchor_Name:       span_put(c, t, rare.anchor_name, "none")
 	case .Position_Anchor:   span_put(c, t, rare.position_anchor, "normal")
-	case .Position_Try_Fallbacks: span_put(c, t, rare.fallbacks, "none")
+	case .Position_Area:
+		into: [AREA_BYTES]u8
+		area := area_text(c, rare.area, true, &into)
+		put(t, area if area != "" else "none")
+	case .Position_Try_Fallbacks:
+		into: [VALUE_BYTES]u8
+		if all := fallbacks_text(c, rare.fallbacks, true, into[:]); all != "" {
+			put(t, all)
+		} else {
+			span_put(c, t, rare.fallbacks, "none")
+		}
+	case .Position_Try_Order: span_put(c, t, rare.try_order, "normal")
 	case .Outline_Style:     put(t, word_names[rare.outline.style] if rare.outline.style != .None_Such else "none")
 	case .Outline_Width:     pixels_put(t, rare.outline.width)
 	case .Outline_Offset:    pixels_put(t, rare.outline.offset)

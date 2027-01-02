@@ -58,6 +58,7 @@ Box :: struct {
 	follows: u32, // the box of its anchor, or 0, on the axes `along`: see anchor.odin
 	along:   [2]bool,
 	flipped: [2]bool, // one of its position-try-fallbacks turned it over, on these axes
+	in_part: bool, // it has its place by position-area, so that no inset and no margin is auto
 	placing, placed: bool, // it was in there, and is being laid out or has its place
 	waits:   bool, // it is in Layout.waiting. Once that is done, (flexed, base, least, most) is what it was placed in, on the page
 	has_legend: bool, // and that is the first child

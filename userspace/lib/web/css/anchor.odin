@@ -9,7 +9,7 @@ Lengths that go by where another element is, or by how large it is. https://draf
 Only the layout knows that, and only for a box that is positioned. So a style has the length that comes out if there is no
 such element, and the text is kept in Rare.anchored, for the layout to work it out again with `anchors_apply`.
 
-Left out: position-area, anchor-center, anchor-scope, and of position-try-fallbacks all but the flips across an axis: so
+Left out: anchor-center, anchor-scope, and of position-try-fallbacks all but areas and the flips across an axis: so
 flip-start and @position-try. Which one is taken is not decided again when something is scrolled.
 */
 
@@ -254,11 +254,102 @@ fallbacks_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (kept: Span,
 	}
 	r.at = from
 	for {
-		_, is_last := flips_read(&r) or_return
+		_, _, is_last := option_read(&r) or_return
 		if is_last {
 			return span(from, to), true
 		}
 	}
+}
+
+// One of position-try-fallbacks: flips, or a position-area
+@(private = "file")
+option_read :: proc "contextless" (r: ^Reader) -> (flips: bit_set[Flip; u8], area: Area, is_last, ok: bool) {
+	before := r^
+	if flips, is_last, ok = flips_read(r); ok {
+		return
+	}
+	r^ = before
+	area, is_last, ok = area_read(r)
+	return {}, area, is_last, ok
+}
+
+// Their shortest form, or nothing if there is no area in it, or no room.
+@(private)
+fallbacks_text :: proc "contextless" (c: ^Sheets, text: Span, is_computed: bool, into: []u8) -> string {
+	used := c.used
+	defer c.used = used
+	r := Reader{c, int(text.at), int(text.at + text.count)}
+	w := Writer{into = into}
+	has_area := false
+	for {
+		from := r
+		flips, area, is_last, ok := option_read(&r)
+		if !ok {
+			return ""
+		}
+		if flips == {} {
+			has_area = true
+			area_write(&w, area, is_computed)
+		}
+		for count := 0; flips != {}; count += 1 { // in the order of the sheet
+			word := text_of(c, next_solid(&from).text)
+			for name, flip in flip_names {
+				if html.same(name, word) {
+					flips -= {flip}
+					write(&w, " " if count > 0 else "")
+					write(&w, name)
+				}
+			}
+		}
+		if is_last {
+			return written(&w) if has_area && !w.full else ""
+		}
+		write(&w, ", ")
+	}
+}
+
+// https://drafts.csswg.org/css-anchor-position-1/#position-try-order-property
+Try_Order :: enum u8 {
+	Normal, Most_Width, Most_Height, Most_Block, Most_Inline,
+}
+
+@(private = "file", rodata)
+order_names := [Try_Order]string {
+	.Normal = "normal", .Most_Width = "most-width", .Most_Height = "most-height", .Most_Block = "most-block-size", .Most_Inline = "most-inline-size",
+}
+
+@(private = "file")
+order_named :: proc "contextless" (word: string) -> (order: Try_Order, ok: bool) {
+	for name, one in order_names {
+		if html.same(name, word) {
+			return one, true
+		}
+	}
+	return
+}
+
+// What position-try-order can have. An empty text stands for `normal`.
+@(private)
+try_order_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (kept: Span, ok: bool) {
+	r := Reader{c, from, to}
+	t := next_solid(&r)
+	if t.kind != .Ident || next_solid(&r).kind != .End {
+		return
+	}
+	order := order_named(text_of(c, t.text)) or_return
+	return span(from, to) if order != .Normal else {}, true
+}
+
+try_order_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> Try_Order {
+	text := rare_of(c, s).try_order if s.rare != 0 else {}
+	if text.count == 0 {
+		return .Normal
+	}
+	used := c.used
+	defer c.used = used
+	r := Reader{c, int(text.at), int(text.at + text.count)}
+	order, _ := order_named(text_of(c, next_solid(&r).text))
+	return order
 }
 
 @(private = "file")
@@ -283,20 +374,29 @@ flips_read :: proc "contextless" (r: ^Reader) -> (flips: bit_set[Flip; u8], is_l
 	}
 }
 
-// The flips to try for a box that does not fit, in their order
-fallbacks_of :: proc "contextless" (c: ^Sheets, s: ^Style, all: [][2]bool, is_upright: bool) -> (count: int) {
+// One way to place a box
+Option :: struct {
+	flips:    [2]bool, // across and down
+	has_area: bool, // instead of its position-area
+	area:     Area,
+}
+
+// What to try for a box that does not fit, in the order of the sheet
+fallbacks_of :: proc "contextless" (c: ^Sheets, s: ^Style, all: []Option, is_upright: bool) -> (count: int) {
 	text := rare_of(c, s).fallbacks if s.rare != 0 else {}
 	if text.count == 0 {
 		return
 	}
 	r := Reader{c, int(text.at), int(text.at + text.count)}
 	for count < len(all) {
-		flips, is_last, ok := flips_read(&r)
+		flips, area, is_last, ok := option_read(&r)
 		if !ok {
 			break
 		}
 		across, down := Flip.Block if is_upright else .Inline, Flip.Inline if is_upright else .Block
-		all[count] = {(across in flips) != (.X in flips), (down in flips) != (.Y in flips)} // twice is not at all
+		all[count] = { // twice is not at all
+			flips = {(across in flips) != (.X in flips), (down in flips) != (.Y in flips)}, has_area = flips == {}, area = area,
+		}
 		count += 1
 		if is_last {
 			break

@@ -20,7 +20,7 @@ Containment 3, for @container, of August 2022 https://www.w3.org/TR/css-contain-
 Lists and Counters 3, of November 2020        https://www.w3.org/TR/css-lists-3/
 Counter Styles 3, for counter() and counters(), without @counter-style and symbols()   https://www.w3.org/TR/css-counter-styles-3/
 Animations 1, of March 2023        https://www.w3.org/TR/css-animations-1/
-Anchor Positioning 1, without position-area and @position-try   https://drafts.csswg.org/css-anchor-position-1/
+Anchor Positioning 1, without anchor-center and @position-try   https://drafts.csswg.org/css-anchor-position-1/
 Multi-column Layout 1, Fragmentation 3        https://www.w3.org/TR/css-multicol-1/ https://www.w3.org/TR/css-break-3/
 Shapes 1, for shape-outside and clip-path https://www.w3.org/TR/css-shapes-1/
 Viewport 1, for zoom               https://drafts.csswg.org/css-viewport/
@@ -140,7 +140,7 @@ Others :: enum u8 {
 	Animation_Name, Animation_Duration, Animation_Delay, Animation_Count, Animation_Direction, Animation_Fill, Animation_Timing, Animation_Compose, Animation_Play, // see animate.odin
 	Max_Lines, Block_Ellipsis, Continue,
 	Text_Shadow,
-	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
+	Anchor_Name, Position_Anchor, Position_Area, Position_Try_Fallbacks, Position_Try_Order, // see anchor.odin and area.odin
 	Filter, Backdrop_Filter, Mix_Blend_Mode, Will_Change, // see filter.odin
 	View_Transition_Name, // see move.odin
 	Columns_Width, Columns_Count, Columns_Height, Orphans, Widows, // see lib:web/layout/columns.odin
@@ -323,7 +323,8 @@ Rare :: struct {
 	transform, translate, rotate, scale, origin, view_at: Span, // see move.odin. The last one is perspective-origin
 	shadow, fit, fit_at, ground_clip: Span, // see shine.odin
 	counter_reset, counter_increment, counter_set: Span, // see counters.odin
-	anchor_name, position_anchor, fallbacks: Span, // see anchor.odin
+	anchor_name, position_anchor, fallbacks, try_order: Span, // see anchor.odin
+	area:       Span, // position-area, for area_of
 	block_ellipsis: Span, // the text for Dots.Text
 	filter, backdrop_filter: Span, // for filters_of
 	blend, will_change: Span, // mix-blend-mode and will-change, for effects_of

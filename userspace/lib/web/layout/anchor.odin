@@ -73,17 +73,130 @@ anchor_note :: proc "contextless" (l: ^Layout, anchor: Anchor) {
 }
 
 // Works out the lengths of a box that go by an anchor, in the area that it is placed in. If that is flipped, all in it is seen
-// in a mirror.
+// in a mirror. A position-area gives it another area, and then `ok` is set.
 @(private)
-anchors_use :: proc "contextless" (l: ^Layout, box, holder, item: u32, area: Rect, flipped: [2]bool) {
+anchors_use :: proc "contextless" (l: ^Layout, box, holder, item: u32, area: Rect, option: css.Option) -> (part: Part, ok: bool) {
+	l.boxes[box].in_part = false
 	if !l.c.has_anchored {
 		return
 	}
 	l.boxes[box].follows, l.boxes[box].along = 0, {}
-	a := Asking{l = l, box = box, holder = holder, item = item, area = area, flipped = flipped}
+	a := Asking{l = l, box = box, holder = holder, item = item, area = area, flipped = option.flips}
+	if part, ok = part_find(&a, option); ok {
+		a.area = part.area
+		l.boxes[box].follows, l.boxes[box].along = a.anchor, {true, true}
+	}
+	l.boxes[box].in_part = ok
 	if css.anchors_apply(l.c, style(l, box), answer, &a) {
 		l.boxes[box].sized = false
 	}
+	return
+}
+
+// Where a position-area puts a box
+@(private)
+Part :: struct {
+	area:   Rect, // on the page
+	// In the mirror, if it is flipped, by axis:
+	whole:  [2][2]f32, // from where to where the containing block is without it
+	middle: [2]f32, // of the anchor
+	lines:  [2][2]u8, // between which of the four lines it is: the containing block, the anchor, and the containing block again
+}
+
+// https://drafts.csswg.org/css-anchor-position-1/#resolving-spans
+@(private = "file")
+part_find :: proc "contextless" (a: ^Asking, option: css.Option) -> (part: Part, ok: bool) {
+	l := a.l
+	s := style(l, a.box)
+	sides := option.area
+	if !option.has_area {
+		sides = css.area_of(l.c, s) or_return
+	}
+	name := css.anchor_default(l.c, s)
+	if name == "" {
+		return
+	}
+	r := anchor_find(a, name) or_return
+	around := &l.c.styles[l.boxes[a.holder if a.holder != 0 else 1].style]
+	first_x := false // whether the first of the two is the one across
+	switch sides[0].axis {
+	case .Side_X, .X: first_x = true
+	case .Side_Y, .Y: // never the first: see css.Area
+	case .Inline:     // nor is that
+	case .Block, .Either: first_x = is_upright(s if sides[0].own else around)
+	case .All, .Center:
+		#partial switch sides[1].axis {
+		case .Side_Y, .Y: first_x = true
+		case:             first_x = is_upright(s if sides[1].own else around)
+		}
+	}
+	from, size := [2]f32{a.area.x, a.area.y}, [2]f32{a.area.w, a.area.h}
+	at, large := [2]f32{r.x, r.y}, [2]f32{r.w, r.h}
+	begin, end: [2]f32
+	for side, i in sides {
+		is_x := (i == 0) == first_x
+		axis := 0 if is_x else 1
+		lines := [2]u8{0, 3}
+		if side.axis == .Center {
+			lines = {1, 2}
+		} else if side.axis != .All {
+			is_end := side.is_end
+			if side.axis != .Side_X && side.axis != .Side_Y {
+				is_end = is_end != begins_behind(s if side.own else around, is_x)
+			}
+			lines = {1 if side.spans else 2, 3} if is_end else {0, 2 if side.spans else 1}
+		}
+		part.lines[axis] = lines
+		if a.flipped[axis] {
+			lines = {3 - lines[1], 3 - lines[0]}
+		}
+		edges := [4]f32{min(from[axis], at[axis]), at[axis], at[axis] + large[axis], max(from[axis] + size[axis], at[axis] + large[axis])}
+		begin[axis], end[axis] = edges[lines[0]], edges[lines[1]]
+		part.whole[axis] = {from[axis], from[axis] + size[axis]}
+		part.middle[axis] = at[axis] + large[axis] / 2
+		if a.flipped[axis] {
+			both := begin[axis] + end[axis]
+			part.whole[axis] = {both - part.whole[axis][1], both - part.whole[axis][0]}
+			part.middle[axis] = both - part.middle[axis]
+		}
+	}
+	part.area = {begin.x, begin.y, end.x - begin.x, end.y - begin.y}
+	return part, true
+}
+
+// Where a box of that size with its margins begins between its insets, if it has a position-area. What does not fit is moved
+// back into the containing block. https://drafts.csswg.org/css-anchor-position-1/#position-area-alignment
+@(private)
+part_place :: proc "contextless" (l: ^Layout, box, holder: u32, part: ^Part, axis: int, room: [2]f32, size: f32, own: css.Word) -> f32 {
+	around := &l.c.styles[l.boxes[holder if holder != 0 else 1].style]
+	spare := room[1] - room[0] - size
+	back := begins_behind(around, axis == 0)
+	at := room[0]
+	word := aligned(own, spare)
+	#partial switch word {
+	case .Auto, .Normal: // towards the anchor
+		switch part.lines[axis] {
+		case {0, 3}: at = part.middle[axis] - size / 2
+		case {1, 2}: at += spare / 2
+		case {0, 1}, {0, 2}: at += spare
+		}
+	case .Center: at += spare / 2
+	case .Left:
+	case .Right: at += spare
+	case .Self_Start, .Self_End: at += spare if (word == .Self_End) != begins_behind(style(l, box), axis == 0) else 0
+	case: at += spare if (word == .End || word == .Flex_End) != back else 0
+	}
+	if own == .Unsafe_Center || own == .Unsafe_End {
+		return at
+	}
+	limit := room
+	if spare < 0 {
+		limit = {min(room[0], part.whole[axis][0]), max(room[1], part.whole[axis][1])}
+	}
+	if back {
+		return min(max(at, limit[0]), limit[1] - size)
+	}
+	return max(min(at, limit[1] - size), limit[0])
 }
 
 @(private = "file")

@@ -1040,6 +1040,20 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 			from = r.at
 		}
 	}
+	if e.short == .None && e.property == of_other(.Position_Area) {
+		into: [AREA_BYTES]u8
+		if area := area_text(c, e.value, false, &into); area != "" {
+			out(b, area)
+			return
+		}
+	}
+	if e.short == .None && e.property == of_other(.Position_Try_Fallbacks) {
+		into: [VALUE_BYTES]u8
+		if all := fallbacks_text(c, e.value, false, into[:]); all != "" {
+			out(b, all)
+			return
+		}
+	}
 	out_tokens(b, e, from, to, 0)
 }
 
