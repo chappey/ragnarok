@@ -341,22 +341,46 @@ insets_of :: proc "contextless" (l: ^Layout, id: Id) -> (insets: [css.Side]css.L
 	return insets, steps, true
 }
 
+// On which axes a box begins to be scrolled at its right or its bottom, as what is in it goes on to the left or to the top
+// https://www.w3.org/TR/css-overflow-3/#scroll-origin
+@(private)
+scrolls_back :: proc "contextless" (l: ^Layout, box: u32) -> [2]bool {
+	b := &l.boxes[box]
+	back := b.axes.back
+	if b.kind == .Flex {
+		f := flex_new(l, box)
+		// Its own axes may have changed places with those of the page
+		main := 0 if f.is_row else 1
+		back[main] = back[main] != f.backwards
+		back[1 - main] = back[1 - main] != f.upside
+	}
+	return back
+}
+
 /*
 How far what is in a box reaches from its padding edge, also if nothing of it can be seen. A script opens a box by this,
-whose height is 0 until then. https://drafts.csswg.org/cssom-view/#dom-element-scrollwidth
+whose height is 0 until then. What is in its flow takes its margins and the padding of the box with it.
+https://drafts.csswg.org/cssom-view/#dom-element-scrollwidth
 */
 extent_of :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32, steps: int) {
 	s := style(l, box)
 	b := &l.boxes[box]
 	left, top := s.length[.Border_Left_Width].px, s.length[.Border_Top_Width].px
 	w, h = max(b.w - left - s.length[.Border_Right_Width].px, 0), max(b.h - top - s.length[.Border_Bottom_Width].px, 0)
-	below := b.pad[.Bottom] - s.length[.Border_Bottom_Width].px
+	room := [2]f32{w, h}
+	back := scrolls_back(l, box)
+	before := [2]f32{b.pad[.Left] - left, b.pad[.Top] - top}
+	behind := [2]f32{b.pad[.Right] - s.length[.Border_Right_Width].px, b.pad[.Bottom] - s.length[.Border_Bottom_Width].px}
 	x, y := -left, -top
 	// The last margin in a box goes through its end. https://www.w3.org/TR/CSS22/box.html#collapsing-margins
 	lets_out := b.kind == .Block && b.pad[.Bottom] == 0 && is_auto(s.length[.Height]) && !is_apart(l, box)
 	is_open :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 		s := style(l, box)
 		return l.boxes[box].kind == .Lines || s.word[.Overflow_X] == .Visible && s.word[.Overflow_Y] == .Visible
+	}
+	// How far something reaches on one axis, from the edge where the box begins to be scrolled
+	reach :: proc "contextless" (from, to, room: f32, back: bool) -> f32 {
+		return room - from if back else to
 	}
 	for at := b.first; at != 0; {
 		k := &l.boxes[at]
@@ -369,13 +393,19 @@ extent_of :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32, steps: int
 			counts = holder != 0 && l.boxes[holder].depth >= b.depth
 		}
 		if counts {
-			w = max(w, x + k.w)
-			more := below if !k.out else 0
-			if k.parent == box && !k.out && !lets_out {
-				more += max(k.margin[.Bottom], 0)
-			}
+			w = max(w, reach(x, x + k.w, room.x, back.x))
 			if k.h > 0 {
-				h = max(h, y + k.h + more)
+				h = max(h, reach(y, y + k.h, room.y, back.y))
+			}
+			if !k.out && (k.parent == box || l.boxes[k.parent].kind == .Lines && l.boxes[k.parent].parent == box) {
+				m := k.margin
+				if lets_out {
+					m[.Bottom] = 0
+				}
+				w = max(w, reach(x - m[.Left] - before.x, x + k.w + m[.Right] + behind.x, room.x, back.x))
+				if k.h > 0 {
+					h = max(h, reach(y - m[.Top] - before.y, y + k.h + m[.Bottom] + behind.y, room.y, back.y))
+				}
 			}
 			if k.first != 0 && is_open(l, at) {
 				at = k.first
