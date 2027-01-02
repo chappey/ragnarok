@@ -442,7 +442,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	edges_make(l, box, around)
 	more, less := f.more, f.less // without that of the box
 	cleared := false
-	if clear := s.word[.Clear]; clear != .None {
+	if clear := s.word[.Clear] if !b.spans else .Both; clear != .None { // columns begin again behind what spans them, and so do floats
 		ahead := Flow{}
 		margins_ahead(l, &ahead, box, around)
 		cleared = clear_pass(l, f, clear, max(f.more, ahead.more) + min(f.less, ahead.less))
