@@ -91,6 +91,15 @@ Pseudo :: enum u8 {
 	Other, // one that is not drawn here
 }
 
+// Whether a selector ends in a pseudo-element of a view transition.
+// https://drafts.csswg.org/css-view-transitions-1/#pseudo
+@(private)
+Scene :: enum u8 {
+	None,
+	Root, // ::view-transition
+	Named, // one with the name of a part in ( )
+}
+
 Selector :: struct {
 	first:       u32, // of its parts, the rightmost compound first
 	count:       u16,
@@ -103,6 +112,7 @@ Selector :: struct {
 	pseudo:      Pseudo,
 	top:         bool, // it is not in another one
 	slotted:     bool, // it has a ::slotted()
+	scene:       Scene,
 	origin:      Origin,
 	local:       u16, // the sheet for shadow trees that it is in, or 0 for the page
 }
@@ -181,7 +191,11 @@ selector_read :: proc "contextless" (r: ^Reader, nest: int, relative := false) -
 		p := Part{}
 		#partial switch t.kind {
 		case .Ident, .Hash, .Open, .Delim:
-			if s.slotted { // see pseudo_read
+			if s.slotted || s.pseudo != .None { // see pseudo_read. https://www.w3.org/TR/selectors-4/#pseudo-element-syntax
+				return
+			}
+		case .Colon:
+			if (s.slotted || s.pseudo != .None) && joint != .Universal {
 				return
 			}
 		}
@@ -435,6 +449,9 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		t = next(r)
 	}
 	name := text_of(c, t.text)
+	if s.scene != .None && (element || s.scene == .Root || t.kind != .Ident || !html.same(name, "only-child")) {
+		return
+	}
 	is_before, is_after := html.same(name, "before"), html.same(name, "after")
 	if element || (t.kind == .Ident && (is_before || is_after || html.same(name, "first-line") || html.same(name, "first-letter"))) {
 		if t.kind == .Function {
@@ -446,9 +463,23 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 				s.slotted = true
 				return p, true
 			}
-			block_skip(r)
-		} else if t.kind != .Ident {
+			if is_scene_part(name) {
+				if s.pseudo != .None || !scene_name_read(r) {
+					return
+				}
+				s.scene = .Named
+			} else if html.same(name, "view-transition") {
+				return
+			} else {
+				block_skip(r)
+			}
+		} else if t.kind != .Ident || is_scene_part(name) {
 			return
+		} else if html.same(name, "view-transition") {
+			if s.pseudo != .None {
+				return
+			}
+			s.scene = .Root
 		}
 		s.specificity += 1
 		if html.same(name, "marker") {
@@ -571,6 +602,50 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 	return p, true
 }
 
+// The pseudo-elements of a view transition that are one for each name
+@(private)
+is_scene_part :: proc "contextless" (name: string) -> bool {
+	for one in ([?]string{"view-transition-group", "view-transition-group-children", "view-transition-image-pair", "view-transition-old", "view-transition-new"}) {
+		if html.same(name, one) {
+			return true
+		}
+	}
+	return false
+}
+
+// A name or a *, and classes, up to the end of the function.
+// https://drafts.csswg.org/css-view-transitions-2/#typedef-pt-name-and-class-selector
+@(private)
+scene_name_read :: proc "contextless" (r: ^Reader) -> bool {
+	t := next_solid(r)
+	if t.kind == .Ident && !is_reserved(text_of(r.c, t.text)) || t.kind == .Delim && t.char == '*' {
+		t = next(r)
+	} else if t.kind != .Delim || t.char != '.' {
+		return false
+	}
+	for t.kind == .Delim && t.char == '.' {
+		if next(r).kind != .Ident {
+			return false
+		}
+		t = next(r)
+	}
+	if t.kind == .Space {
+		t = next_solid(r)
+	}
+	return t.kind == .End || t.kind == .Close && t.char == ')'
+}
+
+// Whether no name that a page makes up can be that. https://www.w3.org/TR/css-values-4/#custom-idents
+@(private)
+is_reserved :: proc "contextless" (name: string) -> bool {
+	for one in ([?]string{"inherit", "initial", "unset", "revert", "revert-layer", "revert-rule", "default"}) {
+		if html.same(name, one) {
+			return true
+		}
+	}
+	return false
+}
+
 // The selectors in the ( ) of a function, up to its end, and the highest specificity of them
 @(private)
 list_read :: proc "contextless" (r: ^Reader, nest: int, forgives, relative: bool) -> (list, most: u32, ok: bool) {
@@ -579,10 +654,7 @@ list_read :: proc "contextless" (r: ^Reader, nest: int, forgives, relative: bool
 	for {
 		start := r.at
 		number, end, fine := selector_read(r, nest + 1, relative)
-		if relative && fine && c.selectors[number].pseudo != .None {
-			return
-		}
-		if !fine {
+		if !fine || c.selectors[number].pseudo != .None { // https://www.w3.org/TR/selectors-4/#matches: no pseudo-elements
 			if !forgives {
 				return
 			}

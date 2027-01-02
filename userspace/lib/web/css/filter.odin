@@ -110,10 +110,8 @@ will_read :: proc "contextless" (c: ^Sheets, from, to: int) -> (kept: Span, ok: 
 		if html.same(name, "auto") {
 			return {}, count == 0 && end.kind == .End
 		}
-		for one in ([?]string{"none", "all", "will-change", "inherit", "initial", "unset", "revert", "revert-layer", "revert-rule", "default"}) {
-			if html.same(name, one) {
-				return
-			}
+		if is_reserved(name) || html.same(name, "none") || html.same(name, "all") || html.same(name, "will-change") {
+			return
 		}
 		if end.kind == .End {
 			return span(from, to), true
