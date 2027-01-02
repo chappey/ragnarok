@@ -337,6 +337,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	s.color[.Color], s.tint[.Color] = from.color[.Color], from.tint[.Color]
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
 	s.own, s.lean, s.wide = from.own, from.lean, from.wide
+	s.orphans, s.widows = from.orphans, from.widows
 	s.quotes, s.under, s.skips, s.root_size, s.text_shadow = from.quotes, from.under, from.skips, from.root_size, from.text_shadow
 	s.emphasis = from.emphasis
 	s.ligatures, s.adjust, s.axes = from.ligatures, from.adjust, from.axes

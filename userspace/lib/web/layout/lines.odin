@@ -1301,6 +1301,9 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 	if !line.filled && l.frag_count == line.first && !forced {
 		return
 	}
+	if l.frag_count == line.first && strip_of(l, box) != 0 { // so that a line with nothing in it can be cut and counted as the others
+		frag_add(l, {kind = .Text, style = l.boxes[box].style})
+	}
 	hangs := hanging(line, forced)
 	is_over := false
 	if holder := l.boxes[l.boxes[box].parent]; own.word[.Text_Overflow] == .Ellipsis && own.word[.Overflow_Y if l.boxes[box].axes.down else .Overflow_X] != .Visible && !from_right &&

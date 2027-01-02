@@ -99,7 +99,9 @@ Breaker :: struct {
 	ended:        f32, // where all so far ends in the strip, without the margin below it
 	is_led:       bool, // the next box begins with a spanner, so it stays where it is
 	is_mute:      bool, // what is cut now is in a strip in this one, which says how high it is
+	taken, free:  f32, // what is cut now cannot be between these two in the strip, as floats are there
 	is_glued:     bool, // and there can be no cut before it, as only the padding of the box around is there
+	is_held:      bool, // and there should be none before it, as something says so
 }
 
 @(private)
@@ -115,10 +117,61 @@ Clone_End :: struct {
 // Where floats end, in the strip, without the cuts and with them
 @(private)
 Float_Ends :: struct {
-	old, new: f32,
+	old, new: [2]f32, // at the left and at the right
+	top:      f32, // of the last one with the cuts: none that follows is above that
+	kept:     f32, // where those end that are still beside what was before them
+	pushed:   f32, // and where the first one begins that is not, as it had no room in its column
 }
 @(private)
-FLOATS_NONE :: Float_Ends{-ENDLESS, -ENDLESS}
+FLOATS_NONE :: Float_Ends{{-ENDLESS, -ENDLESS}, {-ENDLESS, -ENDLESS}, -ENDLESS, -ENDLESS, ENDLESS}
+
+// Where a float begins that would be at `y` in the strip and was at `old` without cuts: another one above it can have moved.
+// https://www.w3.org/TR/CSS22/visuren.html#float-position
+@(private)
+float_start :: proc "contextless" (l: ^Layout, box: u32, floats: ^Float_Ends, old, y: f32) -> (start: f32) {
+	start = max(y, floats.top + l.boxes[box].margin[.Top])
+	for end, side in floats.old {
+		start = max(start, floats.new[side]) if old >= end - NEAR else start
+	}
+	return
+}
+
+// Notes one that was to begin at `y` and begins at `start`, both in the strip. It ends at `old` and `new` with its margin.
+@(private)
+float_note :: proc "contextless" (l: ^Layout, box: u32, floats: ^Float_Ends, y, start, old, new: f32) {
+	side := 1 if style(l, box).word[.Float] == .Right else 0
+	floats.old[side] = max(floats.old[side], old)
+	floats.new[side] = max(floats.new[side], new)
+	floats.top = max(floats.top, start - l.boxes[box].margin[.Top])
+	if start > y + NEAR {
+		floats.pushed = min(floats.pushed, start)
+	}
+	if start < floats.pushed {
+		floats.kept = max(floats.kept, new)
+	}
+}
+
+// Where the floats end that a box is below, or -ENDLESS. `old`: where it was without cuts
+@(private)
+floats_above :: proc "contextless" (l: ^Layout, box: u32, floats: ^Float_Ends, old: f32) -> (end: f32) {
+	end = -ENDLESS
+	if l.boxes[box].kind == .Lines {
+		return
+	}
+	clear, apart := style(l, box).word[.Clear], is_apart(l, box)
+	for was, side in floats.old {
+		if (apart || clear == .Both || clear == (.Left if side == 0 else .Right)) && old >= was - NEAR {
+			end = max(end, floats.new[side])
+		}
+	}
+	return
+}
+
+// How far down all floats go
+@(private)
+floats_end :: #force_inline proc "contextless" (floats: ^Float_Ends) -> f32 {
+	return max(floats.new[0], floats.new[1])
+}
 
 // Makes a strip of a box if it is to have columns: from then on what is in it is `w` wide. 0 if it has none.
 // https://www.w3.org/TR/css-multicol-1/#pseudo-algorithm
@@ -487,7 +540,8 @@ slice_stretch :: proc "contextless" (k: ^Breaker, slice: u32, end: f32) -> f32 {
 @(private)
 next_start :: proc "contextless" (k: ^Breaker, slice: u32) -> f32 {
 	next := slice_next(k.l, k.strip, slice)
-	return k.l.slices[next].from + above_of(k, next) if next != 0 else k.l.slices[slice].to
+	y := k.l.slices[next].from + above_of(k, next) if next != 0 else k.l.slices[slice].to
+	return y if y < k.taken - NEAR || y >= k.free else k.free
 }
 
 // The same for what has to begin there. A slice that can get as high as it likes ends with what is in it, which goes to `end`.
@@ -899,8 +953,8 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 	whole := is_whole(l, box)
 	at := top + y
 	is_led := k.is_led
-	is_glued := k.is_glued
-	k.is_led, k.is_glued = false, false
+	is_glued, is_held := k.is_glued, k.is_held
+	k.is_led, k.is_glued, k.is_held = false, false, false
 	slice := slice_at(l, k.strip, at) if is_led else slice_for(k, &at)
 	around_out := k.goes_out
 	k.goes_out = false
@@ -954,7 +1008,7 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 	}
 	switch b.kind {
 	case .Lines:
-		new := lines_break(k, box, at, behind, floats)
+		new := lines_break(k, box, at, behind, floats, is_held)
 		b.h = new
 	case .Picture, .Control, .Column:
 	case .Block, .Cell, .Caption, .Table, .Group, .Row, .Flex, .Grid:
@@ -990,10 +1044,10 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 		}
 		was, new: f32
 		if b.kind == .Block || b.kind == .Cell || b.kind == .Caption {
-			k.is_glued = is_glued
+			k.is_glued, k.is_held = is_glued, is_held && b.pad[.Top] <= 0
 			was, new = flow_break(k, box, at, tail, around, moves && follows(l, box))
-			if apart && own.old > at + was - b.pushed { // https://www.w3.org/TR/CSS22/visudet.html#root-height
-				was, new = own.old - (at - b.pushed), max(own.new - at, new)
+			if last := max(own.old[0], own.old[1]); apart && last > at + was - b.pushed { // https://www.w3.org/TR/CSS22/visudet.html#root-height
+				was, new = last - (at - b.pushed), max(floats_end(&own) - at, new)
 			}
 		} else {
 			was, new = rows_break(k, box, at, tail)
@@ -1121,8 +1175,8 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 	shift, begun := f32(0), new // where the last one begins
 	last := u32(0)
 	first_line := false
-	is_glued := k.is_glued || b.pad[.Top] > 0
-	k.is_glued = false
+	is_glued, is_held := k.is_glued || b.pad[.Top] > 0, k.is_held
+	k.is_glued, k.is_held = false, false
 	for child := l.boxes[b.first].next if b.has_legend else b.first; child != 0; child = l.boxes[child].next {
 		c := &l.boxes[child]
 		old, h := old_y(c), old_h(c)
@@ -1133,13 +1187,10 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 			continue
 		}
 		if c.floats {
-			if top - b.pushed + old >= floats.old - NEAR { // one above it can have moved
-				y = max(y, floats.new - top)
-			}
 			below := c.margin[.Bottom]
-			end := box_break(k, child, top, y, max(below, 0), nil, true)
-			floats.old = max(floats.old, top - b.pushed + old + h + below)
-			floats.new = max(floats.new, top + end + below)
+			start := float_start(l, child, floats, top - b.pushed + old, top + y)
+			end := box_break(k, child, top, start - top, max(below, 0), nil, true)
+			float_note(l, child, floats, start, top + c.y, top - b.pushed + old + h + below, top + end + below)
 			continue
 		}
 		if !is_flowing(c) { // lines with nothing in them but what floats
@@ -1147,15 +1198,10 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 			line_boxes_break(k, child, top + y, floats)
 			continue
 		}
-		s := style(l, child)
-		is_cleared := c.kind != .Lines && top - b.pushed + old >= floats.old - NEAR && (s.word[.Clear] != .None || is_apart(l, child))
+		cleared := floats_above(l, child, floats, top - b.pushed + old) - top
 		if c.spans {
-			if floats != nil { // all that is before it in the page is above it
-				k.ended = max(k.ended, floats.new)
-			}
-			if is_cleared {
-				y = max(y, floats.new - top)
-			}
+			k.ended = max(k.ended, floats_end(floats)) // all that is before it in the page is above it
+			y = max(y, cleared)
 			y = spanner_put(k, child, last, top, y)
 			was, begun = old + h, y
 			new = y + c.h
@@ -1193,11 +1239,24 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 			c.raised = top + y - from // a negative margin does not go back over the cut, but out of this column
 			y = from - top
 		}
-		if h <= NEAR && l.slices[here].next != 0 && abs(top + y - l.slices[here].to) <= NEAR && said != .Force && last != 0 && is_whole(l, child) {
+		if h <= NEAR && abs(top + y - l.slices[here].to) <= NEAR && said != .Force && last != 0 && is_whole(l, child) {
 			y -= 2 * NEAR // nothing can be too high for the end of a column
 		}
-		if is_cleared {
-			y = max(y, floats.new - top)
+		taken, free := k.taken, k.free
+		if clear := style(l, child).word[.Clear]; clear == .None && cleared > -ENDLESS / 2 && floats.pushed < ENDLESS && said != .Force {
+			// It is below floats only as it has no room beside them, and some are not here any more. So it begins above those, and
+			// goes on below them. https://www.w3.org/TR/css-break-3/#parallel-flows
+			margin := max(c.margin[.Top], l.boxes[last].margin[.Bottom] if last != 0 else 0, 0) if last != 0 || b.pad[.Top] > 0 else 0
+			if up := max(new + margin, floats.kept - top); top + up < min(floats.pushed, limit) - NEAR {
+				y, cleared = up, -ENDLESS
+				k.taken, k.free = floats.pushed, floats_end(floats)
+			}
+		}
+		y = max(y, cleared)
+		if last != 0 && h <= NEAR && c.first == 0 && top + y > limit - NEAR && top + new <= limit + NEAR && is_trailing(l, child) { // only margins are there
+			c.y = max(limit - 2 * NEAR - top, new - 2 * NEAR)
+			c.pushed = c.y - old
+			continue
 		}
 		// What the next one needs at least has to be with the end of this one, if there is to be no cut between them.
 		stays := f32(0)
@@ -1208,7 +1267,9 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 			stays = chain_of(k, child, next)
 		}
 		k.is_glued = is_glued && last == 0 && old <= b.pad[.Top] + NEAR && said != .Force
+		k.is_held = said == .Avoid || is_held && last == 0
 		end := box_break(k, child, top, y, stays, floats, moves || last != 0)
+		k.taken, k.free = taken, free
 		if said == .Avoid && slice_at(l, k.strip, top + c.y) != here {
 			break_note(k, here, top + old + shift + lead_next(k, child) - limit)
 		}
@@ -1227,6 +1288,17 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 		shift, last = new - was, child
 	}
 	return
+}
+
+// Whether a block and all behind it are empty, so that the margins around them collapse. https://www.w3.org/TR/css-break-3/#break-margins
+@(private)
+is_trailing :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	for at := box; at != 0; at = flow_next(l, l.boxes[at].next) {
+		if b := &l.boxes[at]; b.kind != .Block || b.first != 0 || old_h(b) > NEAR || is_apart(l, at) || b.spans || before_of(l, at) == .Force || style(l, at).word[.Clear] != .None {
+			return false
+		}
+	}
+	return true
 }
 
 // How much behind a box has to stay with its end, up to where there can be a cut. 0 if all of that is too much for a slice.
@@ -1348,9 +1420,10 @@ spanner_put :: proc "contextless" (k: ^Breaker, box, before: u32, top, y: f32) -
 	return from - top
 }
 
-// Lines, and what stands in them. Returns how high they are.
+// Lines, and what stands in them. Returns how high they are. `is_held`: there should be no cut before them, which counts for more than
+// how many of them stay together.
 @(private)
-lines_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, floats: ^Float_Ends) -> f32 {
+lines_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, floats: ^Float_Ends, is_held: bool) -> f32 {
 	l := k.l
 	b, s := &l.boxes[box], style(l, box)
 	stop := b.frag_first + b.frag_count
@@ -1392,7 +1465,7 @@ lines_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, floa
 				}
 				_, first_old, _ := line_of(l, b, start)
 				first_y := top + first_old + l.frags[start].pushed if line > begun else y
-				if to <= begun && (first_y <= slice_from + NEAR || begun > 0) { // that would not help
+				if to <= begun && (first_y <= slice_from + NEAR || begun > 0 || is_held) { // that would not help
 					to = line
 				}
 				if count - to < widows || to > 0 && to - begun < orphans {
@@ -1447,6 +1520,8 @@ line_boxes_break :: proc "contextless" (k: ^Breaker, box: u32, top: f32, floats:
 	l := k.l
 	b := &l.boxes[box]
 	stop := b.frag_first + b.frag_count
+	own := FLOATS_NONE
+	floats := floats if floats != nil else &own
 	for number := b.item; number != 0; number = l.items[number].next {
 		item := &l.items[number]
 		if item.kind != .Float && item.kind != .Out {
@@ -1467,11 +1542,9 @@ line_boxes_break :: proc "contextless" (k: ^Breaker, box: u32, top: f32, floats:
 			c.y, c.pushed = old + shift, shift
 			continue
 		}
-		end := box_break(k, item.box, top, old + shift, 0, nil, true)
-		if floats != nil {
-			floats.old = max(floats.old, top - b.pushed + old + h + c.margin[.Bottom])
-			floats.new = max(floats.new, top + end + c.margin[.Bottom])
-		}
+		start := float_start(l, item.box, floats, top - b.pushed + old, top + old + shift)
+		end := box_break(k, item.box, top, start - top, 0, nil, true)
+		float_note(l, item.box, floats, start, top + c.y, top - b.pushed + old + h + c.margin[.Bottom], top + end + c.margin[.Bottom])
 	}
 }
 
@@ -1936,7 +2009,7 @@ strip_run :: proc "contextless" (l: ^Layout, number, outer: u32) -> (high: f32) 
 	b := &l.boxes[t.box]
 	floats := FLOATS_NONE
 	was, new := flow_break(&k, t.box, -b.pad[.Top], 0, &floats, true)
-	end := max(new - b.pad[.Top], floats.new, 0)
+	end := max(new - b.pad[.Top], floats_end(&floats), 0)
 	margin := max(t.all - was + b.pad[.Top], 0) if end == new - b.pad[.Top] else 0
 	margin_end := end + margin
 	for at := t.first; at != 0; at = l.slices[at].next { // what goes out of a box that has a height counts as well
