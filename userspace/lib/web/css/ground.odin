@@ -142,6 +142,16 @@ comma_find :: proc "contextless" (c: ^Sheets, from, to: int) -> int {
 	}
 }
 
+// How many values there are, at least one
+@(private)
+ground_list_count :: proc "contextless" (c: ^Sheets, list: Span) -> (count: int) {
+	to := int(list.at + list.count)
+	for at := int(list.at); at <= to; at = comma_find(c, at, to) + 1 {
+		count += 1
+	}
+	return
+}
+
 // The value for one of the pictures. If there are fewer values than pictures, they begin again.
 // https://www.w3.org/TR/css-backgrounds-3/#layering
 @(private)

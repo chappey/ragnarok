@@ -409,6 +409,7 @@ values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, par
 			w.count = 0
 			insets_mix(c, &w, a, b, {1 - part, part}) or_return
 		}
+	case .Background_Size: layers_mix(c, &w, a, b, {1 - part, part}, limits) or_return
 	case: texts_mix(c, &w, a, b, {1 - part, part}, limits) or_return
 	}
 	return written(&w), !w.full && !c.cut
@@ -427,6 +428,21 @@ value_between :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, 
 		}
 	}
 	return from if part < 0.5 else to
+}
+
+// Lists with one value for each picture. Both begin again until they end at the same place.
+// https://drafts.csswg.org/web-animations-1/#repeatable-list
+@(private = "file")
+layers_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, by: Weights, limits: Limits) -> bool {
+	count, other := ground_list_count(c, a), ground_list_count(c, b)
+	for i := 0; i == 0 || i % count != 0 || i % other != 0; i += 1 {
+		write(w, ", " if i > 0 else "")
+		texts_mix(c, w, ground_list_at(c, a, i), ground_list_at(c, b, i), by, limits) or_return
+		if w.full {
+			return false
+		}
+	}
+	return true
 }
 
 @(private = "file")
@@ -780,7 +796,8 @@ value_blend :: proc "contextless" (c: ^Sheets, p: Property, under, value: string
 		if is_sizing(p) && (has_fold(under, "calc-size(") || has_fold(value, "calc-size(")) {
 			return written(&w) if !c.cut && calcs_mix(c, &w, p, a, b, SUM) else value
 		}
-		if !c.cut && texts_mix(c, &w, a, b, SUM, limits) && !w.full {
+		mix := layers_mix if p == of_other(.Background_Size) else texts_mix
+		if !c.cut && mix(c, &w, a, b, SUM, limits) && !w.full {
 			return written(&w)
 		}
 		w.count = 0
