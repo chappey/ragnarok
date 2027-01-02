@@ -484,7 +484,7 @@ computed_find :: proc "contextless" (vm: ^VM, h: ^js.Host, key: Value) -> (value
 	if name == "" {
 		return value, flags, false, true
 	}
-	buffer: [1024]u8
+	buffer: [2048]u8
 	text: string
 	text, has = computed_text(of(vm), h, name, buffer[:])
 	if !has {

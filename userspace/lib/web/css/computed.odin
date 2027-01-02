@@ -165,10 +165,12 @@ address_put :: proc "contextless" (t: ^Text, address: string) {
 	put(t, "\")")
 }
 
-// The pictures of a background, as they are in the sheet but for image() and image-set(), in which an address can be a
-// string, and a density can have any unit or none. https://www.w3.org/TR/css-images-4/#image-set-notation
+// The pictures of a background, as they are in the sheet but for gradients, image() and image-set(), in which an address can
+// be a string, and a density can have any unit or none. https://www.w3.org/TR/css-images-4/#image-set-notation
 @(private = "file")
-pictures_put :: proc "contextless" (c: ^Sheets, t: ^Text, s: Span) {
+pictures_put :: proc "contextless" (c: ^Sheets, t: ^Text, style: ^Style) {
+	s := style.picture
+	sizes := sizes_of(c, style)
 	text := strings.trim(text_of(c, s))
 	if text == "" {
 		put(t, "none")
@@ -189,12 +191,12 @@ pictures_put :: proc "contextless" (c: ^Sheets, t: ^Text, s: Span) {
 			continue
 		}
 		name := text_of(c, one.text)
-		if !is_set(name) && !html.same(name, "image") {
+		if !gradient_is(name) && !is_set(name) && !html.same(name, "image") {
 			block_skip(&r)
 			continue
 		}
 		put(t, string(c.bytes[from:int(one.at)]))
-		picture_put(c, t, &r, &one)
+		picture_put(c, t, &r, &one, &sizes)
 		from = r.at
 	}
 	put(t, string(c.bytes[from:max(to, from)]))
@@ -202,11 +204,20 @@ pictures_put :: proc "contextless" (c: ^Sheets, t: ^Text, s: Span) {
 
 // One that begins with `one`, which is a good one
 @(private = "file")
-picture_put :: proc "contextless" (c: ^Sheets, t: ^Text, r: ^Reader, one: ^Token, depth := 0) {
+picture_put :: proc "contextless" (c: ^Sheets, t: ^Text, r: ^Reader, one: ^Token, sizes: ^Sizes, depth := 0) {
 	name := text_of(c, one.text) if one.kind == .Function else ""
 	if one.kind == .Url || one.kind == .String {
 		address_put(t, text_of(c, one.text))
 		return
+	}
+	if gradient_is(name) {
+		before := r^
+		w := Writer{into = t.into[t.count:]}
+		if gradient_write(&w, r, name, sizes, t.zoom) {
+			t.count += w.count
+			return
+		}
+		r^ = before
 	}
 	is_image := html.same(name, "image")
 	if !is_image && !is_set(name) || depth == 8 {
@@ -216,7 +227,6 @@ picture_put :: proc "contextless" (c: ^Sheets, t: ^Text, r: ^Reader, one: ^Token
 		put(t, string(c.bytes[one.at:r.at]))
 		return
 	}
-	sizes := Sizes{font = 16, root = 16, line = 18}
 	if is_image { // an address, a color, or both
 		put(t, "image(")
 		part := next_solid(r)
@@ -229,7 +239,7 @@ picture_put :: proc "contextless" (c: ^Sheets, t: ^Text, r: ^Reader, one: ^Token
 			}
 		}
 		if part.kind != .Close && part.kind != .End {
-			if tint, ok := tint_read(r, &part, &sizes); ok {
+			if tint, ok := tint_read(r, &part, sizes); ok {
 				color_put(t, color_of(tint))
 			}
 			block_skip(r)
@@ -243,7 +253,7 @@ picture_put :: proc "contextless" (c: ^Sheets, t: ^Text, r: ^Reader, one: ^Token
 		if part.kind == .End {
 			break
 		}
-		picture_put(c, t, r, &part, depth + 1)
+		picture_put(c, t, r, &part, sizes, depth + 1)
 		density := f32(1)
 		type: Span
 		has_type := false
@@ -255,7 +265,7 @@ picture_put :: proc "contextless" (c: ^Sheets, t: ^Text, r: ^Reader, one: ^Token
 			case html.same(word, "type"):
 				type, has_type = next_solid(r).text, true
 				block_skip(r)
-			case math_is(word): density = max(function_read(r, &sizes, word, 0).px, 0)
+			case math_is(word): density = max(function_read(r, sizes, word, 0).px, 0)
 			case: block_skip(r)
 			}
 		}
@@ -557,7 +567,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		case .End in s.skips:               put(t, "end")
 		case:                               put(t, "none")
 		}
-	case .Background_Image: pictures_put(c, t, s.picture)
+	case .Background_Image: pictures_put(c, t, s)
 	case .Mask:             span_put(c, t, rare.mask, "none")
 	case .Content:          span_put(c, t, s.content, "normal")
 	case .Grid_Columns:     span_put(c, t, rare.columns, "none")

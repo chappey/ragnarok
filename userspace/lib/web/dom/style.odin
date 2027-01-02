@@ -319,7 +319,7 @@ style_ask :: proc "contextless" (vm: ^VM, this: Value, args: []Value, priority: 
 	need(vm, args, 1) or_return
 	if h, is_computed := host_in(this, .Computed); is_computed {
 		called: [256]u8
-		into: [1024]u8
+		into: [2048]u8
 		name, _ := name_take(arg_string(vm, args, 0) or_return, &called, false)
 		text := ""
 		if !priority {
