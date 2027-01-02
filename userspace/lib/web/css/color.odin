@@ -507,19 +507,22 @@ tint_keep :: proc "contextless" (c: ^Sheets, d: ^Decl, sizes: ^Sizes) -> u16 {
 }
 
 // https://www.w3.org/TR/css-color-4/#serializing-color-values https://www.w3.org/TR/css-color-5/#serial-relative-color
+// With a text for those of its parts that are kept as calculations.
 @(private)
-write_tint :: proc "contextless" (w: ^Writer, tint: Tint) {
+write_tint :: proc "contextless" (w: ^Writer, tint: Tint, sums := [4]string{}) {
 	t := tint_in(tint, .Srgb) if (tint.space == .Hsl || tint.space == .Hwb) && tint.missing == {} else tint
 	is_function := t.space >= .Hsl && t.space <= .Oklch
 	write(w, "" if is_function else "color(")
 	write(w, space_names[t.space])
 	write(w, "(" if is_function else " ")
 	for part, i in t.parts {
-		if i == ALPHA && i not_in t.missing && part >= 1 {
+		if i == ALPHA && i not_in t.missing && part >= 1 && sums[i] == "" {
 			break
 		}
 		write(w, " / " if i == ALPHA else " " if i > 0 else "")
-		if i in t.missing {
+		if sums[i] != "" {
+			write(w, sums[i])
+		} else if i in t.missing {
 			write(w, "none")
 		} else {
 			write_number(w, f64(hue_turned(part) if is_polar(t.space) && i == hue_at(t.space) else part))
@@ -531,7 +534,7 @@ write_tint :: proc "contextless" (w: ^Writer, tint: Tint) {
 
 // -- As text --
 
-@(private = "file")
+@(private)
 space_find :: proc "contextless" (name: string) -> (Space, bool) {
 	for known, space in space_names {
 		if html.same(known, name) {
@@ -769,8 +772,8 @@ part_read :: proc "contextless" (r: ^Reader, t: ^Token, form: Form, space: Space
 	case .Number:  return t.number * scale, false, true
 	case .Percent: return t.number / 100 * full, false, !is_hue
 	case .Dimension:
-		turn := angle_unit(text_of(r.c, t.text))
-		return t.number * turn * 180 / math.PI, false, is_hue && turn != 0
+		degrees := degrees_unit(text_of(r.c, t.text))
+		return t.number * degrees, false, is_hue && degrees != 0
 	case .Ident:
 		word := text_of(r.c, t.text)
 		if html.same(word, "none") {

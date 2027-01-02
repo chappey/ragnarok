@@ -91,6 +91,18 @@ angle_unit :: proc "contextless" (name: string) -> f32 {
 	return 0
 }
 
+// The same in degrees, so that those stay as exact as they were written
+@(private)
+degrees_unit :: proc "contextless" (name: string) -> f32 {
+	switch {
+	case html.same(name, "deg"):  return 1
+	case html.same(name, "grad"): return 0.9
+	case html.same(name, "rad"):  return 180 / math.PI
+	case html.same(name, "turn"): return 360
+	}
+	return 0
+}
+
 // Dots for each pixel in one unit of a resolution, or 0 if it is no such unit. https://www.w3.org/TR/css-values-4/#resolution
 @(private)
 dots_unit :: proc "contextless" (name: string) -> f32 {

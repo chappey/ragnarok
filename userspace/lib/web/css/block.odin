@@ -68,6 +68,7 @@ Block :: struct {
 	work:      int, // what was done, in steps that take about as long as one of a script
 	out:       []u8,
 	out_count: int,
+	is_read:   bool, // `out` is what a script asked for, and not what the attribute keeps
 	// What the sheets had before
 	bytes:     []u8,
 	used, decl_count: int,
@@ -77,6 +78,7 @@ Block :: struct {
 // What a Block gives as text stays there until something else is done with `c`.
 block_open :: proc "contextless" (b: ^Block, c: ^Sheets, text: string) {
 	b.c, b.count, b.plain_count, b.full, b.out_count, b.work = c, 0, 0, false, 0, 1
+	b.is_read = false
 	b.bytes, b.used, b.decl_count, b.cut, b.passed_over = c.bytes, c.used, c.decl_count, c.cut, c.passed_over
 	c.cut, b.names = false, {}
 	middle := c.used + (len(c.bytes) - c.used) / 2
@@ -211,7 +213,9 @@ block_name :: proc "contextless" (b: ^Block, index: int) -> string {
 block_get :: proc "contextless" (b: ^Block, name: string) -> (value: string, important: bool) {
 	b.out_count = 0
 	if e, known := entry_named(b, name); known {
+		b.is_read = true
 		important, _ = get(b, &e)
+		b.is_read = false
 	}
 	return string(b.out[:b.out_count]), important
 }
@@ -960,7 +964,7 @@ transition_joined :: proc "contextless" (b: ^Block) -> (important, ok: bool) {
 
 // -- Writing --
 
-@(private = "file")
+@(private)
 out :: proc "contextless" (b: ^Block, text: string) {
 	b.work += 1 + len(text) / BYTES_A_STEP
 	count := copy(b.out[b.out_count:], text)
@@ -968,7 +972,7 @@ out :: proc "contextless" (b: ^Block, text: string) {
 	b.full |= count < len(text)
 }
 
-@(private = "file")
+@(private)
 out_lower :: proc "contextless" (b: ^Block, text: string) {
 	from := b.out_count
 	out(b, text)
@@ -1073,7 +1077,7 @@ out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
 }
 
 // With up to six digits behind the point, and no more than a number here can hold
-@(private = "file")
+@(private)
 out_number :: proc "contextless" (b: ^Block, number: f32) {
 	size := f64(abs(number))
 	places := 6
@@ -1114,7 +1118,7 @@ out_number :: proc "contextless" (b: ^Block, number: f32) {
 }
 
 // https://drafts.csswg.org/cssom/#serialize-a-css-component-value
-@(private = "file")
+@(private)
 out_color :: proc "contextless" (b: ^Block, color: u32) {
 	alpha := color >> 24
 	out(b, "rgb(" if alpha == 255 else "rgba(")
@@ -1242,7 +1246,7 @@ out_border_image :: proc "contextless" (b: ^Block, e: ^Entry) {
 }
 
 // A part of it, in so many brackets
-@(private = "file")
+@(private)
 out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
 	c := b.c
 	r := Reader{c, from, to}
@@ -1306,14 +1310,8 @@ out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
 		case .Function:
 			name := text_of(c, t.text)
 			in_gradient := gradients >> uint(depth) & 1 != 0
-			// Elsewhere an hwb() stays: what is made of it later needs its exact parts, and those that are none
-			if html.same(name, "rgb") || html.same(name, "rgba") || html.same(name, "hsl") || html.same(name, "hsla") || in_gradient && html.same(name, "hwb") {
-				inside := r.at
-				if tint, ok := tint_function(&r, name, nil); ok && !tint.modern {
-					out_color(b, color_of(tint))
-					continue
-				}
-				r.at = inside
+			if out_tint(b, e, &r, name) {
+				continue
 			}
 			if e.raw && html.same(name, "calc") {
 				if inner, ok := anchor_alone(&r); ok { // https://www.w3.org/TR/css-values-4/#calc-simplification
