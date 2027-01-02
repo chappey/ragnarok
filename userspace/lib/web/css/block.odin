@@ -1107,7 +1107,9 @@ out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
 			}
 		case .Function:
 			name := text_of(c, t.text)
-			if html.same(name, "rgb") || html.same(name, "rgba") || html.same(name, "hsl") || html.same(name, "hsla") || html.same(name, "hwb") {
+			in_gradient := gradients >> uint(depth) & 1 != 0
+			// Elsewhere an hwb() stays: what is made of it later needs its exact parts, and those that are none
+			if html.same(name, "rgb") || html.same(name, "rgba") || html.same(name, "hsl") || html.same(name, "hsla") || in_gradient && html.same(name, "hwb") {
 				inside := r.at
 				if tint, ok := tint_function(&r, name, nil); ok && !tint.modern {
 					out_color(b, color_of(tint))
@@ -1120,7 +1122,6 @@ out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
 					out_tokens(b, e, int(inner.at), int(inner.at + inner.count), depth)
 					continue
 				}
-				in_gradient := gradients >> uint(depth) & 1 != 0
 				if (depth == 0 || in_gradient) && out_sorted(b, e, &r, in_gradient) {
 					continue
 				}
