@@ -15,14 +15,15 @@ promises that come back are already decided. Keys and how they are written are i
 https://w3c.github.io/webcrypto/
 
 Left out: `wrapKey` and `unwrapKey`, so keys of AES-KW can only be made, read and written, all of RSA but reading and writing
-its keys, P-521, tags of AES-GCM below 128 bits and nonces of it that do not have 96. A key cannot be cloned, so none can be in a database or a message.
+its keys, P-521, tags of AES-GCM below 128 bits and nonces of it that do not have 96. Of https://wicg.github.io/webcrypto-modern-algos/
+only AES-OCB and ChaCha20-Poly1305 are here. A key cannot be cloned, so none can be in a database or a message.
 */
 
 @(private)
 Algorithm :: enum i32 {
 	None,
 	Sha1, Sha256, Sha384, Sha512,
-	Aes_Cbc, Aes_Ctr, Aes_Gcm, Aes_Kw,
+	Aes_Cbc, Aes_Ctr, Aes_Gcm, Aes_Kw, Aes_Ocb, Chacha20_Poly1305,
 	Hmac, Pbkdf2, Hkdf, Ecdsa, Ecdh, Ed25519, X25519, Ed448, X448,
 	Rsa_Oaep, Rsa_Pss, Rsa_Pkcs1,
 }
@@ -31,6 +32,7 @@ Algorithm :: enum i32 {
 ALGORITHM_NAMES := [Algorithm]string {
 	.None = "", .Sha1 = "SHA-1", .Sha256 = "SHA-256", .Sha384 = "SHA-384", .Sha512 = "SHA-512",
 	.Aes_Cbc = "AES-CBC", .Aes_Ctr = "AES-CTR", .Aes_Gcm = "AES-GCM", .Aes_Kw = "AES-KW",
+	.Aes_Ocb = "AES-OCB", .Chacha20_Poly1305 = "ChaCha20-Poly1305",
 	.Hmac = "HMAC", .Pbkdf2 = "PBKDF2", .Hkdf = "HKDF", .Ecdsa = "ECDSA", .Ecdh = "ECDH", .Ed25519 = "Ed25519", .X25519 = "X25519",
 	.Ed448 = "Ed448", .X448 = "X448",
 	.Rsa_Oaep = "RSA-OAEP", .Rsa_Pss = "RSA-PSS", .Rsa_Pkcs1 = "RSASSA-PKCS1-v1_5",
@@ -44,7 +46,7 @@ Crypto_Op :: enum u8 {Digest, Generate, Import, Encrypt, Sign, Derive, Length}
 ALGORITHM_OPS := [Algorithm]bit_set[Crypto_Op] {
 	.None = {}, .Sha1 = {.Digest}, .Sha256 = {.Digest}, .Sha384 = {.Digest}, .Sha512 = {.Digest},
 	.Aes_Cbc = {.Generate, .Import, .Encrypt, .Length}, .Aes_Ctr = {.Generate, .Import, .Encrypt, .Length}, .Aes_Gcm = {.Generate, .Import, .Encrypt, .Length},
-	.Aes_Kw = {.Generate, .Import, .Length},
+	.Aes_Kw = {.Generate, .Import, .Length}, .Aes_Ocb = {.Generate, .Import, .Encrypt, .Length}, .Chacha20_Poly1305 = {.Generate, .Import, .Encrypt, .Length},
 	.Hmac = {.Generate, .Import, .Sign, .Length}, .Pbkdf2 = {.Import, .Derive, .Length}, .Hkdf = {.Import, .Derive, .Length},
 	.Ecdsa = {.Generate, .Import, .Sign}, .Ecdh = {.Generate, .Import, .Derive},
 	.Ed25519 = {.Generate, .Import, .Sign}, .X25519 = {.Generate, .Import, .Derive},
@@ -148,7 +150,7 @@ params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Cryp
 	}
 	switch p.algorithm {
 	case .None, .Sha1, .Sha256, .Sha384, .Sha512, .Ed25519:
-	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw:
+	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw, .Aes_Ocb:
 		if op == .Generate || op == .Length {
 			p.length = number_take(vm, v, "length", 0xFFFF) or_return
 		} else if op == .Encrypt {
@@ -156,10 +158,16 @@ params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Cryp
 			#partial switch p.algorithm {
 			case .Aes_Ctr:
 				p.length = number_take(vm, v, "length", 0xFF) or_return
-			case .Aes_Gcm:
+			case .Aes_Gcm, .Aes_Ocb:
 				p.extra = bytes_take(vm, v, "additionalData", false) or_return
 				p.length = number_take(vm, v, "tagLength", 0xFF, 128) or_return
 			}
+		}
+	case .Chacha20_Poly1305:
+		if op == .Encrypt {
+			p.first = bytes_take(vm, v, "iv") or_return
+			p.extra = bytes_take(vm, v, "additionalData", false) or_return
+			p.length = number_take(vm, v, "tagLength", 0xFF, 128) or_return
 		}
 	case .Hmac:
 		if op != .Sign {
@@ -368,7 +376,11 @@ cipher_run :: proc "contextless" (vm: ^VM, args: []Value, use: Key_Use) -> (resu
 	k: cipher.Key
 	defer secret.wipe(&k)
 	raw := bytes_of(slot(key, K_BYTES)^)
-	cipher.key_set(&k, .Aes_128_Gcm if len(raw) == 16 else .Aes_192_Gcm if len(raw) == 24 else .Aes_256_Gcm, raw)
+	kind := cipher.Kind.Aes_128_Gcm if len(raw) == 16 else .Aes_192_Gcm if len(raw) == 24 else .Aes_256_Gcm
+	if p.algorithm == .Chacha20_Poly1305 {
+		kind = .Chacha20_Poly1305
+	}
+	cipher.key_set(&k, kind, raw)
 
 	// No script runs from here on, so the bytes stay as they are.
 	data, first, room := bytes_of(args[2]), bytes_of(p.first), []u8{}
@@ -424,14 +436,41 @@ cipher_run :: proc "contextless" (vm: ^VM, args: []Value, use: Key_Use) -> (resu
 		copy(counter[:], first)
 		cipher.ctr_xor(&k, counter, uint(p.length), room)
 		return result, true
-	case .Aes_Gcm: // https://w3c.github.io/webcrypto/#aes-gcm-operations
+	case .Aes_Ocb: // https://wicg.github.io/webcrypto-modern-algos/#aes-ocb-operations
+		if p.length != 64 && p.length != 96 && p.length != 128 {
+			return js.UNDEFINED, throw_dom(d, .Operation, "The tag cannot have this length")
+		}
+		if len(first) == 0 || len(first) > cipher.OCB_NONCE_BYTES_MOST {
+			return js.UNDEFINED, throw_dom(d, .Operation, "The iv does not have 1 to 15 bytes")
+		}
+		extra, tag_bytes := bytes_of(p.extra), p.length / 8
+		if use == .Encrypt {
+			result, room = room_new(d, len(data) + tag_bytes) or_return
+			copy(room, data)
+			tag := cipher.ocb_seal(&k, first, tag_bytes, extra, room[:len(data)])
+			copy(room[len(data):], tag[:tag_bytes])
+			return result, true
+		}
+		if len(data) < tag_bytes {
+			return js.UNDEFINED, decrypt_refuse(d)
+		}
+		count := len(data) - tag_bytes
+		result, room = room_new(d, count) or_return
+		copy(room, data)
+		return result, cipher.ocb_open(&k, first, extra, room, data[count:]) || decrypt_refuse(d)
+	case .Aes_Gcm, .Chacha20_Poly1305: // https://w3c.github.io/webcrypto/#aes-gcm-operations, https://wicg.github.io/webcrypto-modern-algos/#chacha20-poly1305-operations
+		is_gcm := p.algorithm == .Aes_Gcm
 		switch p.length {
 		case 128:
-		case 32, 64, 96, 104, 112, 120: return js.UNDEFINED, throw_dom(d, .Not_Supported, "Only tags of 128 bits are known here")
+		case 32, 64, 96, 104, 112, 120:
+			if is_gcm {
+				return js.UNDEFINED, throw_dom(d, .Not_Supported, "Only tags of 128 bits are known here")
+			}
+			fallthrough
 		case: return js.UNDEFINED, throw_dom(d, .Operation, "The tag cannot have this length")
 		}
 		if len(first) != 12 {
-			return js.UNDEFINED, throw_dom(d, .Not_Supported, "Only an iv of 12 bytes is known here")
+			return js.UNDEFINED, throw_dom(d, .Not_Supported if is_gcm else .Operation, "Only an iv of 12 bytes is known here")
 		}
 		nonce: [12]u8
 		copy(nonce[:], first)
@@ -606,8 +645,10 @@ subtle_derive_key :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 		key_check(d, key, p.algorithm, .Derive_Key) or_return
 		length := into.length
 		#partial switch into.algorithm {
-		case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw:
+		case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw, .Aes_Ocb:
 			aes_length_check(d, length) or_return
+		case .Chacha20_Poly1305:
+			length = CHACHA_BITS
 		case .Hmac:
 			if length < 0 {
 				length = block_bits(into.hash)

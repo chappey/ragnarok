@@ -64,6 +64,9 @@ X448_BYTES :: 56
 NUMBER_BYTES_MOST :: max(curve.ECDH_SECRET_BYTES_MOST, ED448_BYTES)
 #assert(curve.ECDH_PUBLIC_BYTES_MOST >= ED448_BYTES) // so that it is enough for any public one
 
+@(private)
+CHACHA_BITS :: 256
+
 @(private="file")
 HMAC_BYTES_MOST :: 1024 // our choice: no hash uses a longer key as it is
 
@@ -137,7 +140,7 @@ use_named :: proc "contextless" (vm: ^VM, v: Value) -> (use: Key_Use, is_known: 
 @(private="file")
 uses_most :: proc "contextless" (algorithm: Algorithm, type: Key_Type) -> Key_Uses {
 	#partial switch algorithm {
-	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm: return {.Encrypt, .Decrypt, .Wrap, .Unwrap}
+	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Ocb, .Chacha20_Poly1305: return {.Encrypt, .Decrypt, .Wrap, .Unwrap}
 	case .Aes_Kw:        return {.Wrap, .Unwrap}
 	case .Hmac:          return {.Sign, .Verify}
 	case .Pbkdf2, .Hkdf: return {.Derive_Key, .Derive_Bits}
@@ -219,7 +222,7 @@ crypto_key_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		text_put(vm, about, "name", ALGORITHM_NAMES[key_algorithm(key)]) or_return
 		bits := js.int_value(i32(8 * len(bytes_of(slot(key, K_BYTES)^))))
 		#partial switch key_algorithm(key) {
-		case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw:
+		case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw, .Aes_Ocb:
 			value_put(vm, about, "length", bits) or_return
 		case .Hmac:
 			inner := js.plain_new(vm)
@@ -298,7 +301,9 @@ subtle_generate :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 		}
 		uses_check(d, uses, uses_most(p.algorithm, .Secret), false) or_return
 		bits := p.length
-		if p.algorithm != .Hmac {
+		if p.algorithm == .Chacha20_Poly1305 {
+			bits = CHACHA_BITS
+		} else if p.algorithm != .Hmac {
 			aes_length_check(d, bits) or_return
 		} else if bits < 0 {
 			bits = block_bits(p.hash)
@@ -316,7 +321,7 @@ subtle_generate :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 // -- Reading --
 
 @(private="file")
-Key_Format :: enum u8 {Raw, Pkcs8, Spki, Jwk}
+Key_Format :: enum u8 {Raw, Raw_Secret, Raw_Public, Pkcs8, Spki, Jwk}
 
 @(private="file")
 format_take :: proc "contextless" (vm: ^VM, v: Value) -> (format: Key_Format, ok: bool) {
@@ -324,11 +329,29 @@ format_take :: proc "contextless" (vm: ^VM, v: Value) -> (format: Key_Format, ok
 	js.keep(vm, js.string_value(s))
 	switch js.string_utf8(vm, s) or_return {
 	case "raw":   return .Raw, true
+	case "raw-secret": return .Raw_Secret, true
+	case "raw-public": return .Raw_Public, true
 	case "pkcs8": return .Pkcs8, true
 	case "spki":  return .Spki, true
 	case "jwk":   return .Jwk, true
 	}
 	return .Raw, js.throw_type(vm, "No key is written in such a format")
+}
+
+// `raw` for the newer names of it, if keys of the algorithm have them. The newest algorithms have no `raw` itself.
+// https://wicg.github.io/webcrypto-modern-algos/#SubtleCrypto-method-importKey
+@(private="file")
+format_check :: proc "contextless" (d: ^Dom, format: Key_Format, algorithm: Algorithm) -> (plain: Key_Format, ok: bool) {
+	is_public, is_rsa := algorithm_is_curve(algorithm) || algorithm_is_okp(algorithm), algorithm_is_rsa(algorithm)
+	plain, ok = format, true
+	#partial switch format {
+	case .Raw:        ok = !is_rsa && algorithm != .Aes_Ocb && algorithm != .Chacha20_Poly1305
+	case .Raw_Secret: plain, ok = .Raw, !is_rsa && !is_public
+	case .Raw_Public: plain, ok = .Raw, is_public
+	case .Pkcs8, .Spki: ok = is_rsa || is_public
+	case .Jwk:        ok = algorithm != .Pbkdf2 && algorithm != .Hkdf
+	}
+	return plain, ok || throw_dom(d, .Not_Supported, "A key of this algorithm has no such format")
 }
 
 @(private="file")
@@ -353,10 +376,8 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		p := params_take(d, args[2], .Import) or_return
 		is_curve, is_okp, is_rsa := algorithm_is_curve(p.algorithm), algorithm_is_okp(p.algorithm), algorithm_is_rsa(p.algorithm)
 		is_pair := is_curve || is_okp || is_rsa
+		format = format_check(d, format, p.algorithm) or_return
 		if format == .Jwk {
-			if p.algorithm == .Pbkdf2 || p.algorithm == .Hkdf {
-				return js.UNDEFINED, throw_dom(d, .Not_Supported, "A key of this algorithm has no such format")
-			}
 			if is_curve {
 				return key_import_curve_jwk(d, p, args[1], exports, uses)
 			}
@@ -369,15 +390,12 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 			return key_import_jwk(d, p, args[1], exports, uses)
 		}
 		bytes := bytes_of(args[1])
-		if is_rsa && format == .Raw || !is_pair && format != .Raw {
-			return js.UNDEFINED, throw_dom(d, .Not_Supported, "A key of this algorithm has no such format")
-		}
 		if !is_pair {
 			return key_import_raw(d, p, bytes, exports, uses)
 		}
 		about_wanted := about_of(p.algorithm, p.curve)
 		switch format {
-		case .Raw, .Jwk:
+		case .Raw, .Raw_Secret, .Raw_Public, .Jwk:
 			return key_import_point(d, p, bytes, exports, uses)
 		case .Spki: // [spec:rfc-5480#2]
 			outer := certificate.Der{data = bytes}
@@ -439,8 +457,12 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 key_import_raw :: proc "contextless" (d: ^Dom, p: Crypto_Params, bytes: []u8, exports: bool, uses: Key_Uses) -> (key: Value, ok: bool) {
 	uses_check(d, uses, uses_most(p.algorithm, .Secret), false) or_return
 	#partial switch p.algorithm {
-	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw:
+	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw, .Aes_Ocb:
 		if len(bytes) != 16 && len(bytes) != 24 && len(bytes) != 32 {
+			return js.UNDEFINED, key_refuse(d)
+		}
+	case .Chacha20_Poly1305:
+		if 8 * len(bytes) != CHACHA_BITS {
 			return js.UNDEFINED, key_refuse(d)
 		}
 	case .Hmac:
@@ -671,6 +693,8 @@ jwk_algorithm :: proc "contextless" (algorithm, digest: Algorithm, bytes: int) -
 	case .Aes_Ctr: return "A128CTR" if bytes == 16 else "A192CTR" if bytes == 24 else "A256CTR"
 	case .Aes_Gcm: return "A128GCM" if bytes == 16 else "A192GCM" if bytes == 24 else "A256GCM"
 	case .Aes_Kw:  return "A128KW" if bytes == 16 else "A192KW" if bytes == 24 else "A256KW"
+	case .Aes_Ocb: return "A128OCB" if bytes == 16 else "A192OCB" if bytes == 24 else "A256OCB"
+	case .Chacha20_Poly1305: return "C20P"
 	case .Hmac:
 		#partial switch digest {
 		case .Sha1:   return "HS1"
@@ -871,9 +895,7 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		algorithm, type := key_algorithm(key), key_type(key)
 		is_curve, is_okp, is_rsa := algorithm_is_curve(algorithm), algorithm_is_okp(algorithm), algorithm_is_rsa(algorithm)
 		is_pair := is_curve || is_okp || is_rsa
-		if algorithm == .Pbkdf2 || algorithm == .Hkdf || is_rsa && format == .Raw || !is_pair && (format == .Spki || format == .Pkcs8) {
-			return js.UNDEFINED, throw_dom(d, .Not_Supported, "A key of this algorithm has no such format")
-		}
+		format = format_check(d, format, algorithm) or_return
 		if slot(key, K_EXPORTS)^ != js.TRUE {
 			return js.UNDEFINED, throw_dom(d, .Invalid_Access, "The key may not be exported")
 		}
@@ -886,7 +908,7 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		end := w.at
 		about := about_of(algorithm, key_curve(key))
 		switch format {
-		case .Raw:
+		case .Raw, .Raw_Secret, .Raw_Public:
 			return buffer_from(d, bytes)
 		case .Spki:
 			der_put(&w, string(bytes))
