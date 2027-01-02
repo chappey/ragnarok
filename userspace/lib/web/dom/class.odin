@@ -664,6 +664,9 @@ SELECTION_ROWS := [?]js.Accessor_Row {
 CHILD_METHODS := [?]js.Method{{"after", node_after, 0}, {"before", node_before, 0}, {"remove", node_remove, 0}, {"replaceWith", node_replace_with, 0}}
 @(private)
 DATA_METHODS := [?]js.Method {
+	{"afterHTML", node_after_html, 1}, {"afterHTMLUnsafe", node_after_html_unsafe, 1}, {"beforeHTML", node_before_html, 1},
+	{"beforeHTMLUnsafe", node_before_html_unsafe, 1}, {"replaceWithHTML", node_replace_with_html, 1},
+	{"replaceWithHTMLUnsafe", node_replace_with_html_unsafe, 1},
 	{"after", node_after, 0}, {"appendData", data_append, 1}, {"before", node_before, 0}, {"deleteData", data_delete, 2}, {"insertData", data_insert, 2},
 	{"remove", node_remove, 0}, {"replaceData", data_replace, 3}, {"replaceWith", node_replace_with, 0}, {"substringData", data_substring, 2},
 }
@@ -699,7 +702,11 @@ PARENT_ROWS := [?]js.Accessor_Row {
 }
 
 @(private)
-SHADOW_METHODS := [?]js.Method{{"elementFromPoint", document_from_point, 2}, {"getHTML", node_get_html, 0}, {"setHTMLUnsafe", node_set_html, 1}}
+SHADOW_METHODS := [?]js.Method {
+	{"elementFromPoint", document_from_point, 2}, {"getHTML", node_get_html, 0},
+	{"appendHTML", node_append_html, 1}, {"appendHTMLUnsafe", node_append_html_unsafe, 1}, {"prependHTML", node_prepend_html, 1},
+	{"prependHTMLUnsafe", node_prepend_html_unsafe, 1}, {"setHTML", node_set_html, 1}, {"setHTMLUnsafe", node_set_html_unsafe, 1},
+}
 @(private)
 SHADOW_ROWS := [?]js.Accessor_Row {
 	{"activeElement", shadow_get, nil, i32(Shadow_Get.Active)}, {"adoptedStyleSheets", shadow_get_adopted, shadow_set_adopted, 0},
@@ -775,8 +782,13 @@ DOCUMENT_ROWS := [?]js.Accessor_Row {
 
 @(private)
 ELEMENT_METHODS := [?]js.Method {
+	{"appendHTML", node_append_html, 1}, {"appendHTMLUnsafe", node_append_html_unsafe, 1}, {"prependHTML", node_prepend_html, 1},
+	{"prependHTMLUnsafe", node_prepend_html_unsafe, 1}, {"setHTML", node_set_html, 1}, {"setHTMLUnsafe", node_set_html_unsafe, 1},
+	{"afterHTML", node_after_html, 1}, {"afterHTMLUnsafe", node_after_html_unsafe, 1}, {"beforeHTML", node_before_html, 1},
+	{"beforeHTMLUnsafe", node_before_html_unsafe, 1}, {"replaceWithHTML", node_replace_with_html, 1},
+	{"replaceWithHTMLUnsafe", node_replace_with_html_unsafe, 1},
 	{"animate", element_animate, 1}, {"getAnimations", node_get_animations, 0},
-	{"after", node_after, 0}, {"append", node_append, 0}, {"attachShadow", element_attach_shadow, 1}, {"getHTML", node_get_html, 0}, {"setHTMLUnsafe", node_set_html, 1}, {"before", node_before, 0}, {"closest", element_closest, 1},
+	{"after", node_after, 0}, {"append", node_append, 0}, {"attachShadow", element_attach_shadow, 1}, {"getHTML", node_get_html, 0}, {"before", node_before, 0}, {"closest", element_closest, 1},
 	{"getAttribute", element_get_attribute, 1}, {"getAttributeNS", element_get_attribute_ns, 2}, {"getAttributeNames", element_get_attribute_names, 0},
 	{"getAttributeNode", element_get_attribute_node, 1}, {"getAttributeNodeNS", element_get_attribute_node_ns, 2}, {"getElementsByClassName", node_get_by_class, 1}, {"getElementsByTagName", node_get_by_tag, 1},
 	{"getElementsByTagNameNS", node_get_by_tag_ns, 2}, {"hasAttribute", element_has_attribute, 1}, {"hasAttributeNS", element_has_attribute_ns, 2},

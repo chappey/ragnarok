@@ -326,17 +326,6 @@ shadow_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	return js.UNDEFINED, fragment_put(d, fragment, root, 0, true)
 }
 
-// `setHTMLUnsafe` of an element or a shadow tree: the text can have shadow trees in it.
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-sethtmlunsafe
-@(private)
-node_set_html :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	need(vm, args, 1) or_return
-	d, id := this_node(vm, this) or_return
-	host := html.host_of(doc(d), id)
-	fragment := markup_read(d, host if host != 0 else id, arg_string(vm, args, 0) or_return, shadows = true) or_return
-	return js.UNDEFINED, fragment_put(d, fragment, id if host != 0 else html.inside(doc(d), id), 0, true)
-}
-
 // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-gethtml
 @(private)
 node_get_html :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
