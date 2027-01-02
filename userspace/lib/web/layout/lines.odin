@@ -660,7 +660,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	line := Line{reach = REACH_NONE, pens = &l.pens}
 	line.rest = PLACE_END
 	line.next.item = b.item
-	line.balances = own.word[.Text_Wrap_Style] == .Balance && may_repeat(l)
+	line.balances = own.word[.Text_Wrap_Style] == .Balance && may_balance(l)
 	if line.balances && l.clamp.counts {
 		line.balances, l.clamp.uneven = false, true
 	}
@@ -678,6 +678,13 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	}
 	b.h = line.y
 	b.frag_count = u32(l.frag_count) - b.frag_first
+}
+
+// Like may_repeat, but half of what that allows is left for what has to be right, as the height of a clamped box: lines that are not
+// balanced are only less pretty.
+@(private = "file")
+may_balance :: proc "contextless" (l: ^Layout) -> bool {
+	return l.laid < l.laid_most / 2
 }
 
 /*
@@ -698,7 +705,7 @@ lines_even :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, line: ^Line, x
 	}
 	low, high := f32(0), around
 	for is_last := false; !is_last && !l.cut; {
-		is_last = high - low <= NEAR || !may_repeat(l)
+		is_last = high - low <= NEAR || !may_balance(l)
 		line^, f^, l.clamp = line_was, flow, clamp_was
 		l.frag_count, l.float_count = frags, floats
 		b.baseline, b.last_line, b.stopped = box_was.baseline, box_was.last_line, false
