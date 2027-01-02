@@ -4,6 +4,7 @@ package dom
 import "base:intrinsics"
 import "lib:crypto/certificate"
 import "lib:crypto/curve"
+import "lib:crypto/hybrid"
 import "lib:crypto/kem"
 import "lib:crypto/secret"
 import "lib:web/js"
@@ -64,7 +65,7 @@ X448_BYTES :: 56
 @(private)
 NUMBER_BYTES_MOST :: max(curve.ECDH_SECRET_BYTES_MOST, ED448_BYTES, KEM_SEED_BYTES)
 @(private)
-PUBLIC_BYTES_MOST :: max(curve.ECDH_PUBLIC_BYTES_MOST, ED448_BYTES, kem.PUBLIC_KEY_BYTES_MOST)
+PUBLIC_BYTES_MOST :: max(curve.ECDH_PUBLIC_BYTES_MOST, ED448_BYTES, hybrid.PUBLIC_KEY_BYTES_MOST)
 
 @(private)
 CHACHA_BITS :: 256
@@ -150,7 +151,7 @@ uses_most :: proc "contextless" (algorithm: Algorithm, type: Key_Type) -> Key_Us
 	case .Ecdh, .X25519, .X448: return {.Derive_Key, .Derive_Bits} if type == .Private else {}
 	case .Rsa_Oaep:      return {.Decrypt, .Unwrap} if type == .Private else {.Encrypt, .Wrap}
 	case .Rsa_Pss, .Rsa_Pkcs1: return {.Sign} if type == .Private else {.Verify}
-	case .Ml_Kem_512, .Ml_Kem_768, .Ml_Kem_1024:
+	case .Ml_Kem_512, .Ml_Kem_768, .Ml_Kem_1024, .Mlkem768_P256, .Mlkem768_X25519, .Mlkem1024_P384:
 		return {.Decapsulate_Key, .Decapsulate_Bits} if type == .Private else {.Encapsulate_Key, .Encapsulate_Bits}
 	}
 	return {}
@@ -293,7 +294,7 @@ subtle_generate :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 			if algorithm_is_okp(p.algorithm) {
 				raw = number[:okp_bytes(p.algorithm)]
 			} else if algorithm_is_kem(p.algorithm) {
-				raw = number[:KEM_SEED_BYTES]
+				raw = number[:kem_seed_bytes(p.algorithm)]
 			}
 			shown: []u8
 			for is_number := false; !is_number; {
@@ -360,7 +361,7 @@ format_check :: proc "contextless" (d: ^Dom, format: Key_Format, algorithm: Algo
 	case .Raw_Secret: plain, ok = .Raw, !is_rsa && !is_public
 	case .Raw_Public: plain, ok = .Raw, is_public
 	case .Raw_Seed:   ok = is_kem
-	case .Pkcs8, .Spki: ok = is_rsa || is_public
+	case .Pkcs8, .Spki: ok = is_rsa || is_public && !algorithm_is_hybrid(algorithm)
 	case .Jwk:        ok = algorithm != .Pbkdf2 && algorithm != .Hkdf
 	}
 	return plain, ok || throw_dom(d, .Not_Supported, "A key of this algorithm has no such format")
@@ -503,8 +504,8 @@ key_import_raw :: proc "contextless" (d: ^Dom, p: Crypto_Params, bytes: []u8, ex
 key_import_point :: proc "contextless" (d: ^Dom, p: Crypto_Params, point: []u8, exports: bool, uses: Key_Uses) -> (key: Value, ok: bool) {
 	uses_check(d, uses, uses_most(p.algorithm, .Public), false) or_return
 	is_point: bool
-	if size, is_kem := kem_size(p.algorithm); is_kem {
-		is_point = len(point) == kem.public_key_bytes(size) // what is in it is looked at when it is used
+	if algorithm_is_kem(p.algorithm) {
+		is_point = len(point) == kem_public_bytes(p.algorithm) // what is in it is looked at when it is used
 	} else if algorithm_is_okp(p.algorithm) {
 		is_point = len(point) == okp_bytes(p.algorithm)
 	} else {
@@ -532,10 +533,14 @@ key_import_number :: proc "contextless" (d: ^Dom, p: Crypto_Params, number, poin
 // The public key of a secret one, in `room`. False if the algorithm has no such secret key.
 @(private="file")
 public_make :: proc "contextless" (p: Crypto_Params, number, room: []u8) -> (public: []u8, ok: bool) {
+	if algorithm_is_kem(p.algorithm) && len(number) != kem_seed_bytes(p.algorithm) {
+		return
+	}
+	if kind, is_hybrid := kem_hybrid(p.algorithm); is_hybrid {
+		public = room[:hybrid.public_key_bytes(kind)]
+		return public, hybrid.public_make(kind, (^[hybrid.SEED_BYTES]u8)(raw_data(number))^, public)
+	}
 	if size, is_kem := kem_size(p.algorithm); is_kem {
-		if len(number) != KEM_SEED_BYTES {
-			return
-		}
 		private: [kem.PRIVATE_KEY_BYTES_MOST]u8
 		defer secret.wipe(&private)
 		public = room[:kem.public_key_bytes(size)]

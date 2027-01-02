@@ -16,7 +16,7 @@ https://w3c.github.io/webcrypto/
 
 Left out: `wrapKey` and `unwrapKey`, so keys of AES-KW can only be made, read and written, all of RSA but reading and writing
 its keys, P-521, tags of AES-GCM below 128 bits and nonces of it that do not have 96. Of https://wicg.github.io/webcrypto-modern-algos/
-only AES-OCB, ChaCha20-Poly1305 and ML-KEM are here. A key cannot be cloned, so none can be in a database or a message.
+only AES-OCB, ChaCha20-Poly1305 and ML-KEM, alone or with a curve, are here. A key cannot be cloned, so none can be in a database or a message.
 */
 
 @(private)
@@ -26,7 +26,7 @@ Algorithm :: enum i32 {
 	Aes_Cbc, Aes_Ctr, Aes_Gcm, Aes_Kw, Aes_Ocb, Chacha20_Poly1305,
 	Hmac, Pbkdf2, Hkdf, Ecdsa, Ecdh, Ed25519, X25519, Ed448, X448,
 	Rsa_Oaep, Rsa_Pss, Rsa_Pkcs1,
-	Ml_Kem_512, Ml_Kem_768, Ml_Kem_1024,
+	Ml_Kem_512, Ml_Kem_768, Ml_Kem_1024, Mlkem768_P256, Mlkem768_X25519, Mlkem1024_P384,
 }
 
 @(private, rodata)
@@ -38,6 +38,7 @@ ALGORITHM_NAMES := [Algorithm]string {
 	.Ed448 = "Ed448", .X448 = "X448",
 	.Rsa_Oaep = "RSA-OAEP", .Rsa_Pss = "RSA-PSS", .Rsa_Pkcs1 = "RSASSA-PKCS1-v1_5",
 	.Ml_Kem_512 = "ML-KEM-512", .Ml_Kem_768 = "ML-KEM-768", .Ml_Kem_1024 = "ML-KEM-1024",
+	.Mlkem768_P256 = "MLKEM768-P256", .Mlkem768_X25519 = "MLKEM768-X25519", .Mlkem1024_P384 = "MLKEM1024-P384",
 }
 
 // What an algorithm is asked for. Decrypting is Encrypt here, verifying Sign, and decapsulating Encapsulate, as they take the same.
@@ -55,6 +56,7 @@ ALGORITHM_OPS := [Algorithm]bit_set[Crypto_Op] {
 	.Ed448 = {.Generate, .Import, .Sign}, .X448 = {.Generate, .Import, .Derive},
 	.Rsa_Oaep = {.Import}, .Rsa_Pss = {.Import}, .Rsa_Pkcs1 = {.Import},
 	.Ml_Kem_512 = {.Generate, .Import, .Encapsulate}, .Ml_Kem_768 = {.Generate, .Import, .Encapsulate}, .Ml_Kem_1024 = {.Generate, .Import, .Encapsulate},
+	.Mlkem768_P256 = {.Generate, .Import, .Encapsulate}, .Mlkem768_X25519 = {.Generate, .Import, .Encapsulate}, .Mlkem1024_P384 = {.Generate, .Import, .Encapsulate},
 }
 
 // What a script has said about it. The values are kept until the native returns.
@@ -152,7 +154,8 @@ params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Cryp
 		return p, unknown_algorithm(d)
 	}
 	switch p.algorithm {
-	case .None, .Sha1, .Sha256, .Sha384, .Sha512, .Ed25519, .Ml_Kem_512, .Ml_Kem_768, .Ml_Kem_1024:
+	case .None, .Sha1, .Sha256, .Sha384, .Sha512, .Ed25519, .Ml_Kem_512, .Ml_Kem_768, .Ml_Kem_1024,
+	     .Mlkem768_P256, .Mlkem768_X25519, .Mlkem1024_P384:
 	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm, .Aes_Kw, .Aes_Ocb:
 		if op == .Generate || op == .Length {
 			p.length = number_take(vm, v, "length", 0xFFFF) or_return

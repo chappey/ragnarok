@@ -2,12 +2,14 @@
 package dom
 
 import "lib:crypto/certificate"
+import "lib:crypto/hybrid"
 import "lib:crypto/kem"
 import "lib:crypto/secret"
 import "lib:web/js"
 
 /*
 ML-KEM for `crypto.subtle`: one side makes a secret that only the holder of a private key can find out too.
+With a curve beside it, it is a hybrid, whose keys have no DER.
 https://wicg.github.io/webcrypto-modern-algos/#ml-kem
 */
 
@@ -28,7 +30,37 @@ kem_size :: proc "contextless" (algorithm: Algorithm) -> (size: kem.Size, is_kem
 @(private)
 algorithm_is_kem :: proc "contextless" (algorithm: Algorithm) -> bool {
 	_, is_kem := kem_size(algorithm)
-	return is_kem
+	return is_kem || algorithm_is_hybrid(algorithm)
+}
+
+@(private)
+kem_hybrid :: proc "contextless" (algorithm: Algorithm) -> (kind: hybrid.Kind, is_hybrid: bool) {
+	#partial switch algorithm {
+	case .Mlkem768_P256:   return .Kem_768_P256, true
+	case .Mlkem768_X25519: return .Kem_768_X25519, true
+	case .Mlkem1024_P384:  return .Kem_1024_P384, true
+	}
+	return
+}
+
+@(private)
+algorithm_is_hybrid :: proc "contextless" (algorithm: Algorithm) -> bool {
+	_, is_hybrid := kem_hybrid(algorithm)
+	return is_hybrid
+}
+
+@(private)
+kem_seed_bytes :: proc "contextless" (algorithm: Algorithm) -> int {
+	return hybrid.SEED_BYTES if algorithm_is_hybrid(algorithm) else KEM_SEED_BYTES
+}
+
+@(private)
+kem_public_bytes :: proc "contextless" (algorithm: Algorithm) -> int {
+	if kind, is_hybrid := kem_hybrid(algorithm); is_hybrid {
+		return hybrid.public_key_bytes(kind)
+	}
+	size, _ := kem_size(algorithm)
+	return kem.public_key_bytes(size)
 }
 
 // Both keys of a seed, which has to have KEM_SEED_BYTES
@@ -77,7 +109,7 @@ key_import_kem_der :: proc "contextless" (d: ^Dom, p: Crypto_Params, text: certi
 @(private)
 key_import_kem_jwk :: proc "contextless" (d: ^Dom, p: Crypto_Params, o: Value, exports: bool, uses: Key_Uses) -> (key: Value, ok: bool) {
 	number: [KEM_SEED_BYTES]u8
-	room: [kem.PUBLIC_KEY_BYTES_MOST]u8
+	room: [PUBLIC_BYTES_MOST]u8
 	defer secret.wipe(&number)
 	seed, is_private := jwk_bytes(d, o, "priv", number[:]) or_return
 	uses_check(d, uses, uses_most(p.algorithm, .Private if is_private else .Public), is_private) or_return
@@ -169,6 +201,16 @@ subtle_decapsulate_key :: proc "contextless" (vm: ^VM, this: Value, args: []Valu
 // `key` is a public one, as no other has the use that was asked for
 @(private="file")
 encapsulate :: proc "contextless" (d: ^Dom, key: ^js.Host) -> (shared: [32]u8, ciphertext: Value, ok: bool) {
+	if kind, is_hybrid := kem_hybrid(key_algorithm(key)); is_hybrid {
+		js.burn(&d.vm, 3 * CURVE_COST) or_return
+		random: [hybrid.RANDOM_BYTES]u8
+		defer secret.wipe(&random)
+		js.random_fill(&d.vm, random[:]) or_return
+		sent: []u8
+		ciphertext, sent = room_new(d, hybrid.ciphertext_bytes(kind)) or_return
+		shared, ok = hybrid.encapsulate(kind, bytes_of(slot(key, K_BYTES)^), random, sent)
+		return shared, ciphertext, ok || throw_dom(d, .Operation, "This is no public key of the algorithm")
+	}
 	size, _ := kem_size(key_algorithm(key))
 	js.burn(&d.vm, CURVE_COST) or_return
 	m: [32]u8
@@ -183,6 +225,13 @@ encapsulate :: proc "contextless" (d: ^Dom, key: ^js.Host) -> (shared: [32]u8, c
 // And here a private one
 @(private="file")
 decapsulate :: proc "contextless" (d: ^Dom, key: ^js.Host, ciphertext: []u8) -> (shared: [32]u8, ok: bool) {
+	if kind, is_hybrid := kem_hybrid(key_algorithm(key)); is_hybrid {
+		js.burn(&d.vm, 4 * CURVE_COST) or_return
+		seed := (^[hybrid.SEED_BYTES]u8)(raw_data(bytes_of(slot(key, K_BYTES)^)))^
+		defer secret.wipe(&seed)
+		shared, ok = hybrid.decapsulate(kind, seed, ciphertext)
+		return shared, ok || throw_dom(d, .Operation, "The ciphertext has a wrong length, or no point of the curve")
+	}
 	size, _ := kem_size(key_algorithm(key))
 	js.burn(&d.vm, 2 * CURVE_COST) or_return
 	public: [kem.PUBLIC_KEY_BYTES_MOST]u8
