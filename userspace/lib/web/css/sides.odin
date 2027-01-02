@@ -54,6 +54,22 @@ line_sides :: proc "contextless" (s: ^Style) -> [Side]Side {
 	return sides
 }
 
+// Adds a style that is as another one, but for its flow, which is that of `from`. If that is the same flow, or there is no room, it is the same style.
+flow_given :: proc "contextless" (c: ^Sheets, style, from: u32) -> (given: u32, ok: bool) {
+	mode, direction := c.styles[from].word[.Writing_Mode], c.styles[from].word[.Direction]
+	if s := &c.styles[style]; s.word[.Writing_Mode] == mode && s.word[.Direction] == direction {
+		return style, true
+	}
+	if c.style_count == len(c.styles) {
+		return style, false
+	}
+	given = u32(c.style_count)
+	c.style_count += 1
+	c.styles[given] = c.styles[style]
+	c.styles[given].word[.Writing_Mode], c.styles[given].word[.Direction] = mode, direction
+	return given, true
+}
+
 // Adds a style where all that was said for the flow of a box whose lines run down is said for the sides of the page that it means there.
 // If there is no room, it is the same style.
 flow_named :: proc "contextless" (c: ^Sheets, style: u32) -> (named: u32, ok: bool) {

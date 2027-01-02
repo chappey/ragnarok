@@ -1,6 +1,7 @@
 package browse
 
 import "lib:ipc"
+import "lib:math"
 import "lib:web/html"
 import "lib:web/page"
 
@@ -138,7 +139,7 @@ glide_put :: proc "contextless" () {
 	g := &g_glide
 	g_view_due = true
 	if g.box == {} {
-		g_scroll = page_clamp({int(g.at.x + 0.5), int(g.at.y + 0.5)})
+		g_scroll = page_clamp({int(math.round(g.at.x)), int(math.round(g.at.y))})
 		return
 	}
 	for &one in g_page.scrolls {

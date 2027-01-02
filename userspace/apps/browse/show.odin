@@ -372,8 +372,14 @@ reader_top :: proc "contextless" () -> (top: html.Id) {
 // -- Where it is --
 
 page_clamp :: proc "contextless" (to: [2]int) -> [2]int {
+	least := [2]int{int(g_page.l.page_from.x), int(g_page.l.page_from.y)}
 	most := [2]int{max(int(g_page.l.page_width) - g_view.w, 0), max(int(g_page.l.page_height) - g_view.h, 0)}
-	return {clamp(to.x, 0, most.x), clamp(to.y, 0, most.y)}
+	return {clamp(to.x, least.x, most.x), clamp(to.y, least.y, most.y)}
+}
+
+// How high all of it is that can be scrolled to
+page_high :: proc "contextless" () -> int {
+	return int(g_page.l.page_height) - int(g_page.l.page_from.y)
 }
 
 // Goes there at once. See glide.odin for the slower way.

@@ -17,19 +17,19 @@ plaintext, pre, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, sectio
 details, summary, fieldset, optgroup, frameset, frame { display: block }
 slot { display: contents }
 body { margin: 8px }
-p, dl, blockquote, figure, listing, plaintext, pre, xmp, dir, menu, ol, ul { margin-top: 1em; margin-bottom: 1em }
-blockquote, figure { margin-left: 40px; margin-right: 40px }
+p, dl, blockquote, figure, listing, plaintext, pre, xmp, dir, menu, ol, ul { margin-block: 1em }
+blockquote, figure { margin-inline: 40px }
 address, cite, dfn, em, i, var { font-style: italic }
 b, strong, th, h1, h2, h3, h4, h5, h6 { font-weight: bold }
-h1 { font-size: 2em; margin: 0.67em 0 }
-h2 { font-size: 1.5em; margin: 0.83em 0 }
-h3 { font-size: 1.17em; margin: 1em 0 }
-h4 { margin: 1.33em 0 }
-h5 { font-size: 0.83em; margin: 1.67em 0 }
-h6 { font-size: 0.67em; margin: 2.33em 0 }
+h1 { font-size: 2em; margin-block: 0.67em }
+h2 { font-size: 1.5em; margin-block: 0.83em }
+h3 { font-size: 1.17em; margin-block: 1em }
+h4 { margin-block: 1.33em }
+h5 { font-size: 0.83em; margin-block: 1.67em }
+h6 { font-size: 0.67em; margin-block: 2.33em }
 dir, menu, ol, ul { padding-inline-start: 40px }
 dir dir, dir menu, dir ul, menu dir, menu menu, menu ul, ol dir, ol menu, ol ul, ul dir, ul menu, ul ul, ol ol, ul ol,
-dl dl, dl ol, dl ul, ol dl, ul dl { margin-top: 0; margin-bottom: 0 }
+dl dl, dl ol, dl ul, ol dl, ul dl { margin-block: 0 }
 li { display: list-item }
 summary { display: block }
 details > summary { display: list-item; list-style: disclosure-closed inside }
@@ -63,7 +63,7 @@ abbr[title], acronym[title] { text-decoration: underline }
 :visited { color: #551a8b; text-decoration: underline }
 nobr, td[nowrap], th[nowrap] { white-space: nowrap }
 center { text-align: center }
-hr { color: gray; border: 1px inset; margin: 0.5em auto; overflow: hidden }
+hr { color: gray; border: 1px inset; margin-block: 0.5em; margin-inline: auto; overflow: hidden }
 table { display: table; box-sizing: border-box; border-spacing: 2px; text-indent: 0 }
 caption { display: table-caption; text-align: center }
 colgroup { display: table-column-group }
@@ -74,8 +74,8 @@ tbody { display: table-row-group; vertical-align: middle }
 tfoot { display: table-footer-group; vertical-align: middle }
 td, th { display: table-cell; padding: 1px; vertical-align: inherit }
 th { text-align: center }
-fieldset { margin: 0 2px; border: 2px groove #c0c0c0; padding: 0.35em 0.75em 0.625em }
-legend { padding: 0 2px }
+fieldset { margin-inline: 2px; border: 2px groove #c0c0c0; padding-block: 0.35em 0.625em; padding-inline: 0.75em }
+legend { padding-inline: 2px }
 img, video, canvas, svg, object, embed, iframe, math { display: inline-block }
 math { writing-mode: horizontal-tb !important }
 video { object-fit: contain }

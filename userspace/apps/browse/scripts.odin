@@ -10,6 +10,7 @@ import "lib:web/dom"
 import "lib:draw"
 import "lib:web/html"
 import "lib:ipc"
+import "lib:math"
 import "lib:web/js"
 import "lib:web/layout"
 import "lib:web/page"
@@ -221,7 +222,7 @@ scripts_start :: proc "contextless" () {
 		look = proc "contextless" (_: rawptr) -> bool {return places_now()},
 		scroll = proc "contextless" (_: rawptr, id: html.Id, to: [2]f32) {
 			if id == 0 {
-				scroll_to({int(clamp(to.x, 0, 1e8) + 0.5), int(clamp(to.y, 0, 1e8) + 0.5)})
+				scroll_to({int(math.round(clamp(to.x, -1e8, 1e8))), int(math.round(clamp(to.y, -1e8, 1e8)))})
 			} else if box, _ := layout.box_of(&g_page.l, id); box != 0 && page.scroll_box(g_page, box, to) {
 				view_due()
 			}

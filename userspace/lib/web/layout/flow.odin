@@ -171,7 +171,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	f := Flow{floats = l.float_count, width = w - across(b.pad), is_placed = true}
 	inside := max(known - upright(b.pad), 0) if is_known else f32(-1)
 	if b.node == l.d.html && b.node != 0 {
-		inside = l.height // https://www.w3.org/TR/CSS22/visudet.html#containing-block-details
+		inside = l.height if !b.aside else l.width // https://www.w3.org/TR/CSS22/visudet.html#containing-block-details
 	}
 	b.inside = inside if b.kind == .Block else -1
 	span := l.span

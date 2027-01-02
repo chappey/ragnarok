@@ -321,7 +321,8 @@ Layout :: struct {
 	width, height: f32, // of the window
 	// The result
 	out_count: int,
-	page_width, page_height: f32,
+	page_width, page_height: f32, // where it ends
+	page_from: [2]f32, // and where what can be scrolled to begins: before 0 if its flow begins at the right or the bottom of the window
 	ground:   u32, // the color of the page
 	ground_style: u32, // whose background that is, with its pictures, or 0
 	ground_at: Rect, // and the padding box that they begin at
@@ -531,7 +532,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.has_notes, l.has_bases = false, false
 	everything := Rect{-1e7, -1e7, 2e7, 2e7}
 	l.frames[0] = {rect = everything, cut = everything}
-	l.page_width, l.page_height = l.width, 0
+	l.page_width, l.page_height, l.page_from = l.width, 0, {}
 	top := top if top != 0 else l.d.html
 	if top == 0 || l.d.nodes[top].user == 0 {
 		l.ground, l.ground_style = 0xFF_FFFFFF, 0
@@ -545,6 +546,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.boxes[root].number = css.counters_enter(l.c, &l.counters, style(l, root), top, html.flat_parent(l.d, top))
 	children_build(l, root, top)
 	l.c.used = used
+	principal_make(l, root)
 	for box in 1 ..< u32(l.box_count) {
 		if above := l.boxes[box].parent; above > box { // the first box in a line is made before that is
 			l.boxes[above].axes = axes_find(l, above)
@@ -552,7 +554,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 		l.boxes[box].axes = axes_find(l, box)
 		if b := &l.boxes[box]; b.kind == .Block && b.axes.down && style(l, box).flowing != {} {
 			ok: bool
-			b.plain = b.style
+			b.plain = b.plain if b.plain != 0 else b.style
 			b.style, ok = css.flow_named(l.c, b.style)
 			l.cut ||= !ok
 		}
@@ -569,13 +571,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	anchors_note(l)
 	l.laid_most = REPEATS_MOST * (l.box_count + l.item_count + l.text_used / 4) // about as many words as that
 	lay_alone(l, root, l.width, height_around = l.height)
-	l.boxes[root].x = l.boxes[root].margin[.Left]
-	if s := style(l, root); is_auto(s.length[.Margin_Left]) && is_auto(s.length[.Margin_Right]) {
-		l.boxes[root].x = max((l.width - l.boxes[root].w) / 2, 0) // https://www.w3.org/TR/CSS22/visudet.html#blockwidth
-	} else if from_right(s) && !is_auto(s.length[.Margin_Right]) {
-		l.boxes[root].x = l.width - l.boxes[root].margin[.Right] - l.boxes[root].w
-	}
-	l.boxes[root].y = l.boxes[root].margin[.Top]
+	root_place(l, root)
 	for i := 0; i < l.waiting_count; i += 1 {
 		if !l.boxes[l.waiting[i]].placed { // else another one is anchored to it
 			waiting_lay(l, l.waiting[i])
@@ -602,6 +598,24 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	}
 	cuts_find(l)
 	page_show(l, root, owner)
+}
+
+// Puts the box of the page into the window, where its flow begins
+@(private = "file")
+root_place :: proc "contextless" (l: ^Layout, root: u32) {
+	b, s := &l.boxes[root], style(l, root)
+	begin := [2]f32{b.margin[.Left], b.margin[.Top]}
+	end := [2]f32{l.width - b.margin[.Right] - b.w, l.height - b.margin[.Bottom] - b.h}
+	at := [2]f32{end.x if b.axes.back.x else begin.x, end.y if b.axes.back.y else begin.y}
+	// https://www.w3.org/TR/CSS22/visudet.html#blockwidth
+	along, before, after := 0, s.length[.Margin_Left], s.length[.Margin_Right]
+	if b.axes.down {
+		along, before, after = 1, s.length[.Margin_Top], s.length[.Margin_Bottom]
+	}
+	if is_auto(after) {
+		at[along] = max(end[along] / 2, 0) if is_auto(before) else begin[along]
+	}
+	b.x, b.y = at.x, at.y
 }
 
 // The color of the page after a change to no more than colors

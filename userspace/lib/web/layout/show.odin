@@ -392,9 +392,17 @@ extent_note :: proc "contextless" (l: ^Layout, frame: u16, r: Rect) {
 		}
 		at = f.outer // always one that was there before
 	}
-	if r.x + r.w > 0 && r.y + r.h > 0 {
-		l.page_width = max(l.page_width, r.x + r.w)
-		l.page_height = max(l.page_height, r.y + r.h)
+	back := l.boxes[1].axes.back // that of the page
+	if (r.x < l.width if back.x else r.x + r.w > 0) && (r.y < l.height if back.y else r.y + r.h > 0) {
+		if back.x {
+			l.page_from.x = min(l.page_from.x, r.x)
+		} else {
+			l.page_width = max(l.page_width, r.x + r.w)
+		}
+		if back.y {
+			l.page_from.y = min(l.page_from.y, r.y)
+		}
+		l.page_height = max(l.page_height, min(r.y + r.h, l.height) if back.y else r.y + r.h)
 	}
 }
 
@@ -1012,7 +1020,11 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			}
 			out_add(l, ground)
 		} else if b.node == l.d.html || b.node == l.d.body {
-			l.page_height = max(l.page_height, min(out.y + out.h, 1e6))
+			if l.boxes[1].axes.down {
+				extent_note(l, out.frame, {max(out.x, -1e6), max(out.y, -1e6), min(out.w, 1e6), min(out.h, 1e6)})
+			} else { // our choice: how wide it is without anything to see in it gives nothing to scroll to
+				l.page_height = max(l.page_height, min(out.y + out.h, 1e6))
+			}
 		}
 		if b.kind == .Picture || b.kind == .Control {
 			out.kind = .Picture if b.kind == .Picture else .Control

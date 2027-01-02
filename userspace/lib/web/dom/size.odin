@@ -218,8 +218,8 @@ size_of_element :: proc "contextless" (d: ^Dom, id: Id, what: Size_Get) -> f32 {
 		#partial switch what {
 		case .Client_Width:  return p.l.width
 		case .Client_Height: return p.l.height
-		case .Scroll_Width:  return max(p.l.page_width, p.l.width)
-		case .Scroll_Height: return max(p.l.page_height, p.l.height)
+		case .Scroll_Width:  return max(p.l.page_width, p.l.width) - p.l.page_from.x
+		case .Scroll_Height: return max(p.l.page_height, p.l.height) - p.l.page_from.y
 		case .Scroll_Left:   return p.view.x
 		case .Scroll_Top:    return p.view.y
 		}

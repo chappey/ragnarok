@@ -13,12 +13,12 @@ size. Whatever lays a box out goes by Box.axes, and only what speaks of the styl
 // A subgrid needs the axes of the grid around it, which has a lower number.
 @(private)
 axes_find :: proc "contextless" (l: ^Layout, box: u32) -> css.Flow_Axes {
-	b, s := &l.boxes[box], principal(l, box)
+	b, s := &l.boxes[box], style(l, box)
 	across := css.Flow_Axes{back = {from_right(s), false}}
 	if b.kind == .Lines {
 		return l.boxes[b.parent].axes if l.boxes[b.parent].kind == .Block else across
 	}
-	above := principal(l, b.parent)
+	above := style(l, b.parent)
 	if b.kind == .Grid && l.boxes[b.parent].kind == .Grid {
 		// Its columns are the rows of the grid around it if only one of both has vertical writing. They are counted from the top then.
 		// https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows
@@ -45,14 +45,19 @@ axes_find :: proc "contextless" (l: ^Layout, box: u32) -> css.Flow_Axes {
 	return css.flow_axes(s) if runs_down else across
 }
 
-// The style that says which way a box wants its lines to run. For the page as a whole that is the one of <body>.
+// Gives the box of the page a style with the flow of <body>, which is the one of the page as a whole. Nobody else has to know where it is from.
 // https://www.w3.org/TR/css-writing-modes-4/#principal-flow
-@(private = "file")
-principal :: proc "contextless" (l: ^Layout, box: u32) -> ^css.Style {
-	if id := l.d.body; box != 0 && l.boxes[box].node == l.d.html && id != 0 && l.d.nodes[id].user != 0 && !keeps_page(l) {
-		return css.style_of(l.c, id)
+@(private)
+principal_make :: proc "contextless" (l: ^Layout, root: u32) {
+	b, id := &l.boxes[root], l.d.body
+	if b.node != l.d.html || id == 0 || l.d.nodes[id].user == 0 || keeps_page(l) {
+		return
 	}
-	return style(l, box)
+	ok: bool
+	own := b.style
+	b.style, ok = css.flow_given(l.c, own, l.d.nodes[id].user)
+	b.plain = own if b.style != own else 0
+	l.cut ||= !ok
 }
 
 // Whether the columns and rows of a container have changed places
@@ -65,11 +70,12 @@ is_turned :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 /*
 Whether a block whose style asks for it gets lines that run down. All that is in its flow is turned with it, and it needs no size: see aside.odin.
 Limits, which are our choice:
-- The page as a whole, and what stands in a flex container or a grid, needs a size of its own.
+- What stands in a flex container or a grid needs a size of its own.
 - So has a box in it that asks for lines that run down and does not get them, as it would be as large as if it did, and a positioned one that goes by
   where it would have stood: see waiting_lay.
-- Grids without a size and blocks with columns are not turned yet. What pages have in the same place should look like those, so these are not either:
-  a box in a line whose letters are sideways or whose size is said for its flow, and a block that only holds boxes placed by such insets.
+- Grids without a size and blocks with columns are not turned yet, and neither is what has such columns in its flow, also if these have a size.
+  What pages have in the same place should look like those, so these are not either: a box in a line whose letters are sideways or whose size
+  is said for its flow, and a block that only holds boxes placed by such insets.
 */
 @(private = "file")
 block_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> bool {
@@ -89,7 +95,7 @@ block_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	}
 	if around == .Flex || around == .Grid {
 		(l.boxes[b.parent].axes.down || is_all_of_grid(l, box) || !has_text(l, box)) or_return
-	} else if b.parent != 0 && !(b.line_wide && is_sideways(s)) {
+	} else if !(b.line_wide && is_sideways(s)) {
 		return true
 	}
 	return is_sized(l, box) || is_contained(l, box) || is_all_of_grid(l, box)
@@ -151,8 +157,13 @@ flow_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 		}
 		return false
 	}
+	// Whether it is as large as if its lines ran down, though they do not. A picture has none.
 	can_stand :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-		return !css.is_upright(style(l, box)) || is_sized(l, box) || is_sized_by_ratio(l, box)
+		s := style(l, box)
+		if !css.is_upright(s) || l.boxes[box].kind == .Picture {
+			return true
+		}
+		return !(s.rare != 0 && css.has_columns(l.c, s)) && (is_sized(l, box) || is_sized_by_ratio(l, box))
 	}
 	b, s := &l.boxes[box], style(l, box)
 	if b.has_legend || s.rare != 0 && css.has_columns(l.c, s) {

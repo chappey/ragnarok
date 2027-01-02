@@ -80,9 +80,9 @@ view_draw :: proc "contextless" () {
 		g_painting = false
 		vector_room_drop()
 	}
-	if most := int(g_page.l.page_height) - area.h; most > 0 {
+	if most := page_high() - area.h; most > 0 {
 		length := max(area.h * area.h / (area.h + most), 24)
-		draw.rounded_rect(c.surface, {area.x + area.w - 7, area.y + (area.h - length) * g_scroll.y / most, 5, length}, 2, 0x9A9A9A)
+		draw.rounded_rect(c.surface, {area.x + area.w - 7, area.y + (area.h - length) * (g_scroll.y - int(g_page.l.page_from.y)) / most, 5, length}, 2, 0x9A9A9A)
 	}
 	if choosing() != 0 {
 		options_draw(c)

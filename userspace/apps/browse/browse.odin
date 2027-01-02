@@ -527,7 +527,7 @@ page_key :: proc "contextless" (key: keys.Key) {
 // Down or up in the page, or, if that is no longer than the window, in the box that is the page to its reader.
 @(private = "file")
 scroll_down :: proc "contextless" (by: int) {
-	if int(g_page.l.page_height) <= g_view.h {
+	if page_high() <= g_view.h {
 		if frame := page.scroll_main(g_page); frame != 0 {
 			glide_box(frame, {}, {0, f32(by)})
 			return
@@ -592,7 +592,7 @@ hover_look :: proc "contextless" (at: [2]int) {
 press_begin :: proc "contextless" (at: [2]int) {
 	g_press.is_on, g_press.at = true, at
 	g_keys = .Page
-	if g_page.l.page_height > f32(g_view.h) && at.x >= g_view.x + g_view.w - SCROLL_BAR {
+	if page_high() > g_view.h && at.x >= g_view.x + g_view.w - SCROLL_BAR {
 		g_press.on_bar = true
 		press_move(at)
 		return
@@ -619,7 +619,7 @@ mouse_press :: proc "contextless" (at: [2]int, is_down: bool) {
 @(private = "file")
 press_move :: proc "contextless" (at: [2]int) {
 	if g_press.on_bar {
-		scroll_to({g_scroll.x, (at.y - g_view.y) * int(g_page.l.page_height) / max(g_view.h, 1) - g_view.h / 2})
+		scroll_to({g_scroll.x, (at.y - g_view.y) * page_high() / max(g_view.h, 1) - g_view.h / 2 + int(g_page.l.page_from.y)})
 		return
 	}
 	if !g_press.moved && abs(at.x - g_press.at.x) <= REACH && abs(at.y - g_press.at.y) <= REACH {

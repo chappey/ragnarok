@@ -226,7 +226,12 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 
 @(private)
 at_pixel :: #force_inline proc "contextless" (v: f32, scroll, corner: int) -> int {
-	return int(clamp(v, -1e6, 1e8) + 1024.5) - 1024 - scroll + corner if v > -1000 else int(max(v, -1e6)) - scroll + corner
+	if v > -1000 {
+		return int(min(v, 1e8) + 1024.5) - 1024 - scroll + corner
+	}
+	half := max(v, -1e6) + 0.5 // a page that begins at the right goes on there
+	at := int(half)
+	return at - int(f32(at) > half) - scroll + corner
 }
 
 // Fills with a color that can be partly clear.
