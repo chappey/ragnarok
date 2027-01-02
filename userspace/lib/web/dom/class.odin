@@ -32,6 +32,7 @@ Interface :: enum u8 {
 	Text_List, Base_Factory, Base_Request, Base_Open_Request, Base_Link, Base_Transaction, Base_Store, Base_Index, Base_Cursor, Base_Cursor_Value, Base_Range,
 	Subtle_Crypto, Crypto_Key,
 	Offscreen_Canvas, Offscreen_Context, Video_Frame, Video_Space,
+	Font_Face_Set,
 }
 
 @(private)
@@ -89,6 +90,7 @@ KINDS := [Interface]Kind {
 	.Headers = {"Headers", .None}, .Request = {"Request", .None}, .Response = {"Response", .None}, .Form_Data = {"FormData", .None},
 	.Blob = {"Blob", .None}, .File = {"File", .Blob}, .Subtle_Crypto = {"SubtleCrypto", .None}, .Crypto_Key = {"CryptoKey", .None},
 	.Offscreen_Canvas = {"OffscreenCanvas", .Event_Target}, .Offscreen_Context = {"OffscreenCanvasRenderingContext2D", .None},
+	.Font_Face_Set = {"FontFaceSet", .Event_Target},
 	.Video_Frame = {"VideoFrame", .None}, .Video_Space = {"VideoColorSpace", .None},
 	.Xhr_Target = {"XMLHttpRequestEventTarget", .Event_Target}, .Xhr = {"XMLHttpRequest", .Xhr_Target}, .Xhr_Upload = {"XMLHttpRequestUpload", .Xhr_Target},
 	.Event = {"Event", .None}, .Custom_Event = {"CustomEvent", .Event}, .Ui_Event = {"UIEvent", .Event}, .Mouse_Event = {"MouseEvent", .Ui_Event},
@@ -394,6 +396,7 @@ classes_fill :: proc "contextless" () {
 	of(.Css_Keyframes_Rule, KEYFRAMES_RULE_METHODS[:], KEYFRAMES_RULE_ROWS[:])
 	of(.Css_Keyframe_Rule, {}, KEYFRAME_RULE_ROWS[:])
 	of(.Css_Font_Rule, {}, STYLE_RULE_ROWS[:1])
+	of(.Font_Face_Set, FONTS_METHODS[:], FONTS_ROWS[:])
 	of(.Custom_Elements, CUSTOM_METHODS[:], {})
 	of(.Element_Internals, INTERNALS_METHODS[:], INTERNALS_ROWS[:])
 	of(.Validity_State, {}, VALIDITY_ROWS[:])
@@ -567,6 +570,7 @@ classes_fill :: proc "contextless" () {
 	classes[.Css_Rule].constants = RULE_CONSTANTS[:]
 	classes[.Headers].iterates = "entries"
 	classes[.Custom_State_Set].iterates = "values"
+	classes[.Font_Face_Set].iterates = "values"
 	classes[.Form_Data].iterates = "entries"
 	classes[.Dom_Exception].above = .Error
 	classes[.Node].constants = NODE_CONSTANTS[:]
@@ -760,7 +764,7 @@ DOCUMENT_METHODS := [?]js.Method {
 @(private)
 DOCUMENT_ROWS := [?]js.Accessor_Row {
 	{"adoptedStyleSheets", document_get_adopted, document_set_adopted, 0}, {"styleSheets", document_get_sheets, nil, 0},
-	{"timeline", document_get_timeline, nil, 0},
+	{"fonts", document_get_fonts, nil, 0}, {"timeline", document_get_timeline, nil, 0},
 	{"URL", document_get, nil, i32(Document_Get.Url)}, {"activeElement", document_get, nil, i32(Document_Get.Active)},
 	{"anchors", node_get_list, nil, i32(List.Anchors)}, {"body", document_get, document_set, i32(Document_Get.Body)},
 	{"characterSet", document_get, nil, i32(Document_Get.Charset)}, {"charset", document_get, nil, i32(Document_Get.Charset)},

@@ -93,6 +93,7 @@ What :: enum u32 {
 	Motion, // an Animation
 	Motion_Effect,
 	Timeline,
+	Fonts, // `document.fonts`. See font_set.odin
 	Worker,
 	Computed, // the styles that an element has
 	Sees, // an IntersectionObserver
@@ -335,6 +336,7 @@ Dom :: struct {
 	sheet_list: Value, // the sheets of elements that scripts have asked for, or UNDEFINED. See sheet.odin
 	adopted:   Value, // `document.adoptedStyleSheets`, or UNDEFINED
 	sheet_serial: i32,
+	fonts:     Value, // `document.fonts`, or UNDEFINED if no script has asked for it. See font_set.odin
 	framed: Framed_For, // see frame_style.odin
 	sheet_links: [SHEET_LINKS_MOST]Sheet_Link, // those whose sheet is a module. See sheet_link.odin
 	sheet_link_count: int, // places that were used
@@ -439,7 +441,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.view, d.hooks, d.address = p, hooks, address
 	d.version, d.sheets_due, d.is_loading, d.state = 1, false, true, .Loading
 	d.names, d.event, d.script, d.runner = nil, js.UNDEFINED, js.NULL, js.UNDEFINED
-	d.sheet_list, d.adopted, d.styled = js.UNDEFINED, js.UNDEFINED, {}
+	d.sheet_list, d.adopted, d.fonts, d.styled = js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, {}
 	d.work, d.work_data, d.telling, d.held, d.ended, d.ended_at_count = nil, nil, false, nil, .None, 0
 	d.sending, d.has_groups = nil, false
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
@@ -828,6 +830,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	modules_mark(d)
 	customs_mark(d)
 	sheets_mark(d)
+	js.vm_mark(vm, d.fonts)
 	shadows_mark(d)
 	canvas_mark(d)
 	js.vm_mark(vm, d.observers_run)

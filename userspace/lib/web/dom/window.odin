@@ -1156,6 +1156,7 @@ load_send :: proc "contextless" (d: ^Dom) {
 	}
 	d.load_due = false
 	d.state, d.times[1] = .Complete, now(d)
+	fonts_settle(d)
 	event_send(d, html.ROOT, "readystatechange", {})
 	event_send(d, 0, "load", {})
 	if d.watchers != nil {
