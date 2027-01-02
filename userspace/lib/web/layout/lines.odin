@@ -1414,39 +1414,59 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 	}
 }
 
+// Where the part of a text that begins at `from` ends, behind a space or with the text
+@(private)
+space_next :: proc "contextless" (text: string, from: int) -> (to: int, has_space: bool) {
+	for to = from; to < len(text); {
+		switch char_next(text, &to) {
+		case ' ', 0xA0, 0x1361, 0x10100, 0x10101, 0x1039F, 0x1091F: return to, true // https://www.w3.org/TR/css-text-3/#word-separator
+		}
+	}
+	return
+}
+
 /*
 Shares what a line has left among the spaces and other signs between words in it, in front of `solid`, where those at its
 end begin. A text goes on in another frag behind each of them. What is in front of a tab stays where it is. Limits: lines
-with something that runs from right to left, or with annotations, stay as they are, and so do letters without spaces.
+with something that runs from right to left stay as they are, and so do letters without spaces that are not in bases of a ruby.
 https://www.w3.org/TR/css-text-3/#justification
 */
 @(private = "file")
 spaces_widen :: proc "contextless" (l: ^Layout, line: ^Line, end, solid, spare: f32) -> bool {
 	NEAR :: 0.01
-	// Where the part of a text that begins at `from` ends, behind a space or with the text
-	part_next :: proc "contextless" (text: string, from: int) -> (to: int, has_space: bool) {
-		for to = from; to < len(text); {
-			switch char_next(text, &to) {
-			case ' ', 0xA0, 0x1361, 0x10100, 0x10101, 0x1039F, 0x1091F: return to, true // https://www.w3.org/TR/css-text-3/#word-separator
-			}
+	end, solid, spare := end, solid, spare
+	notes: [NOTES_MOST]Follower
+	note_count := 0
+	for &frag in l.frags[line.first:l.frag_count] {
+		if note_of(l, frag.part) != 0 {
+			count, room := notes_loosen(l, line, solid, spare, notes[:]) or_return
+			note_count, end, solid, spare = count, end - room, solid - room, spare + room
+			break
 		}
-		return
 	}
 	count, more := 0, 0 // spaces, and frags that they make
 	first := 0 // the frag behind the last tab, as what is in front of one stays where it is
+	last := u32(0) // see is_base_next
 	for &frag, i in l.frags[line.first:l.frag_count] {
-		if frag.part != 0 {
-			return false
+		if note_of(l, frag.part) != 0 { // see notes_follow
+			continue
 		}
 		if frag.w < 0 {
 			frag.w = max(end - frag.x, 0)
 		}
 		frag.parts = 0
+		if is_base_next(l, last, &frag) {
+			count += 1
+			for &around in l.frags[line.first:][:i] {
+				around.parts += u32(around.kind == .Back && around.x + around.w > frag.x + NEAR)
+			}
+		}
+		last = frag.part
 		if frag.kind != .Text {
 			continue
 		}
 		if frag.text == "\t" {
-			count, more, first = 0, 0, i + 1
+			count, more, first, last = 0, 0, i + 1, 0
 			for &around in l.frags[line.first:][:i] {
 				around.parts = 0
 			}
@@ -1457,7 +1477,7 @@ spaces_widen :: proc "contextless" (l: ^Layout, line: ^Line, end, solid, spare: 
 		}
 		x := frag.x
 		for at := 0; at < len(frag.text); {
-			to, has_space := part_next(frag.text, at)
+			to, has_space := space_next(frag.text, at)
 			x += l.measure(l.user_ptr, &l.c.styles[frag.style], frag.text[at:to])
 			if !has_space || x > solid - NEAR {
 				break
@@ -1480,8 +1500,18 @@ spaces_widen :: proc "contextless" (l: ^Layout, line: ^Line, end, solid, spare: 
 	copy(l.frags[line.first + more:l.frag_count], l.frags[line.first:old])
 	to := line.first
 	before := 0 // so many spaces are in front of it
+	last = 0
 	for from in line.first + more ..< l.frag_count {
 		frag := l.frags[from]
+		if note_of(l, frag.part) != 0 {
+			l.frags[to] = frag
+			to += 1
+			continue
+		}
+		if from >= line.first + more + first {
+			before += int(is_base_next(l, last, &frag))
+			last = frag.part
+		}
 		if frag.kind != .Text || from < line.first + more + first || l.c.styles[frag.style].word[.Text_Justify] == .None {
 			frag.x, frag.w, frag.parts = frag.x + each * f32(before), frag.w + each * f32(frag.parts), 0
 			l.frags[to] = frag
@@ -1491,7 +1521,7 @@ spaces_widen :: proc "contextless" (l: ^Layout, line: ^Line, end, solid, spare: 
 		x, right := frag.x, frag.x + frag.w
 		at := 0
 		for {
-			next, has_space := part_next(frag.text, at)
+			next, has_space := space_next(frag.text, at)
 			wide := l.measure(l.user_ptr, &l.c.styles[frag.style], frag.text[at:next])
 			is_wider := has_space && x + wide <= solid - NEAR
 			part := frag
@@ -1512,6 +1542,7 @@ spaces_widen :: proc "contextless" (l: ^Layout, line: ^Line, end, solid, spare: 
 			at = next
 		}
 	}
+	notes_follow(l, line, notes[:note_count])
 	return true
 }
 

@@ -327,6 +327,7 @@ Layout :: struct {
 	vague:    int, // heights so far that are a part of another one
 	spaced:   bool, // the text so far ends in a space
 	has_notes: bool, // there is an <rt> or an <rtc> in it
+	has_bases: bool, // there is an <rb> in it
 	counters: css.Counters, // at the element that is being built
 	last_found: u32, // the box that box_of found the last time
 	group:    Group, // that is being shown
@@ -517,7 +518,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.span, l.spanner, l.view, l.whole, l.cut_last = 0, 0, 0, false, 0
 	l.c.style_count = l.c.made_count
 	l.cut, l.laid, l.laid_most = false, 0, 0
-	l.has_notes = false
+	l.has_notes, l.has_bases = false, false
 	everything := Rect{-1e7, -1e7, 2e7, 2e7}
 	l.frames[0] = {rect = everything, cut = everything}
 	l.page_width, l.page_height = l.width, 0
@@ -541,7 +542,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 		}
 		if l.boxes[box].kind == .Lines {
 			bidi_make(l, box)
-			if l.has_notes {
+			if l.has_notes || l.has_bases {
 				ruby_make(l, box)
 			}
 		}

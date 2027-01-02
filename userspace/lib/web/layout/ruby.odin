@@ -21,8 +21,8 @@ RUBY_DEPTH :: 8 // our choice: elements of rubies in each other. What is deeper 
 BASES_MOST :: 32 // our choice: beside each other, with annotations of their own
 @(private = "file")
 PENS_MOST :: 32 // our choice: parts of a line whose places are known. The first ones go
-@(private = "file")
-NOTES_MOST :: 64 // our choice: in a line that runs both ways
+@(private)
+NOTES_MOST :: 64 // our choice: in a line that runs both ways or is justified
 @(private = "file")
 GAPS_MOST :: 64 // our choice: in a base or an annotation that is spread out. One with more stays in the middle
 
@@ -685,12 +685,16 @@ note_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fit: Fit, x: 
 	top, bottom := l.metrics(l.user_ptr, &l.c.styles[l.items[outer].style] if outer != 0 else style(l, box))
 	top, bottom = up + top, up - bottom
 	own_top, own_bottom := f32(-1e9), f32(1e9)
+	has_text, has_box := false, false
 	frags := l.frags[line.first:l.frag_count]
 	for &frag in frags {
 		if frag.kind == .Back || frag.apart != apart {
 			continue
 		}
 		if is_part_in(l, frag.part, note) {
+			has_line := frag.box == 0 || l.boxes[frag.box].last_line >= 0
+			has_text ||= has_line
+			has_box ||= !has_line
 			over, below := marked_reach(l, &frag)
 			own_top, own_bottom = max(own_top, over), min(own_bottom, below)
 		} else if is_under(l, frag.part, note, false) { // the marks at it stand on the other side of the annotation
@@ -703,7 +707,7 @@ note_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fit: Fit, x: 
 		}
 	}
 	if own_top >= own_bottom {
-		if n.kind == .Open { // its line is at least as high as its letters would be
+		if n.kind == .Open && (has_text || !has_box) { // its line is at least as high as its letters would be. Our choice: not if there are only boxes without a line in it
 			raise, _ := raised(l, line, box, note)
 			over, below := l.metrics(l.user_ptr, &l.c.styles[n.style])
 			own_top, own_bottom = max(own_top, raise + over), min(own_bottom, raise - below)
@@ -784,6 +788,9 @@ spreads_put :: proc "contextless" (l: ^Layout, line: ^Line) {
 		return is_under(l, part, one.note, false) if one.based else is_part_in(l, part, one.note)
 	}
 	for one in line.spreads[:line.spread_count] {
+		if one.note == 0 || one.spare < NEAR {
+			continue
+		}
 		within := l.items[one.note].outer if one.based else one.note
 		gaps: [GAPS_MOST]f32 // where they are
 		count := 0
@@ -880,6 +887,151 @@ spreads_put :: proc "contextless" (l: ^Layout, line: ^Line) {
 			l.frag_count += 1
 			copy(l.frags[i + 2:l.frag_count], l.frags[i + 1:l.frag_count - 1])
 			l.frags[i + 1] = rest
+		}
+	}
+}
+
+// An annotation in a line whose spaces get wider, and where its base was
+@(private)
+Follower :: struct {
+	note:     u32,
+	from, to: f32,
+}
+
+@(private = "file")
+base_reach :: proc "contextless" (l: ^Layout, line: ^Line, note: u32) -> (from, to: f32) {
+	from, to = 1e9, -1e9
+	for &frag in l.frags[line.first:l.frag_count] {
+		if frag.kind != .Back && is_under(l, frag.part, note, false) {
+			from, to = min(from, frag.x), max(to, frag.x + frag.w)
+		}
+	}
+	return
+}
+
+// Whether a base begins with a frag right behind the one beside it, so that a justified line can get wider there, as at a space. `last`: the
+// part of the frag before, without annotations. Our choice: not between bases that have annotations between them in the page
+@(private)
+is_base_next :: proc "contextless" (l: ^Layout, last: u32, frag: ^Frag) -> bool {
+	if last == 0 || frag.part == 0 || last == frag.part || frag.kind != .Picture && l.c.styles[frag.style].word[.Text_Justify] == .None {
+		return false
+	}
+	one, other := &l.items[last], &l.items[frag.part]
+	return one.base != 0 && one.base == other.base && !one.notes && !other.notes
+}
+
+// Before the spaces of a line get wider: finds its annotations, and takes back the room that was made for them at bases with spaces, as
+// those get wide enough without it. Returns how much that is. Our choice: not `ok` if they do not, or if an annotation has no base here.
+// https://www.w3.org/TR/css-ruby-1/#ruby-align-property
+@(private)
+notes_loosen :: proc "contextless" (l: ^Layout, line: ^Line, solid, spare: f32, notes: []Follower) -> (count: int, room: f32, ok: bool) {
+	NEAR :: 0.01
+	spaces: [PENS_MOST]int // in the base of each of line.spreads
+	all := 0
+	last := u32(0)
+	for &frag in l.frags[line.first:l.frag_count] {
+		if frag.kind == .Back && role_of(l, &l.items[frag.above]) == .Notes {
+			return
+		}
+		if note := note_of(l, frag.part); note != 0 {
+			known := false
+			for one in notes[:count] {
+				known ||= one.note == note
+			}
+			if known {
+				continue
+			}
+			from, to := base_reach(l, line, note)
+			if from > to || count == len(notes) {
+				return
+			}
+			notes[count] = {note, from, to}
+			count += 1
+			continue
+		}
+		if is_base_next(l, last, &frag) {
+			all += 1
+			for one, i in line.spreads[:line.spread_count] {
+				spaces[i] += int(one.based && is_under(l, last, one.note, false) && is_under(l, frag.part, one.note, false))
+			}
+		}
+		last = frag.part
+		if frag.kind != .Text || l.c.styles[frag.style].word[.Text_Justify] == .None {
+			continue
+		}
+		if frag.text == "\t" {
+			return
+		}
+		x := frag.x
+		for at := 0; at < len(frag.text); {
+			to, has_space := space_next(frag.text, at)
+			x += l.measure(l.user_ptr, &l.c.styles[frag.style], frag.text[at:to])
+			if !has_space || x > solid - NEAR {
+				break
+			}
+			at = to
+			all += 1
+			for one, i in line.spreads[:line.spread_count] {
+				spaces[i] += int(one.based && is_under(l, frag.part, one.note, false))
+			}
+		}
+	}
+	if all == 0 {
+		return
+	}
+	for one, i in line.spreads[:line.spread_count] {
+		room += one.spare if spaces[i] > 0 else 0
+	}
+	each := (spare + room) / f32(all)
+	for one, i in line.spreads[:line.spread_count] {
+		if spaces[i] > 0 && each * f32(spaces[i]) < one.spare - NEAR {
+			return
+		}
+	}
+	for &one, i in line.spreads[:line.spread_count] {
+		if spaces[i] == 0 {
+			continue
+		}
+		from, to := base_reach(l, line, one.note)
+		for &frag in l.frags[line.first:l.frag_count] {
+			switch {
+			case note_of(l, frag.part) != 0: // see notes_follow
+			case frag.kind == .Back && frag.w < 0:
+				frag.x -= one.spare if frag.x >= to - NEAR else 0
+			case is_under(l, frag.part, one.note, false): frag.x -= one.before
+			case frag.x >= to - NEAR: frag.x -= one.spare
+			case frag.kind == .Back && frag.x <= from + NEAR && frag.x + frag.w >= to - NEAR: frag.w -= one.spare
+			}
+		}
+		// Now it is the annotation that has room
+		one.based, one.spare, one.before = false, -one.spare, -one.spare / 2
+		if align := align_of(l, one.note, false); align != .Space_Around && align != .Space_Between {
+			one.note = 0
+		}
+	}
+	return count, room, true
+}
+
+// Puts annotations to their bases again, once the spaces of their line are wider.
+@(private)
+notes_follow :: proc "contextless" (l: ^Layout, line: ^Line, notes: []Follower) {
+	for one in notes {
+		from, to := base_reach(l, line, one.note)
+		more := (to - from) - (one.to - one.from)
+		by := from - one.from
+		if align_of(l, one.note, false) != .Start {
+			by += more / 2
+		}
+		for &frag in l.frags[line.first:l.frag_count] {
+			if is_part_in(l, frag.part, one.note) {
+				frag.x += by
+			}
+		}
+		for &spread in line.spreads[:line.spread_count] {
+			if spread.note == one.note && !spread.based {
+				spread.spare += more
+				spread.before += more / 2
+			}
 		}
 	}
 }

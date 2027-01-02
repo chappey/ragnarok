@@ -227,6 +227,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 			if b.last != 0 {
 				b.above = b.last
 			}
+			l.has_bases ||= s.ruby == .Base
 			if s.ruby == .Note || s.ruby == .Notes { // a line of its own begins
 				l.has_notes, l.spaced = true, true
 			}
