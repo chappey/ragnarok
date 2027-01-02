@@ -273,6 +273,7 @@ colors_between :: proc "contextless" (a, b: Tint, part: f64) -> u32 {
 Limits :: struct {
 	above_zero: bool, // what is less is 0, as when a curve goes too far
 	whole:      bool,
+	is_weight:  bool, // from 1 to 1000: https://www.w3.org/TR/css-fonts-4/#font-weight-prop
 	in_list:    bool, // of functions, which can have others that do nothing than those with a 0
 	rest:       f64, // the number that changes nothing: 1 for a scale
 }
@@ -307,6 +308,9 @@ amounts_put :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Amount, by: Wei
 	if limits.above_zero && (!has_percent || px == 0) {
 		px, percent = max(px, 0), max(percent, 0)
 	}
+	if limits.is_weight {
+		px = clamp(px, 1, 1000)
+	}
 	#partial switch a.kind {
 	case .Length: length_put(w, {kind = .Length, px = px, percent = percent, has_percent = has_percent})
 	case:
@@ -334,8 +338,9 @@ limits_of :: proc "contextless" (p: Property) -> (limits: Limits) {
 	case .Transform: limits.in_list = true
 	case .Scale: limits.rest = 1
 	case .Order, .Z_Index: limits.whole = true
-	case .Orphans, .Widows, .Columns_Count, .Max_Lines, .Flex_Line_Count, .Font_Weight: limits.above_zero, limits.whole = true, true
-	case .Font_Size, .Font_Size_Adjust, .Line_Height, .Flex_Grow, .Flex_Shrink, .Opacity, .Outline_Width, .Rule_Width, .Row_Rule_Width, .Columns_Width, .Columns_Height,
+	case .Orphans, .Widows, .Columns_Count, .Max_Lines, .Flex_Line_Count: limits.above_zero, limits.whole = true, true
+	case .Font_Weight: limits.is_weight, limits.whole = true, true
+	case .Font_Size, .Font_Width, .Font_Size_Adjust, .Line_Height, .Flex_Grow, .Flex_Shrink, .Opacity, .Outline_Width, .Rule_Width, .Row_Rule_Width, .Columns_Width, .Columns_Height,
 	     .Background_Size, .Mask_Size, .Shape_Margin, .Shape_Threshold, .Perspective, .Stroke_Width, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows,
 	     .Intrinsic_Width, .Intrinsic_Height, .Aspect_Ratio, .Filter, .Backdrop_Filter: limits.above_zero = true
 	}
@@ -790,7 +795,7 @@ value_blend :: proc "contextless" (c: ^Sheets, p: Property, under, value: string
 	if !is_list || how == .Accumulate {
 		a, b := keep(c, under), keep(c, value)
 		limits := limits_of(p)
-		limits.above_zero, limits.whole = false, false // only what comes out in the end has those
+		limits.above_zero, limits.whole, limits.is_weight = false, false, false // only what comes out in the end has those
 		if p == of_other(.Scale) && how == .Add {
 			return written(&w) if !c.cut && scales_multiply(c, &w, a, b) else value
 		}

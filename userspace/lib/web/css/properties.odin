@@ -225,6 +225,7 @@ KNOWN := [?]Known {
 	{"font-kerning", Property(P_WORDS + int(Words.Font_Kerning)), .None},
 	{"font-size", Property(P_OTHERS + int(Others.Font_Size)), .None},
 	{"font-size-adjust", Property(P_OTHERS + int(Others.Font_Size_Adjust)), .None},
+	{"font-stretch", Property(P_OTHERS + int(Others.Font_Width)), .None}, // https://www.w3.org/TR/css-fonts-4/#font-stretch-prop
 	{"font-style", Property(P_WORDS + int(Words.Font_Style)), .None},
 	{"font-synthesis", 0, .Font_Synthesis},
 	{"font-synthesis-position", Property(P_WORDS + int(Words.Synthesis_Position)), .None},
@@ -237,6 +238,7 @@ KNOWN := [?]Known {
 	{"font-variant-position", Property(P_WORDS + int(Words.Font_Position)), .None},
 	{"font-variation-settings", Property(P_OTHERS + int(Others.Font_Variation)), .None},
 	{"font-weight", Property(P_OTHERS + int(Others.Font_Weight)), .None},
+	{"font-width", Property(P_OTHERS + int(Others.Font_Width)), .None},
 	{"gap", 0, .Gap},
 	{"grid", 0, .Grid},
 	{"grid-area", 0, .Grid_Area},

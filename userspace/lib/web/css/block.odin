@@ -926,6 +926,10 @@ out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
 		out_number(b, d.number)
 		out(b, unit_names[d.unit])
 	case .Percent:
+		if d.property == of_other(.Font_Width) && d.word != .None_Such {
+			out(b, word_names[d.word])
+			return
+		}
 		out_number(b, d.number)
 		out(b, "%")
 	case .Number:

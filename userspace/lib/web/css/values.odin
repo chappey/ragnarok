@@ -1025,6 +1025,14 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		} else if d.kind != .Number || d.number < 1 || d.number > 1000 {
 			return false
 		}
+	case .Font_Width:
+		if len(pieces) != 1 {
+			return false
+		}
+		if d.kind == .Length && d.computed && d.number == 0 && strings.contains_byte(text_of(c, pieces[0].text), '%') {
+			d.kind = .Percent // calc(0%) comes as no pixels
+		}
+		d = width_read(d) or_return
 	case .Font_Family:
 		family, behind, rule, ok := family_find(c, pieces)
 		if !ok && rule == 0 {
@@ -1677,7 +1685,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Mask: return p == of_other(.Mask) || p == of_other(.Mask_Size) || p == of_other(.Mask_Position) || p == of_other(.Mask_Repeat)
 	case .Background_Position: return p == of_length(.Background_X) || p == of_length(.Background_Y)
 	case .Font:
-		return p == of_other(.Font_Size) || p == of_other(.Font_Weight) || p == of_other(.Font_Family) || p == of_other(.Line_Height) || p == of_word(.Font_Style) || p == of_word(.Font_Kerning) || p == of_other(.Font_Size_Adjust) || p == of_other(.Font_Variation) || covers(.Font_Variant, p)
+		return p == of_other(.Font_Size) || p == of_other(.Font_Weight) || p == of_other(.Font_Width) || p == of_other(.Font_Family) || p == of_other(.Line_Height) || p == of_word(.Font_Style) || p == of_word(.Font_Kerning) || p == of_other(.Font_Size_Adjust) || p == of_other(.Font_Variation) || covers(.Font_Variant, p)
 	case .Font_Variant:   return p == of_word(.Font_Caps) || p == of_word(.Font_Position) || p == of_other(.Font_Ligatures)
 	case .Font_Synthesis: return p >= of_word(.Synthesis_Weight) && p <= of_word(.Synthesis_Position)
 	case .List_Style:     return p == of_word(.List_Style_Type) || p == of_word(.List_Style_Position)
@@ -2275,11 +2283,41 @@ font_style_take :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (style: D
 	return
 }
 
+// normal | <percentage [0,inf]> | ultra-condensed | ... | ultra-expanded, in percent. Decl.word keeps the word that it was.
+// https://www.w3.org/TR/css-fonts-4/#font-width-prop
+@(private = "file")
+width_read :: proc "contextless" (d: Decl) -> (width: Decl, ok: bool) {
+	#partial switch d.kind {
+	case .Percent:
+		if d.color != 0 || d.number < 0 && !d.computed { // a length is in it
+			return
+		}
+		return {kind = .Percent, number = max(d.number, 0)}, true
+	case .Word:
+		percent: f32
+		#partial switch d.word {
+		case .Ultra_Condensed: percent = 50
+		case .Extra_Condensed: percent = 62.5
+		case .Condensed:       percent = 75
+		case .Semi_Condensed:  percent = 87.5
+		case .Normal:          percent = 100
+		case .Semi_Expanded:   percent = 112.5
+		case .Expanded:        percent = 125
+		case .Extra_Expanded:  percent = 150
+		case .Ultra_Expanded:  percent = 200
+		case: return
+		}
+		return {kind = .Percent, number = percent, word = d.word}, true
+	}
+	return
+}
+
 // https://www.w3.org/TR/css-fonts-4/#font-prop
 @(private)
 font_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 	style, caps := Decl{kind = .Word, word = .Normal}, Word.Normal
 	weight := Decl{kind = .Number, number = 400}
+	width := Decl{kind = .Percent, number = 100, word = .Normal}
 	put(c, of_other(.Font_Ligatures), {kind = .Number})
 	put(c, of_word(.Font_Position), {kind = .Word, word = .Normal})
 	put(c, of_other(.Font_Size_Adjust), {kind = .Word, word = .None})
@@ -2290,11 +2328,12 @@ font_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 		put(c, of_other(.Font_Family), {kind = .Number, number = f32(Family.Sans)})
 		put(c, of_word(.Font_Style), style)
 		put(c, of_other(.Font_Weight), weight)
+		put(c, of_other(.Font_Width), width)
 		put(c, of_word(.Font_Caps), {kind = .Word, word = caps})
 		put(c, of_word(.Font_Kerning), {kind = .Word, word = .Auto})
 		return true
 	}
-	at := 0
+	at, looks := 0, 0
 	for ; at < len(pieces); at += 1 {
 		d := pieces[at].d
 		if d.kind == .Word && (d.word == .Italic || d.word == .Oblique) {
@@ -2308,9 +2347,19 @@ font_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 			c.decl_count = first
 		} else if d.kind == .Word && d.word == .Small_Caps {
 			caps = .Small_Caps
-		} else if d.kind != .Word || d.word != .Normal {
+		} else if d.kind != .Word {
 			break
+		} else if d.word != .Normal { // only by its words: a percentage is the size
+			wanted := width_read(d) or_break
+			if width.word != .Normal {
+				return false
+			}
+			width = wanted
 		}
+		looks += 1
+	}
+	if looks > 4 { // style, caps, weight and width, each of them once or `normal`
+		return false
 	}
 	if at >= len(pieces) {
 		return false
@@ -2327,6 +2376,7 @@ font_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 		return false
 	}
 	other_read(c, .Font_Family, pieces[at:])
+	put(c, of_other(.Font_Width), width)
 	put(c, of_word(.Font_Style), style)
 	put(c, of_other(.Font_Weight), weight)
 	put(c, of_word(.Font_Caps), {kind = .Word, word = caps})

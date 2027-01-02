@@ -18,7 +18,7 @@ CONSTANT := [?][2]string {
 	{"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
 	{"isolation", "auto"}, {"appearance", "none"},
-	{"font-stretch", "100%"}, {"color-scheme", "normal"},
+	{"color-scheme", "normal"},
 	{"overflow-anchor", "auto"},
 }
 
@@ -505,6 +505,9 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	switch Others(at - P_OTHERS) {
 	case .Font_Size:   pixels_put(t, s.size)
 	case .Font_Weight: number_put(t, f32(s.weight))
+	case .Font_Width:
+		number_put(t, s.wide)
+		put(t, "%")
 	case .Font_Family:
 		switch s.family {
 		case .Sans, .Icons: put(t, "sans-serif")

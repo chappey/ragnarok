@@ -156,6 +156,7 @@ Others :: enum u8 {
 	Font_Ligatures, // font-variant-ligatures
 	Font_Size_Adjust, // see face.odin
 	Font_Variation, // font-variation-settings, see face.odin
+	Font_Width, // or font-stretch. No font here has more than one width, so it only has to be told back
 	Transition_Property, Transition_Duration, Transition_Delay, Transition_Timing, Transition_Behavior, // see transition.odin
 }
 
@@ -255,6 +256,7 @@ Style :: struct {
 	line:        f32, // the height of a line in pixels, if line_factor is 0
 	line_factor: f32, // that many times the size, or LINE_NORMAL
 	weight:      u16,
+	wide:        f32, // font-width, in percent
 	lean:        f32, // how far letters lean to the right, in degrees, if Font_Style is .Oblique
 	family:      Family,
 	own:         Own_Font, // what the page says of it. See letters_size for how large its letters are

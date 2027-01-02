@@ -754,7 +754,7 @@ move_name :: proc "contextless" (p: Property) -> string {
 	@(static) is_filled: bool
 	if !is_filled {
 		for one in KNOWN {
-			is_other := one.name[0] == '-' || is_flow_name(one.name) || has_fold(one.name, "block-") || has_fold(one.name, "-block") || has_fold(one.name, "border-start-") || has_fold(one.name, "grid-column-gap") || has_fold(one.name, "grid-row-gap")
+			is_other := one.name[0] == '-' || is_flow_name(one.name) || has_fold(one.name, "block-") || has_fold(one.name, "-block") || has_fold(one.name, "border-start-") || one.name == "font-stretch" || has_fold(one.name, "grid-column-gap") || has_fold(one.name, "grid-row-gap")
 			if one.short == .None && (!is_other || one.property == of_other(.Block_Ellipsis)) && names[one.property] == "" {
 				names[one.property] = one.name
 			}

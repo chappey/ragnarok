@@ -44,7 +44,7 @@ INITIAL :: proc "contextless" () -> (s: Style) {
 	for p in Colors.Border_Top_Color ..= Colors.Border_Left_Color {
 		s.color[p] = 0xFF_000000
 	}
-	s.size, s.weight, s.shrink, s.opacity, s.z_auto = 16, 400, 1, 1, true
+	s.size, s.weight, s.wide, s.shrink, s.opacity, s.z_auto = 16, 400, 100, 1, 1, true
 	s.line_factor = LINE_NORMAL
 	s.look.is_auto = {.Thick}
 	s.under, s.skips = UNDER_AUTO, LINE_SKIPS
@@ -290,7 +290,7 @@ marker_settle :: proc "contextless" (c: ^Sheets) {
 		case at < P_OTHERS: takes = Colors(at - P_COLORS) == .Color
 		case:
 			#partial switch Others(at - P_OTHERS) {
-			case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Font_Ligatures, .Font_Size_Adjust, .Font_Variation, .Text_Shadow,
+			case .Font_Size, .Font_Weight, .Font_Width, .Font_Family, .Line_Height, .Font_Ligatures, .Font_Size_Adjust, .Font_Variation, .Text_Shadow,
 			     .Emphasis_Style, .Emphasis_Color, .Emphasis_Position, .Skip_Ink: takes = true
 			}
 		}
@@ -334,7 +334,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	}
 	s.color[.Color], s.tint[.Color] = from.color[.Color], from.tint[.Color]
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
-	s.own, s.lean = from.own, from.lean
+	s.own, s.lean, s.wide = from.own, from.lean, from.wide
 	s.quotes, s.under, s.skips, s.root_size, s.text_shadow = from.quotes, from.under, from.skips, from.root_size, from.text_shadow
 	s.emphasis = from.emphasis
 	s.ligatures, s.adjust, s.axes = from.ligatures, from.adjust, from.axes
@@ -818,7 +818,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 	case at < P_OTHERS: inherited = Colors(at - P_COLORS) == .Color
 	case:
 		#partial switch Others(at - P_OTHERS) {
-		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Skip_Ink, .Skip_Spaces, .Text_Shadow, .Emphasis_Style, .Emphasis_Color, .Emphasis_Position, .Orphans, .Widows, .Font_Ligatures, .Font_Size_Adjust, .Font_Variation: inherited = true
+		case .Font_Size, .Font_Weight, .Font_Width, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Skip_Ink, .Skip_Spaces, .Text_Shadow, .Emphasis_Style, .Emphasis_Color, .Emphasis_Position, .Orphans, .Widows, .Font_Ligatures, .Font_Size_Adjust, .Font_Variation: inherited = true
 		}
 	}
 	if kind == .Unset {
@@ -1167,6 +1167,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Zoom:        s.own_zoom = from.own_zoom
 	case .Font_Size:   s.size = from.size * by
 	case .Font_Weight: s.weight = from.weight
+	case .Font_Width:  s.wide = from.wide
 	case .Font_Family: s.family, s.own = from.family, from.own
 	case .Line_Height: s.line, s.line_factor = from.line * by, from.line_factor
 	case .Flex_Grow:   s.grow = from.grow
@@ -1291,6 +1292,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		} else {
 			s.weight = u16(d.number)
 		}
+	case .Font_Width:  s.wide = d.number
 	case .Font_Family:
 		s.family = from.family if d.number == FAMILY_AROUND else Family(clamp(int(d.number), 0, len(Family) - 1))
 		s.own = {rule = u8(d.color), behind = s.family if d.number == FAMILY_AROUND else Family(d.color >> 8)}
@@ -1653,6 +1655,7 @@ style_letter :: proc "contextless" (c: ^Sheets, owner, within: u32) -> u32 {
 		to.line, to.line_factor = near.line, near.line_factor
 	}
 	to.weight = near.weight if from.weight == above.weight else from.weight
+	to.wide = near.wide if from.wide == above.wide else from.wide
 	if from.family == above.family && from.own.rule == above.own.rule {
 		to.family, to.own = near.family, near.own
 	}
