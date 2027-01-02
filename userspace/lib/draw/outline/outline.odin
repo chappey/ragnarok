@@ -107,14 +107,14 @@ flag_next :: proc "contextless" (r: ^Reader) -> (flag, ok: bool) {
 
 // Adds what the attribute `d` of a path has, up to the first mistake:
 // https://www.w3.org/TR/SVG2/paths.html#PathDataErrorHandling
-path_read :: proc "contextless" (p: ^draw.Path, text: string) {
+path_read :: proc "contextless" (p: ^draw.Path, text: string) -> (is_whole: bool) {
 	r := Reader{text = text}
 	at, start, pull: [2]f64 // pull: the last point that a curve was drawn to but did not go to
 	last := u8(0)
 	for p.error == .None {
 		gap_skip(&r)
 		if r.at == len(text) {
-			return
+			return true
 		}
 		command := text[r.at]
 		if (command >= 'a' && command <= 'z') || (command >= 'A' && command <= 'Z') {
@@ -201,6 +201,7 @@ path_read :: proc "contextless" (p: ^draw.Path, text: string) {
 		at.x, at.y = clamp(at.x, -FAR, FAR), clamp(at.y, -FAR, FAR) // relative ones add up
 		last = command
 	}
+	return
 }
 
 @(private = "file")

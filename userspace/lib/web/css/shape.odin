@@ -756,7 +756,7 @@ path_read :: #force_no_inline proc "contextless" (r: ^Reader, sizes: ^Sizes, e: 
 	ops: [PATH_OPS]draw.Path_Op
 	points: [3 * PATH_OPS][2]f64
 	p := draw.path_open(ops[:], points[:])
-	outline.path_read(&p, text_of(r.c, t.text))
+	outline.path_read(&p, text_of(r.c, t.text)) or_return // one with a mistake is no good value, unlike in a drawing
 	path_add(e, &p, r.c.zoom * zoom_of(sizes))
 	return p.error == .None && p.op_count > 0
 }

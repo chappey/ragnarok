@@ -106,6 +106,11 @@ offset_path_read :: proc "contextless" (c: ^Sheets, text: Span, sizes: ^Sizes) -
 	is_link := t.kind == .Url
 	if !is_link && (t.kind != .Function || !html.same(text_of(c, t.text), "ray")) {
 		shape, fits := shape_read(c, int(text.at), int(text.at + text.count), true)
+		if fits && is_path(c, &shape) { // nothing is inside of it, so it has no rule for that
+			inside := Reader{c, int(shape.basic.at), int(shape.basic.at + shape.basic.count)}
+			next_solid(&inside)
+			fits = next_solid(&inside).kind == .String
+		}
 		return {shape = shape}, fits && shape.kind != .None && shape.box != .Margin && shape.box != .Half_Border
 	}
 	if is_link { // unlike in `clip-path` it can have a box
