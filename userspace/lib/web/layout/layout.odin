@@ -505,7 +505,8 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.c.style_count = l.c.made_count
 	l.cut, l.laid, l.laid_most = false, 0, 0
 	l.has_notes = false
-	l.frames[0] = {rect = {-1e7, -1e7, 2e7, 2e7}}
+	everything := Rect{-1e7, -1e7, 2e7, 2e7}
+	l.frames[0] = {rect = everything, cut = everything}
 	l.page_width, l.page_height = l.width, 0
 	top := top if top != 0 else l.d.html
 	if top == 0 || l.d.nodes[top].user == 0 {
