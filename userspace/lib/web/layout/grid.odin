@@ -153,7 +153,7 @@ plan_close :: proc "contextless" (l: ^Layout, p: ^Plan) {
 is_turned :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	b := &l.boxes[box]
 	if b.kind != .Grid || l.boxes[b.parent].kind != .Grid {
-		return b.kind == .Grid && b.turned
+		return (b.kind == .Grid || b.kind == .Flex) && b.turned
 	}
 	s := style(l, box)
 	rare := css.rare_of(l.c, s)

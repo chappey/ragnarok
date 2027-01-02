@@ -140,8 +140,8 @@ flex_keep :: proc "contextless" (l: ^Layout, f: ^Flex, lines: int) -> []Spot {
 	}
 	g := Gaps{flex = true, stack = 1 if f.is_row else 0, mirrored = f.back}
 	g.count[g.stack] = u32(lines)
-	g.turned[1 - g.stack] = f.backwards != (f.is_row && f.back)
-	g.turned[g.stack] = f.upside != (!f.is_row && f.back)
+	g.turned[1 - g.stack] = f.backwards != (f.back if f.is_row else f.below)
+	g.turned[g.stack] = f.upside != (f.below if f.is_row else f.back)
 	if !spots_take(l, b, &g) {
 		return nil
 	}

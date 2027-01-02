@@ -635,7 +635,7 @@ follows :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	#partial switch l.boxes[parent].kind {
 	case .Grid: return high && !l.boxes[box].held
 	case .Flex:
-		if direction := style(l, parent).word[.Flex_Direction]; direction == .Row || direction == .Row_Reverse {
+		if f := flex_new(l, parent); f.is_row {
 			return high
 		}
 		if is_auto(style(l, parent).length[.Height]) {
@@ -1533,7 +1533,7 @@ line_next :: proc "contextless" (l: ^Layout, box, item: u32) -> u32 {
 	if next != 0 && l.boxes[next].column == k.column && old_y(&l.boxes[next]) >= old_y(k) {
 		return next
 	}
-	if style(l, box).word[.Flex_Direction] != .Column_Reverse {
+	if f := flex_new(l, box); f.is_row || f.backwards == f.below {
 		return 0
 	}
 	before := u32(0) // they go up

@@ -51,7 +51,7 @@ Box :: struct {
 	style:   u32,
 	kind:    Kind,
 	solid:   bool, // Lines: there is something in it to see
-	turned:  bool, // Lines: some of it can run from right to left, so each line is put in order: see bidi_make. Grid: see is_aside_grid
+	turned:  bool, // Lines: some of it can run from right to left, so each line is put in order: see bidi_make. Grid: see is_aside_grid. Flex: see flex_turns
 	from_right: bool, // Lines: they begin at the right
 	noted:   bool, // Lines: there are annotations in it, see ruby.odin
 	floats, out: bool, // it floats, or is positioned
@@ -913,7 +913,7 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 	case .Flex: // https://www.w3.org/TR/css-flexbox-1/#intrinsic-sizes
 		f := flex_new(l, box)
 		is_row, wraps := f.is_row, f.wraps
-		gap := length(s.length[.Column_Gap], 0)
+		gap := length(axis_gap(l, box, 0), 0)
 		count := 0
 		f.inside = b.inside
 		for child := b.first; child != 0; child = l.boxes[child].next {

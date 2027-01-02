@@ -487,8 +487,8 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	}
 	if !sized {
 		w = room - (across(b.margin) if !is_beside else 0)
-		if (b.kind == .Table || b.kind == .Picture || b.kind == .Control) && !fills {
-			w = shrink(l, box, w)
+		if (b.kind == .Table || b.kind == .Picture || b.kind == .Control || b.kind == .Flex && is_auto(s.length[.Width]) && flex_turns(l, box)) && !fills {
+			w = shrink(l, box, w) // the last of them as its lines would stand beside each other: https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows
 			edges_make(l, box, around)
 		} else {
 			w = width_own(l, box, w, around)
@@ -1203,7 +1203,7 @@ static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]
 		#partial switch main {
 		case .Space_Around, .Space_Evenly: main = .Center
 		case .Space_Between, .Stretch, .Normal: main = .Flex_Start
-		case .Left, .Right: main = side_word(main, f.back) if f.is_row else .Start
+		case .Left, .Right: main = flex_side(l, &f, main)
 		}
 		if f.upside {
 			cross = .Flex_End if cross == .Flex_Start || cross == .Normal || cross == .Stretch else .Flex_Start if cross == .Flex_End else cross
@@ -1225,6 +1225,9 @@ static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]
 	words = {one(main, f.backwards), one(cross, false)}
 	if !f.is_row {
 		words = {words[1], words[0]}
+	}
+	if f.below {
+		words[1] = .End if words[1] == .Start else .Start if words[1] == .End || words[1] == .Safe_End else words[1]
 	}
 	back = f.back if is_flex else columns_back(l, parent)
 	if is_turned(l, parent) { // Then it is where the first row would be: https://www.w3.org/TR/css-writing-modes-4/#block-flow
