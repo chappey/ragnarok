@@ -57,7 +57,7 @@ effects_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> (effects: Effects) {
 	if r.filter.count | r.backdrop_filter.count != 0 {
 		return {.Context, .Root, .Holds}
 	}
-	if r.blend.count | r.view_name.count != 0 { // https://drafts.csswg.org/css-view-transitions-1/#named-and-transitioning
+	if r.mask_border[0].count | r.blend.count | r.view_name.count != 0 { // https://drafts.csswg.org/css-view-transitions-1/#named-and-transitioning
 		effects += {.Context, .Root}
 	}
 	if keeps_of(c, s) & {.Layout, .Paint} != {} { // https://www.w3.org/TR/css-contain-2/#containment-layout
@@ -80,7 +80,7 @@ will_of :: proc "contextless" (name: string) -> Effects {
 			return {.Context, .Root, .Holds}
 		}
 	}
-	for one in ([?]string{"opacity", "mask", "mask-image", "mask-border", "clip-path", "mix-blend-mode", "view-transition-name"}) {
+	for one in ([?]string{"opacity", "mask", "mask-image", "mask-border", "mask-border-source", "clip-path", "mix-blend-mode", "view-transition-name"}) {
 		if html.same(name, one) {
 			return {.Context, .Root}
 		}

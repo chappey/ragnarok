@@ -74,6 +74,7 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 			text(c, .Mask_Size, layer.size)
 			text(c, .Mask_Position, layer.at)
 			text(c, .Mask_Repeat, layer.repeat)
+			border_image_set(c, .Mask_Border, {}) // https://www.w3.org/TR/css-masking-1/#the-mask
 		}
 		return true
 	}

@@ -350,17 +350,18 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 		put(&t, word_names[s.word[Words(int(Words.Border_Top_Style) + side)]])
 		put(&t, " ")
 		style_color_put(c, &t, s, Colors(int(Colors.Border_Top_Color) + side))
-	case .Border_Image:
+	case .Border_Image, .Mask_Border:
 		own: [VALUE_BYTES]u8
 		parts := Text{into = own[:], zoom = t.zoom}
-		texts: [BORDER_IMAGE_PARTS]string
-		for &one, i in texts {
+		texts: [MASK_BORDER_PARTS]string
+		first, count := border_parts(short)
+		for &one, i in texts[:count] {
 			from := parts.count
-			property_put(c, s, &parts, of_other(.Border_Image_Source) + Property(i), w, h)
+			property_put(c, s, &parts, first + Property(i), w, h)
 			one = string(own[from:parts.count])
 		}
 		joined := Writer{into = t.into[t.count:]}
-		border_image_join(&joined, texts)
+		border_image_join(&joined, short, texts[:count])
 		t.count += joined.count
 	case .Line_Clamp, .Webkit_Line_Clamp:
 		if s.continues == .Normal && s.max_lines == 0 && s.dots == .None {
@@ -689,7 +690,9 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left: span_put(c, t, rare.corners[at - int(of_other(.Corner_Top_Left))], "round")
 	case .Border_Shape:      span_put(c, t, rare.border_shape, "none")
 	case .Border_Image_Source: pictures_put(c, t, s, rare.border_image[0])
-	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat:
+	case .Mask_Border_Source: pictures_put(c, t, s, rare.mask_border[0])
+	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat,
+	     .Mask_Border_Slice, .Mask_Border_Width, .Mask_Border_Outset, .Mask_Border_Repeat, .Mask_Border_Mode:
 		w := Writer{into = t.into[t.count:]}
 		border_image_put(c, s, &w, Others(at - P_OTHERS))
 		t.count += w.count
@@ -956,10 +959,11 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 		case .Background_Image: // nothing is between two pictures, so they stay as they are written
 			write(&w, strings.trim(text_of(c, s.picture)) if s.picture.count > 0 else "none")
 			return written(&w) if !w.full else ""
-		case .Border_Image_Source:
-			write(&w, strings.trim(text_of(c, r.border_image[0])) if r.border_image[0].count > 0 else "none")
+		case .Border_Image_Source, .Mask_Border_Source:
+			text := rare_text(r, o)^
+			write(&w, strings.trim(text_of(c, text)) if text.count > 0 else "none")
 			return written(&w) if !w.full else ""
-		case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset:
+		case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Mask_Border_Slice, .Mask_Border_Width, .Mask_Border_Outset:
 			border_image_put(c, s, &w, o, whole = true)
 			return written(&w)
 		case .Mask:

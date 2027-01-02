@@ -521,7 +521,7 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if short == .None && property == of_other(.Font_Family) && !families_fit(c, from, to) {
 		return false
 	}
-	if short == .Border_Image || short == .None && is_border_image(property) {
+	if short == .Border_Image || short == .Mask_Border || short == .None && is_border_part(property) {
 		return border_image_read(c, property, short, from, to, s)
 	}
 	pieces: [PIECES_MOST]Piece
@@ -1208,7 +1208,8 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior,
 	     .Anchor_Name, .Position_Anchor, .Position_Area, .Position_Try_Fallbacks, .Position_Try_Order, .Filter, .Backdrop_Filter, .Mix_Blend_Mode, .Will_Change, .View_Transition_Name, .Shape_Outside, .Clip_Path,
 	     .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left, .Border_Shape,
-	     .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat:
+	     .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat,
+	     .Mask_Border_Source, .Mask_Border_Slice, .Mask_Border_Width, .Mask_Border_Outset, .Mask_Border_Repeat, .Mask_Border_Mode:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)
@@ -1740,6 +1741,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Border_Inline_Color: return p == of_color(.Border_Left_Color) || p == of_color(.Border_Right_Color)
 	case .Border:         return covers(.Border_Width, p) || covers(.Border_Style, p) || covers(.Border_Color, p) || is_border_image(p)
 	case .Border_Image:   return is_border_image(p)
+	case .Mask_Border:    return is_mask_border(p)
 	case .Border_Top, .Border_Right, .Border_Bottom, .Border_Left:
 		side := Property(short) - Property(Short.Border_Top)
 		return p == of_length(.Border_Top_Width) + side || p == of_word(.Border_Top_Style) + side || p == of_color(.Border_Top_Color) + side
@@ -1751,7 +1753,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Border_Spacing: return p == of_length(.Spacing_X) || p == of_length(.Spacing_Y)
 	case .Background:
 		return p == of_color(.Background_Color) || p == of_other(.Background_Image) || p == of_other(.Background_Size) || p == of_other(.Background_Origin) || p == of_other(.Background_Clip) || p == of_word(.Background_Repeat) || p == of_word(.Background_Attachment) || covers(.Background_Position, p)
-	case .Mask: return p == of_other(.Mask) || p == of_other(.Mask_Size) || p == of_other(.Mask_Position) || p == of_other(.Mask_Repeat)
+	case .Mask: return p == of_other(.Mask) || p == of_other(.Mask_Size) || p == of_other(.Mask_Position) || p == of_other(.Mask_Repeat) || is_mask_border(p)
 	case .Background_Position: return p == of_length(.Background_X) || p == of_length(.Background_Y)
 	case .Font:
 		return p == of_other(.Font_Size) || p == of_other(.Font_Weight) || p == of_other(.Font_Width) || p == of_other(.Font_Family) || p == of_other(.Line_Height) || p == of_word(.Font_Style) || p == of_word(.Font_Kerning) || p == of_other(.Font_Size_Adjust) || p == of_other(.Font_Variation) || covers(.Font_Variant, p)
@@ -1868,7 +1870,7 @@ ends_put :: proc "contextless" (c: ^Sheets, start, end: Property, pieces: []Piec
 shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) -> bool {
 	n := len(pieces)
 	switch short {
-	case .None, .All, .Background, .Mask, .Container, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area, .Animation, .Transition, .Corner_Shape, .Border_Image: return false
+	case .None, .All, .Background, .Mask, .Container, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area, .Animation, .Transition, .Corner_Shape, .Border_Image, .Mask_Border: return false
 	// https://www.w3.org/TR/css-align-3/#place-items-property https://www.w3.org/TR/css-align-3/#place-self-property
 	case .Place_Items: return n <= 2 && longhand_read(c, of_word(.Align_Items), pieces[:1]) && longhand_read(c, of_word(.Justify_Items), pieces[n - 1:])
 	case .Place_Self:  return n <= 2 && longhand_read(c, of_word(.Align_Self), pieces[:1]) && longhand_read(c, of_word(.Justify_Self), pieces[n - 1:])
@@ -2048,7 +2050,7 @@ border_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) ->
 		put(c, of_color(.Border_Top_Color) + i, color)
 	}
 	if short == .Border { // it has no picture then
-		border_image_set(c, {})
+		border_image_set(c, .Border_Image, {})
 	}
 	return true
 }

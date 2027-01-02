@@ -18,7 +18,7 @@ Short :: enum u8 {
 	Row_Insets, Row_Insets_Start, Row_Insets_End, Row_Insets_Cap, Row_Insets_Junction,
 	Both_Insets, Both_Insets_Start, Both_Insets_End, Both_Insets_Cap, Both_Insets_Junction,
 	Both_Cap_Start, Both_Cap_End, Both_Junction_Start, Both_Junction_End,
-	Transition, Baseline_Shift, Text_Emphasis, Corner_Shape, Border_Image,
+	Transition, Baseline_Shift, Text_Emphasis, Corner_Shape, Border_Image, Mask_Border,
 }
 
 @(private)
@@ -301,6 +301,13 @@ KNOWN := [?]Known {
 	{"margin-top", Property(Lengths.Margin_Top), .None},
 	{"margin-trim", Property(P_WORDS + int(Words.Margin_Trim)), .None},
 	{"mask", 0, .Mask},
+	{"mask-border", 0, .Mask_Border},
+	{"mask-border-mode", Property(P_OTHERS + int(Others.Mask_Border_Mode)), .None},
+	{"mask-border-outset", Property(P_OTHERS + int(Others.Mask_Border_Outset)), .None},
+	{"mask-border-repeat", Property(P_OTHERS + int(Others.Mask_Border_Repeat)), .None},
+	{"mask-border-slice", Property(P_OTHERS + int(Others.Mask_Border_Slice)), .None},
+	{"mask-border-source", Property(P_OTHERS + int(Others.Mask_Border_Source)), .None},
+	{"mask-border-width", Property(P_OTHERS + int(Others.Mask_Border_Width)), .None},
 	{"mask-image", Property(P_OTHERS + int(Others.Mask)), .None},
 	{"mask-position", Property(P_OTHERS + int(Others.Mask_Position)), .None},
 	{"mask-repeat", Property(P_OTHERS + int(Others.Mask_Repeat)), .None},

@@ -39,7 +39,7 @@ g_sets: [Short]Property_Set // what each shorthand sets, once that was asked for
 
 // Those that are put together again, a wider one before those that it holds
 @(private, rodata)
-JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Image, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left, .Border_Radius,
+JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Image, .Mask_Border, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left, .Border_Radius,
 	.Corner_Shape, .Overflow, .Gap, .Intrinsic_Size, .Transition, .Font_Variant}
 
 @(private)
@@ -671,7 +671,7 @@ joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) 
 	case .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Corner_Shape, .Overflow, .Gap, .Intrinsic_Size, .Margin_Block, .Margin_Inline,
 	     .Padding_Block, .Padding_Inline, .Inset_Block, .Inset_Inline:
 	case .Transition: return transition_joined(b)
-	case .Border_Image: return border_image_joined(b)
+	case .Border_Image, .Mask_Border: return border_image_joined(b, short)
 	case .Font_Variant: return variant_joined(b)
 	case .Page_Break_Before, .Page_Break_After, .Page_Break_Inside:
 		start := b.out_count
@@ -836,14 +836,16 @@ border_joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok:
 	return important, true
 }
 
-// https://www.w3.org/TR/css-backgrounds-3/#the-border-image
+// https://www.w3.org/TR/css-backgrounds-3/#the-border-image and https://www.w3.org/TR/css-masking-1/#the-mask-border
 @(private = "file")
-border_image_joined :: proc "contextless" (b: ^Block) -> (important, ok: bool) {
+border_image_joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) {
 	start := b.out_count
-	texts: [BORDER_IMAGE_PARTS]string
+	first, count := border_parts(short)
+	all: [MASK_BORDER_PARTS]string
+	texts := all[:count]
 	common := 0 // so many are a word that all properties have
 	for &text, i in texts {
-		p := of_other(.Border_Image_Source) + Property(i)
+		p := first + Property(i)
 		from := b.out_count
 		e := Entry{sets = sets_of(p, .None), property = p}
 		is_important, has := get(b, &e)
@@ -866,7 +868,7 @@ border_image_joined :: proc "contextless" (b: ^Block) -> (important, ok: bool) {
 		return important, true
 	}
 	w := Writer{into = b.out[b.out_count:]}
-	border_image_join(&w, texts)
+	border_image_join(&w, short, texts)
 	b.full |= w.full
 	b.out_count = start + copy(b.out[start:], written(&w))
 	return important, true
@@ -1001,7 +1003,7 @@ is_plain :: proc "contextless" (d: ^Decl) -> bool {
 	#partial switch d.kind {
 	case .Inherit, .Initial, .Unset, .Length, .Percent, .Number, .Color, .Current: return true
 	case .Word: return d.word != .None_Such
-	case .Text: return transition_is(d.property) || is_border_image(d.property)
+	case .Text: return transition_is(d.property) || is_border_part(d.property)
 	}
 	return false
 }
@@ -1058,7 +1060,7 @@ out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
 		}
 		out_number(b, d.number)
 	case .Text:
-		if is_border_image(d.property) {
+		if is_border_part(d.property) {
 			out_border_image(b, &Entry{property = d.property, value = d.span})
 			return
 		}
@@ -1185,27 +1187,27 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 			return
 		}
 	}
-	if e.short == .None && is_border_image(e.property) {
+	if e.short == .None && is_border_part(e.property) {
 		out_border_image(b, e)
 		return
 	}
 	out_tokens(b, e, from, to, 0)
 }
 
-// One of the parts of `border-image`, whose sides are left out if they are as those across from them
+// One of the parts of `border-image` or `mask-border`, whose sides are left out if they are as those across from them
 @(private = "file")
 out_border_image :: proc "contextless" (b: ^Block, e: ^Entry) {
 	c := b.c
 	from, to := int(e.value.at), int(e.value.at + e.value.count)
-	part := int(e.property) - int(of_other(.Border_Image_Source))
+	part, _ := border_part(e.property)
 	if from == to {
-		out(b, BORDER_IMAGE_INITIAL[part])
+		out(b, border_part_initial(e.property))
 		return
 	}
 	pieces: [PIECES_MOST]Piece
 	sizes := Sizes{font = 16, root = 16, line = 18}
 	count, ok := pieces_read(c, from, to, &sizes, &pieces)
-	if !ok || part == 0 || is_common(c, e.value) {
+	if !ok || part == .Source || is_common(c, e.value) {
 		out_tokens(b, e, from, to, 0)
 		return
 	}

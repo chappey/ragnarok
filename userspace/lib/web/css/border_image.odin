@@ -7,24 +7,68 @@ import "lib:web/html"
 The picture that a border can be made of. https://www.w3.org/TR/css-backgrounds-3/#border-images
 
 The values stay texts until something is drawn, and an empty one is what the property begins with. Where a picture cannot be had
-a border looks as its style says. Left out: a cross-fade(), which counts as such a picture, and what a filter() does.
+a border looks as its style says. `mask-border` has the same parts and one more, and is only told back and moved between.
+https://www.w3.org/TR/css-masking-1/#mask-borders Left out: what it hides, a cross-fade(), which counts as such a picture, and what a filter() does.
 */
 
 @(private)
 BORDER_IMAGE_PARTS :: 5
+@(private)
+MASK_BORDER_PARTS  :: 6
 
 // In the order of Others
+@(private)
+Border_Part :: enum u8 {
+	Source, Slice, Width, Outset, Repeat,
+	Mode, // only of a mask
+}
+
 @(private, rodata)
 BORDER_IMAGE_INITIAL := [BORDER_IMAGE_PARTS]string{"none", "100%", "1", "0", "stretch"}
+@(private, rodata)
+MASK_BORDER_INITIAL := [MASK_BORDER_PARTS]string{"none", "0", "auto", "0", "stretch", "alpha"}
 
 @(private)
 is_border_image :: proc "contextless" (p: Property) -> bool {
 	return p >= of_other(.Border_Image_Source) && p <= of_other(.Border_Image_Repeat)
 }
 
+@(private)
+is_mask_border :: proc "contextless" (p: Property) -> bool {
+	return p >= of_other(.Mask_Border_Source) && p <= of_other(.Mask_Border_Mode)
+}
+
+@(private)
+is_border_part :: proc "contextless" (p: Property) -> bool {
+	return is_border_image(p) || is_mask_border(p)
+}
+
+// Which part one of these properties is, and of which shorthand
+@(private)
+border_part :: proc "contextless" (p: Property) -> (part: Border_Part, short: Short) {
+	short = .Mask_Border if is_mask_border(p) else .Border_Image
+	first, _ := border_parts(short)
+	return Border_Part(p - first), short
+}
+
+// The first property of such a shorthand, and how many there are
+@(private)
+border_parts :: proc "contextless" (short: Short) -> (first: Property, count: int) {
+	if short == .Mask_Border {
+		return of_other(.Mask_Border_Source), MASK_BORDER_PARTS
+	}
+	return of_other(.Border_Image_Source), BORDER_IMAGE_PARTS
+}
+
+@(private)
+border_part_initial :: proc "contextless" (p: Property) -> string {
+	part, short := border_part(p)
+	return MASK_BORDER_INITIAL[part] if short == .Mask_Border else BORDER_IMAGE_INITIAL[part]
+}
+
 // How many of the pieces are a value for that property, from the first one on. 0: there is none.
 @(private)
-border_image_take :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> (count: int) {
+border_image_take :: proc "contextless" (c: ^Sheets, part: Border_Part, pieces: []Piece) -> (count: int) {
 	numbers := 0
 	filled := false
 	for piece, i in pieces {
@@ -33,17 +77,19 @@ border_image_take :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece)
 			break
 		}
 		is_good := !(d.number < 0) || d.computed
-		#partial switch p {
-		case .Border_Image_Source:
+		#partial switch part {
+		case .Source:
 			is_picture := d.kind == .Text && d.unit != .Q || d.kind == .Nothing && d.span.count > 0
 			return int(is_picture || d.kind == .Word && d.word == .None)
-		case .Border_Image_Repeat:
+		case .Mode:
+			return int(d.kind == .Word && (html.same(text_of(c, piece.name), "alpha") || html.same(text_of(c, piece.name), "luminance")))
+		case .Repeat:
 			if i == 2 || d.kind != .Word || d.word != .Stretch && d.word != .Repeat && d.word != .Round && d.word != .Space {
 				return i
 			}
 			count += 1
 			continue
-		case .Border_Image_Slice: // `fill` stands in front of the numbers or behind them
+		case .Slice: // `fill` stands in front of the numbers or behind them
 			if d.kind == .Word && !filled && html.same(text_of(c, piece.name), "fill") {
 				filled = true
 				count += 1
@@ -53,7 +99,7 @@ border_image_take :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece)
 				continue
 			}
 			is_good &&= d.kind == .Number || d.kind == .Percent && d.color == 0
-		case .Border_Image_Width: is_good &&= d.kind == .Number || d.kind == .Percent || d.kind == .Length || d.kind == .Word && d.word == .Auto
+		case .Width: is_good &&= d.kind == .Number || d.kind == .Percent || d.kind == .Length || d.kind == .Word && d.word == .Auto
 		case: is_good &&= d.kind == .Number || d.kind == .Length
 		}
 		if !is_good || numbers == 4 {
@@ -62,7 +108,7 @@ border_image_take :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece)
 		numbers += 1
 		count += 1
 	}
-	return count if numbers > 0 || p == .Border_Image_Repeat else 0
+	return count if numbers > 0 || part == .Repeat else 0
 }
 
 @(private)
@@ -77,24 +123,24 @@ border_image_read :: proc "contextless" (c: ^Sheets, property: Property, short: 
 		return {} if pieces[0].d.word == .None && pieces[0].d.kind == .Word else pieces_text(pieces)
 	}
 	if short == .None {
-		if border_image_take(c, Others(int(property) - P_OTHERS), pieces[:n]) != n {
+		part, _ := border_part(property)
+		if border_image_take(c, part, pieces[:n]) != n {
 			return false
 		}
 		put(c, property, {kind = .Text, span = text(pieces[:n])})
 		return true
 	}
-	texts: [BORDER_IMAGE_PARTS]Span
-	has: [BORDER_IMAGE_PARTS]bool
-	take :: proc "contextless" (c: ^Sheets, part: Others, pieces: []Piece, at: ^int, texts: ^[BORDER_IMAGE_PARTS]Span, has: ^[BORDER_IMAGE_PARTS]bool) -> bool {
-		i := int(part) - int(Others.Border_Image_Source)
-		if at^ >= len(pieces) || has[i] {
+	texts: [Border_Part]Span
+	has: [Border_Part]bool
+	take :: proc "contextless" (c: ^Sheets, part: Border_Part, pieces: []Piece, at: ^int, texts: ^[Border_Part]Span, has: ^[Border_Part]bool) -> bool {
+		if at^ >= len(pieces) || has[part] {
 			return false
 		}
 		count := border_image_take(c, part, pieces[at^:])
 		if count == 0 {
 			return false
 		}
-		texts[i], has[i] = text(pieces[at^:][:count]), true
+		texts[part], has[part] = text(pieces[at^:][:count]), true
 		at^ += count
 		return true
 	}
@@ -114,29 +160,33 @@ border_image_read :: proc "contextless" (c: ^Sheets, property: Property, short: 
 		if pieces[at].comma || pieces[at].slash {
 			return false
 		}
-		if take(c, .Border_Image_Source, pieces[:n], &at, &texts, &has) || take(c, .Border_Image_Repeat, pieces[:n], &at, &texts, &has) {
+		if take(c, .Source, pieces[:n], &at, &texts, &has) || take(c, .Repeat, pieces[:n], &at, &texts, &has) {
 			continue
 		}
-		take(c, .Border_Image_Slice, pieces[:n], &at, &texts, &has) or_return
+		if short == .Mask_Border && take(c, .Mode, pieces[:n], &at, &texts, &has) {
+			continue
+		}
+		take(c, .Slice, pieces[:n], &at, &texts, &has) or_return
 		behind := slashes(c, pieces[:n], at)
 		if behind == 1 {
-			take(c, .Border_Image_Width, pieces[:n], &at, &texts, &has) or_return
+			take(c, .Width, pieces[:n], &at, &texts, &has) or_return
 			behind = slashes(c, pieces[:n], at) + 1
 		}
 		switch behind {
 		case 0, 1:
-		case 2: take(c, .Border_Image_Outset, pieces[:n], &at, &texts, &has) or_return
+		case 2: take(c, .Outset, pieces[:n], &at, &texts, &has) or_return
 		case: return false
 		}
 	}
-	border_image_set(c, texts)
+	border_image_set(c, short, texts)
 	return true
 }
 
 @(private)
-border_image_set :: proc "contextless" (c: ^Sheets, texts: [BORDER_IMAGE_PARTS]Span) {
-	for one, i in texts {
-		put(c, of_other(.Border_Image_Source) + Property(i), {kind = .Text, span = one})
+border_image_set :: proc "contextless" (c: ^Sheets, short: Short, texts: [Border_Part]Span) {
+	first, count := border_parts(short)
+	for i in 0 ..< count {
+		put(c, first + Property(i), {kind = .Text, span = texts[Border_Part(i)]})
 	}
 }
 
@@ -148,10 +198,11 @@ sides_needed :: proc "contextless" (v: [4]$T) -> int {
 
 // The shorthand of these, as short as it can be
 @(private)
-border_image_join :: proc "contextless" (w: ^Writer, texts: [BORDER_IMAGE_PARTS]string) {
-	is_own: [BORDER_IMAGE_PARTS]bool
+border_image_join :: proc "contextless" (w: ^Writer, short: Short, texts: []string) {
+	is_own: [MASK_BORDER_PARTS]bool
+	first, _ := border_parts(short)
 	for text, i in texts {
-		is_own[i] = text != BORDER_IMAGE_INITIAL[i]
+		is_own[i] = text != border_part_initial(first + Property(i))
 	}
 	from := w.count
 	part :: proc "contextless" (w: ^Writer, from: int, text: string) {
@@ -174,6 +225,9 @@ border_image_join :: proc "contextless" (w: ^Writer, texts: [BORDER_IMAGE_PARTS]
 	}
 	if is_own[4] {
 		part(w, from, texts[4])
+	}
+	if is_own[5] {
+		part(w, from, texts[5])
 	}
 	write(w, "none" if w.count == from else "")
 }
