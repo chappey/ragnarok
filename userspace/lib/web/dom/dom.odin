@@ -200,7 +200,7 @@ Hooks :: struct {
 	// Its pixels, until the next picture is asked for, and whether scripts of this page may read them. None if they are not there
 	picture_pixels: proc "contextless" (user_ptr: rawptr, img: html.Ref) -> (pixels: draw.Surface, is_ours: bool),
 	// What this site keeps, for good or, if not `lasts`, for as long as its tab is open. nil if it may not. The same one each
-	// time while the page is there.
+	// time while the page is there. Without this hook, both are in the memory of the scripts and go with the page.
 	store:     proc "contextless" (user_ptr: rawptr, lasts: bool) -> ^Store,
 	// What the site keeps for IndexedDB, or nil. With `room` it should be able to take so many bytes more, if there is memory
 	// for them. It is always the same Base while the page is there.
@@ -404,6 +404,7 @@ Dom :: struct {
 	ask_serial: u32,
 	sockets:   [SOCKETS_MOST]Socket,
 	base_live, base_opens, base_links: ^js.Array, // transactions, databases that are to be opened, and those that are open
+	stores:    [2]struct {using store: Store, memory: ^js.Buffer}, // without Hooks.store, see own_store
 	base_due:  bool, // base_run is on its way
 	base_turn: int, // which of them had the last turn
 	has_thrown: bool, // one who was told of an event did not get through
@@ -468,6 +469,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	asks_open(d)
 	players_open(d)
 	base_open_page(d)
+	d.stores = {}
 	d.sockets, d.socket_serial = {}, 0
 	d.workers, d.worker_serial, d.is_closing = {}, 0, false
 	if tree_open(d); p != nil {
@@ -842,6 +844,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	players_mark(d)
 	sockets_mark(d)
 	base_mark(d)
+	stores_mark(d)
 	workers_mark(d)
 	js.vm_mark(vm, d.event)
 	js.vm_mark(vm, d.script)
@@ -936,13 +939,13 @@ the native returns. `taken` is how much is in use there, so that there can be se
 from the other side, and could reach the second one while it writes the first: so it wants to know `taken` as well.
 */
 @(private)
-text_take :: proc "contextless" (d: ^Dom, s: ^js.String, taken: ^int) -> (text: string, ok: bool) {
+text_take :: proc "contextless" (d: ^Dom, s: ^js.String, taken: ^int, halves := false) -> (text: string, ok: bool) {
 	size := js.string_bytes(s)
 	if size == 0 {
 		return js.string_text(s, nil), true
 	}
 	spend(d, size / 64)
-	return js.string_text(s, bytes_take(d, size, taken) or_return), true
+	return js.string_text(s, bytes_take(d, size, taken) or_return, halves), true
 }
 
 @(private)
@@ -998,9 +1001,9 @@ name_take :: proc "contextless" (s: ^js.String, buffer: ^[256]u8, folds: bool) -
 }
 
 @(private)
-text_value :: proc "contextless" (vm: ^VM, text: string) -> (v: Value, ok: bool) {
+text_value :: proc "contextless" (vm: ^VM, text: string, halves := false) -> (v: Value, ok: bool) {
 	spend(of(vm), len(text) / 64)
-	s := js.string_new(vm, text)
+	s := js.string_new(vm, text, halves)
 	return js.string_value(s), s != nil
 }
 

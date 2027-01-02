@@ -2,6 +2,7 @@
 package dom
 
 import "lib:strconv"
+import "lib:net/url"
 import "lib:web/html"
 import "lib:web/js"
 
@@ -9,10 +10,12 @@ import "lib:web/js"
 What a site keeps here: localStorage and sessionStorage. https://html.spec.whatwg.org/multipage/webstorage.html
 
 A Store is one block of memory with its keys and values as UTF-8, one behind the other in the order in which the keys came,
-so that the caller can write it to a file as it is. All procedures check it as if a stranger had written it.
+so that the caller can write it to a file as it is. Half a pair of surrogates is there as if UTF-8 could say it. All procedures check it as if a stranger had written it.
 */
 
 STORE_BYTES :: 1 << 20 // our choice. Browsers have about five times that
+@(private)
+OWN_STORE_BYTES :: 256 << 10 // our choice, for each of the two in the memory of the scripts
 
 Store :: struct {
 	bytes:   []u8,
@@ -115,14 +118,41 @@ STORAGE_CLASS := js.Host_Class{find = storage_find, put = storage_put, remove = 
 // The caller may have none for this page. It is asked each time, as it may have written it to the disk and let go of it.
 @(private)
 store_of :: proc "contextless" (d: ^Dom, h: ^js.Host) -> (s: ^Store, ok: bool) {
+	lasts := slot(h, 0)^ == js.TRUE
 	if d.hooks.store != nil {
-		s = d.hooks.store(d.hooks.user_ptr, slot(h, 0)^ == js.TRUE)
+		s = d.hooks.store(d.hooks.user_ptr, lasts)
+	} else {
+		s = own_store(d, lasts) or_return
 	}
 	if s == nil {
 		return nil, throw_dom(d, .Security, "This page cannot keep anything")
 	}
 	spend(d, s.used / 64)
 	return s, true
+}
+
+// Without such a hook a site has its stores in the memory of the scripts, until the page goes. nil if the page is of no site.
+@(private)
+own_store :: proc "contextless" (d: ^Dom, lasts: bool) -> (s: ^Store, ok: bool) {
+	buffer: [url.BYTES_MOST]u8
+	if origin_write(d.address, buffer[:]) == "null" {
+		return nil, true
+	}
+	own := &d.stores[int(lasts)]
+	if own.memory == nil {
+		own.memory = js.vm_new_buffer(&d.vm, OWN_STORE_BYTES) or_return
+		own.store = {bytes = own.memory.bytes[:OWN_STORE_BYTES]}
+	}
+	return &own.store, true
+}
+
+@(private)
+stores_mark :: proc "contextless" (d: ^Dom) {
+	for own in d.stores {
+		if own.memory != nil {
+			js.vm_mark(&d.vm, js.object_value(own.memory))
+		}
+	}
 }
 
 @(private)
@@ -145,7 +175,7 @@ storage_key :: proc "contextless" (d: ^Dom, key: Value, buffer: []u8, taken: ^in
 	if js.is_int(key) {
 		return js.number_text(buffer, f64(js.as_int(key))), true
 	}
-	return text_take(d, js.as_string(key), taken)
+	return text_take(d, js.as_string(key), taken, halves = true)
 }
 
 @(private)
@@ -157,7 +187,7 @@ storage_find :: proc "contextless" (vm: ^VM, h: ^js.Host, key: Value) -> (value:
 	name := storage_key(d, key, digits[:], &taken) or_return
 	text: string
 	if text, _, has = store_find(s, name); has {
-		value = text_value(vm, text) or_return
+		value = text_value(vm, text, halves = true) or_return
 	}
 	return value, js.PLAIN, has, true
 }
@@ -168,7 +198,7 @@ storage_set :: proc "contextless" (d: ^Dom, h: ^js.Host, key: Value, value: ^js.
 	digits: [32]u8
 	taken := 0
 	name := storage_key(d, key, digits[:], &taken) or_return
-	text := text_take(d, value, &taken) or_return
+	text := text_take(d, value, &taken, halves = true) or_return
 	return store_put(s, name, text) || throw_dom(d, .Quota_Exceeded, "This site has no room for that")
 }
 
@@ -202,7 +232,7 @@ storage_keys :: proc "contextless" (vm: ^VM, h: ^js.Host, list: ^js.Array, all: 
 		if number, digits := strconv.read_u64(key); digits == len(key) && digits > 0 && number < 1 << 31 && (digits == 1 || key[0] != '0') {
 			v = js.int_value(i32(number)) // as the engine asks for it
 		} else {
-			v = text_value(vm, key) or_return
+			v = text_value(vm, key, halves = true) or_return
 		}
 		js.array_push(vm, list, v) or_return
 		vm.temps_count = temps
@@ -235,7 +265,7 @@ storage_get_key :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 		key: string
 		key, _, at = store_next(s, at) or_break
 		if left == 0 {
-			return text_value(vm, key)
+			return text_value(vm, key, halves = true)
 		}
 		left -= 1
 	}
@@ -249,11 +279,11 @@ storage_get_item :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	key := arg_string(vm, args, 0) or_return
 	s := store_of(d, h) or_return
 	taken := 0
-	value, _, has := store_find(s, text_take(d, key, &taken) or_return)
+	value, _, has := store_find(s, text_take(d, key, &taken, halves = true) or_return)
 	if !has {
 		return js.NULL, true
 	}
-	return text_value(vm, value)
+	return text_value(vm, value, halves = true)
 }
 
 @(private)
@@ -274,7 +304,7 @@ storage_remove_item :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 	key := arg_string(vm, args, 0) or_return
 	s := store_of(d, h) or_return
 	taken := 0
-	store_remove(s, text_take(d, key, &taken) or_return)
+	store_remove(s, text_take(d, key, &taken, halves = true) or_return)
 	return js.UNDEFINED, true
 }
 
