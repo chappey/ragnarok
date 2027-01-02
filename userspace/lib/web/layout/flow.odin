@@ -1111,14 +1111,19 @@ placing_try :: proc "contextless" (l: ^Layout, p: ^Placing, option: css.Option) 
 	if in_part { // and no margin
 		margins = {}
 	}
-	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], p.word[0], margins[0], margins[1], &b.margin[.Left], &b.margin[.Right], turned = turned, back = p.back)
-	y := abs_place(insets[1], {y0, y1}, {static.y, static.y + static.h}, b.h, own[1], p.word[1], margins[2], margins[3], &b.margin[.Top], &b.margin[.Bottom], true, turned = b.flipped.y)
+	begins := css.flow_axes(&l.c.styles[l.boxes[around if around != 0 else 1].style]).back
+	sides: [2]css.Word
+	for i in 0 ..< 2 {
+		sides[i] = side_word(own[i], begins[i], css.flow_axes(s).back[i])
+	}
+	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, sides[0], p.word[0], margins[0], margins[1], &b.margin[.Left], &b.margin[.Right], {area.x, area.x + area.w}, begins.x != b.flipped.x, turned = turned, back = p.back)
+	y := abs_place(insets[1], {y0, y1}, {static.y, static.y + static.h}, b.h, sides[1], p.word[1], margins[2], margins[3], &b.margin[.Top], &b.margin[.Bottom], {area.y, area.y + area.h}, begins.y != b.flipped.y, true, turned = b.flipped.y)
 	if in_part {
 		x = b.margin[.Left] + part_place(l, box, holder, &part, 0, {x0, x1}, b.w + across(b.margin), own[0])
 		y = b.margin[.Top] + part_place(l, box, holder, &part, 1, {y0, y1}, b.h + upright(b.margin), own[1])
 	}
 	if stands := ([2]bool{is_auto(insets[0][0]) && is_auto(insets[0][1]), is_auto(insets[1][0]) && is_auto(insets[1][1])}); p.in_strip && stands != {} { // first comes its place in there, and then where that is
-		own_y := y if stands.y else abs_place({{kind = .Auto}, {kind = .Auto}}, {}, {static.y, static.y + static.h}, b.h, own[1], p.word[1], {}, {}, &b.margin[.Top], &b.margin[.Bottom], true)
+		own_y := y if stands.y else abs_place({{kind = .Auto}, {kind = .Auto}}, {}, {static.y, static.y + static.h}, b.h, own[1], p.word[1], {}, {}, &b.margin[.Top], &b.margin[.Bottom], down = true)
 		to_x, to_y := place_out(l, b.parent, holder, p.item, x if stands.x else static.x, own_y)
 		x = to_x if stands.x else x
 		y = to_y if stands.y else y
@@ -1144,10 +1149,28 @@ placing_try :: proc "contextless" (l: ^Layout, p: ^Placing, option: css.Option) 
 	return
 }
 
+// On which side a word for itself puts a positioned box: .Start is the left or the top, wherever its containing block or the box itself begins.
+// https://www.w3.org/TR/css-align-3/#positional-values
+@(private = "file")
+side_word :: proc "contextless" (word: css.Word, back, own_back: bool) -> css.Word {
+	#partial switch word {
+	case .Center, .Safe_Center: return .Center
+	case .Left: return .Start
+	case .Right: return .End
+	case .Start, .Flex_Start, .Safe_Flex_Start, .Baseline: return .End if back else .Start
+	case .End, .Flex_End, .Safe_End: return .Start if back else .End
+	case .Self_Start: return .End if own_back else .Start
+	case .Self_End: return .Start if own_back else .End
+	}
+	return word
+}
+
 // Where the border box begins in one direction, between `room` or in the place that it would have had, which can begin at the right.
+// `own` is from side_word. What does not fit is moved back into `whole`, the containing block, which begins at its end if `ends`.
+// https://www.w3.org/TR/css-align-3/#auto-safety-position
 // https://www.w3.org/TR/css-position-3/#abspos-margins https://www.w3.org/TR/css-position-3/#abspos-alignment
 @(private)
-abs_place :: proc "contextless" (inset: [2]css.Len, room, static: [2]f32, size: f32, own, word: css.Word, before, after: css.Len, margin, margin_after: ^f32, down := false, turned := false, back := false) -> f32 {
+abs_place :: proc "contextless" (inset: [2]css.Len, room, static: [2]f32, size: f32, own, word: css.Word, before, after: css.Len, margin, margin_after: ^f32, whole := [2]f32{}, ends := false, down := false, turned := false, back := false) -> f32 {
 	left, right := !is_auto(inset[0]), !is_auto(inset[1])
 	if !left && !right {
 		spare := static[1] - static[0] - size - margin^ - margin_after^
@@ -1167,9 +1190,14 @@ abs_place :: proc "contextless" (inset: [2]css.Len, room, static: [2]f32, size: 
 	case is_auto(before): margin^ = spare
 	case is_auto(after):
 	case:
-		#partial switch aligned(own, spare) {
-		case .Center: return room[0] + margin^ + max(spare, 0) / 2
-		case .End, .Flex_End, .Self_End, .Right: return room[0] + margin^ + max(spare, 0)
+		#partial switch own {
+		case .Start, .Center, .End:
+			at := room[0] + (spare / 2 if own == .Center else spare if own == .End else 0)
+			if spare < 0 && own != (.End if ends else .Start) { // from where the block begins it can go on
+				low, high := min(room[0], whole[0]), max(room[1], whole[1]) - size - margin^ - margin_after^
+				at = min(max(at, low), high) if ends else max(min(at, high), low)
+			}
+			return at + margin^
 		case .Auto, .Normal, .Stretch: return room[0] + margin^ + (spare if turned else 0) // the inset at its end does not count
 		}
 	}
