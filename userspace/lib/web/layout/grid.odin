@@ -1,5 +1,6 @@
 package layout
 
+import "lib:math"
 import "lib:web/css"
 
 /*
@@ -1320,11 +1321,7 @@ axis_size :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, room: f32, fi
 	}
 	if any_fr {
 		fr := fr_find(l, p, which, tracks, room)
-		for &t in tracks {
-			if t.most.kind == .Fr && !t.gone {
-				t.base = max(t.base, fr * t.most.fr)
-			}
-		}
+		fr_share(tracks, fr, room < 0)
 	}
 	// https://www.w3.org/TR/css-grid-1/#algo-stretch
 	if fills && room >= 0 {
@@ -1337,6 +1334,34 @@ axis_size :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, room: f32, fi
 				t.base += free / f32(autos) if t.most.kind == .Auto && !t.gone else 0
 			}
 		}
+	}
+}
+
+// Gives the tracks in fr what they get. Our choice: where one of them ends is counted in 64ths of a pixel, so that a third of the
+// room is not by chance right between two pixels. The last one has what is left, and all of them are as large as without that.
+// `asks`: there is no room yet, and they say how much they need. Then each is rounded up, for what is in it to fit later.
+@(private = "file")
+fr_share :: proc "contextless" (tracks: []css.Track, fr: f32, asks: bool) {
+	PARTS :: 64
+	CLOSE :: 0.05 // what is whole already can be a bit off
+	last := -1
+	for t, i in tracks {
+		last = i if t.most.kind == .Fr && !t.gone && fr * t.most.fr > t.base else last
+	}
+	end, given := f32(0), f32(0)
+	for &t, i in tracks[:last + 1] {
+		size := fr * t.most.fr
+		if t.most.kind != .Fr || t.gone || size <= t.base {
+			continue
+		}
+		if asks {
+			t.base = math.ceil(size * PARTS - CLOSE) / PARTS
+			continue
+		}
+		end += size
+		size = (end if i == last else math.floor(end * PARTS + CLOSE) / PARTS) - given
+		given += size
+		t.base = max(t.base, size)
 	}
 }
 
