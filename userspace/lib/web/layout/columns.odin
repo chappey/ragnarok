@@ -62,6 +62,7 @@ Slice :: struct {
 	from, to: f32, // in the strip
 	high:     f32, // of the column. The slice is higher if something that cannot be cut goes out of it
 	x, y:     f32, // where that is, from the corner of the content of the box
+	row:      f32, // where its row of columns would begin if nothing was above it in there
 	used:     f32, // how much of it has something in it
 	next:     u32,
 	outer:    u32, // the slice of the outer strip that it is in
@@ -141,14 +142,17 @@ strip_open :: proc "contextless" (l: ^Layout, box: u32, room, inside: f32) -> (n
 	slices_free(l, t)
 	t^ = {box = box, room = room, inside = inside, turned = from_right(s), extra = t.extra, least = t.least}
 	t.tall = css.rare_of(l.c, s).column_height // https://drafts.csswg.org/css-multicol-2/#cwr
-	t.wraps = t.tall > 0 && s.word[.Column_Wrap] != .Nowrap
+	t.wraps = t.tall > 0 && s.word[.Column_Wrap] != .Nowrap || s.word[.Column_Wrap] == .Wrap
+	if t.wraps && t.tall == 0 { // a row is as high as the box then
+		t.tall = max(inside, 0)
+	}
 	t.below = s.size if s.length[.Row_Gap].kind == .Normal else max(length(s.length[.Row_Gap], max(inside, 0)), 0)
 	t.count, t.gap = columns_of(l, s, room)
 	t.w = max((room - f32(t.count - 1) * t.gap) / f32(t.count), 0)
 	if most, ok := height_from(l, box, .Max_Height, -1); ok && inside < 0 {
 		t.inside = max(most - upright(b.pad), 0)
 	}
-	t.fills = s.word[.Column_Fill] == .Auto || t.wraps
+	t.fills = s.word[.Column_Fill] == .Auto
 	return number, t.w
 }
 
@@ -286,9 +290,43 @@ slice_new :: proc "contextless" (l: ^Layout, slice: Slice) -> (number: u32) {
 	return
 }
 
-// The first slice of a new row, that begins at `from` in the strip and at `y` in the box
+// The row of columns that `y` is in, if the one from `row` on is above it or is that: where it begins, and where there is room in it.
+// https://drafts.csswg.org/css-multicol-2/#cwr
 @(private)
-row_begin :: proc "contextless" (l: ^Layout, t: ^Strip, from, y: f32, outer: u32) -> u32 {
+row_at :: proc "contextless" (t: ^Strip, row, y: f32) -> (to_row, to_y: f32) {
+	step := t.tall + t.below
+	if !t.wraps || t.tall == 0 || step <= 0 {
+		return y, y
+	}
+	to_row, to_y = row, y
+	if y <= row + NEAR {
+		return
+	}
+	if rows := (y - row + NEAR) / step; rows < 1e6 {
+		to_row += step * f32(int(rows))
+	}
+	if to_y > to_row + NEAR && to_y >= to_row + t.tall - NEAR {
+		to_row += step
+	}
+	return to_row, max(to_y, to_row)
+}
+
+// Where the row behind that of a slice begins, and the column around that is in
+@(private)
+row_below :: proc "contextless" (l: ^Layout, t: ^Strip, at: u32) -> (y: f32, outer: u32) {
+	s := &l.slices[at]
+	y, outer = s.row + t.tall + t.below, s.outer
+	if t.outer != 0 && outer != 0 && y + t.top + t.tall > l.slices[outer].from + l.slices[outer].high + NEAR { // it is not cut if it can be avoided
+		if next := slice_next(l, t.outer, outer); next != 0 {
+			return l.slices[next].from - t.top, next
+		}
+	}
+	return
+}
+
+// The first slice of a new row, that begins at `from` in the strip and at `y` in the box. `row`: where that row itself begins
+@(private)
+row_begin :: proc "contextless" (l: ^Layout, t: ^Strip, from, y, row: f32, outer: u32) -> u32 {
 	room := ENDLESS
 	if outer != 0 {
 		room = l.slices[outer].from + l.slices[outer].high - t.top - y
@@ -297,10 +335,10 @@ row_begin :: proc "contextless" (l: ^Layout, t: ^Strip, from, y: f32, outer: u32
 		room = min(room, t.inside - y)
 	}
 	if t.tall > 0 {
-		room = min(room, t.tall)
+		room = min(room, row + t.tall - y)
 	}
 	high := max(min(room, t.heights[min(t.segment, SEGMENTS_MOST - 1)]), 1) // https://www.w3.org/TR/css-break-3/#breaking-rules
-	return slice_new(l, {from = from, to = from + high, high = high, x = t.room - t.w if t.turned else 0, y = y, outer = outer, segment = u16(t.segment)})
+	return slice_new(l, {from = from, to = from + high, high = high, x = t.room - t.w if t.turned else 0, y = y, row = row, outer = outer, segment = u16(t.segment)})
 }
 
 // The slice behind another one, which is made if there is none yet. 0: there is no room for it
@@ -311,21 +349,34 @@ slice_next :: proc "contextless" (l: ^Layout, number, at: u32) -> (next: u32) {
 		return s.next
 	}
 	high := s.high
-	if s.spanner == 0 && int(s.column) + 1 >= t.count && t.outer != 0 && s.outer != 0 && (t.inside < 0 || t.inside - s.y - high > NEAR) &&
+	is_over := s.spanner == 0 && int(s.column) + 1 >= t.count
+	is_row_over := t.wraps && (s.y + high >= s.row + t.tall - NEAR if t.tall > 0 else high >= ENDLESS / 2)
+	if is_over && !is_row_over && t.outer != 0 && s.outer != 0 && (t.inside < 0 || t.inside - s.y - high > NEAR) &&
 	   s.y + t.top + high >= l.slices[s.outer].from + l.slices[s.outer].high - NEAR { // all of the column around is used, so it goes on in the next one
 		if outer := slice_next(l, t.outer, s.outer); outer != 0 {
 			t.segment += 1
-			next = row_begin(l, t, s.to, l.slices[outer].from - t.top, outer)
+			y := l.slices[outer].from - t.top
+			next = row_begin(l, t, s.to, y, y - (s.y + high - s.row) if t.wraps && t.tall > 0 else y, outer)
 		}
 	}
-	if next == 0 && s.spanner == 0 && int(s.column) + 1 >= t.count && t.wraps {
+	if next == 0 && is_over && is_row_over {
+		y, outer := s.y + t.below, s.outer
+		if t.tall > 0 {
+			y, outer = row_below(l, t, at)
+		} else { // only as there has to be a cut
+			used := f32(0)
+			for one := t.first; one != 0; one = l.slices[one].next {
+				used = max(used, l.slices[one].used) if l.slices[one].segment == s.segment && l.slices[one].spanner == 0 else used
+			}
+			y += used
+		}
 		t.segment += 1
-		next = row_begin(l, t, s.to, s.y + high + t.below, s.outer)
+		next = row_begin(l, t, s.to, y, y, outer)
 	}
 	if next == 0 {
 		column := min(s.column, 65000) + 1
 		x := f32(f64(column) * (f64(t.room) + f64(t.gap)) / f64(t.count)) if t.w > 0 else f32(column) * t.gap // no sum, for the rounding
-		next = slice_new(l, {from = s.to, to = s.to + high, high = high, x = t.room - t.w - x if t.turned else x, y = s.y, outer = s.outer, column = column, segment = s.segment})
+		next = slice_new(l, {from = s.to, to = s.to + high, high = high, x = t.room - t.w - x if t.turned else x, y = s.y, row = s.row, outer = s.outer, column = column, segment = s.segment})
 	}
 	l.slices[at].next = next
 	return
@@ -1192,25 +1243,35 @@ spanner_put :: proc "contextless" (k: ^Breaker, box: u32, top, y: f32) -> f32 {
 	b.y = from - top
 	b.whole = true
 	at_y := row_y + high + max(from - k.ended, 0)
+	row: f32
+	row, at_y = row_at(t, l.slices[last].row, at_y)
+	if t.wraps && t.tall > 0 && at_y > row + NEAR && at_y + b.h > row + t.tall + NEAR { // it is not cut, so it has a row for itself
+		row += t.tall + t.below
+		at_y = row
+	}
+	if t.wraps && t.tall > 0 && at_y <= row + NEAR && row > l.slices[last].row + NEAR && outer != 0 && t.outer != 0 && row + t.top + t.tall > l.slices[outer].from + l.slices[outer].high + NEAR {
+		if next := slice_next(l, t.outer, outer); next != 0 {
+			outer = next
+			row = l.slices[outer].from - t.top
+			at_y = row
+		}
+	}
 	if outer != 0 && t.outer != 0 && at_y + t.top + b.h > l.slices[outer].from + l.slices[outer].high + NEAR && at_y + t.top > l.slices[outer].from + NEAR {
 		if next := slice_next(l, t.outer, outer); next != 0 {
 			outer = next
 			at_y = l.slices[outer].from - t.top
+			row = at_y
 		}
 	}
-	made := slice_new(l, {from = from, to = from + b.h + margin, high = b.h + margin, y = at_y, used = b.h + margin, outer = outer, spanner = box, segment = u16(t.segment)})
+	made := slice_new(l, {from = from, to = from + b.h + margin, high = b.h + margin, y = at_y, row = row, used = b.h + margin, outer = outer, spanner = box, segment = u16(t.segment)})
 	if made == 0 {
 		return from - top
 	}
 	l.slices[last].next = made
 	t.segment += 1
 	k.ended = from + b.h + margin
-	next_y := at_y + b.h + margin
-	if step := t.tall + t.below; t.wraps && step > 0 { // the rows stay where they would be without it
-		rows := next_y / step
-		next_y = step * (f32(int(rows)) + (1 if rows - f32(int(rows)) > NEAR else 0)) if rows < 1e6 else next_y
-	}
-	next := row_begin(l, t, k.ended, next_y, outer)
+	next_row, next_y := row_at(t, row, at_y + b.h + margin) // the rows stay where they would be without it
+	next := row_begin(l, t, k.ended, next_y, next_row, outer)
 	if next == 0 {
 		return from - top
 	}
@@ -1799,7 +1860,7 @@ strip_run :: proc "contextless" (l: ^Layout, number, outer: u32) -> (high: f32) 
 	for &row in t.rows {
 		row = {short = ENDLESS}
 	}
-	t.first = row_begin(l, t, 0, 0, outer)
+	t.first = row_begin(l, t, 0, 0, 0, outer)
 	if t.first == 0 {
 		return
 	}
@@ -1837,6 +1898,9 @@ strip_run :: proc "contextless" (l: ^Layout, number, outer: u32) -> (high: f32) 
 	}
 	if s := &l.slices[slice_at(l, number, max(end - 2 * NEAR, 0))]; margin > 0 { // what of it has no room there is cut off
 		high = max(high, s.y + min(margin_end - s.from, s.high))
+	}
+	if s := &l.slices[last]; t.wraps && t.tall > 0 { // the last row is as high as the others
+		high = max(s.row + t.tall, s.y + s.high if s.spanner != 0 else 0)
 	}
 	return
 }

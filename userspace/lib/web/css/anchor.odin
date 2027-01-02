@@ -234,7 +234,7 @@ anchor_default :: proc "contextless" (c: ^Sheets, s: ^Style) -> string {
 // https://www.w3.org/TR/css-multicol-1/#multi-column-container
 has_columns :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
 	r := rare_of(c, s)
-	return r.column_width > 0 || r.column_count > 0
+	return r.column_width > 0 || r.column_count > 0 || r.column_height > 0
 }
 
 // https://drafts.csswg.org/css-anchor-position-1/#typedef-position-try-fallbacks-try-tactic
