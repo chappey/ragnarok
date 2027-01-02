@@ -325,6 +325,7 @@ KNOWN := [?]Known {
 	{"outline-style", Property(P_OTHERS + int(Others.Outline_Style)), .None},
 	{"outline-width", Property(P_OTHERS + int(Others.Outline_Width)), .None},
 	{"overflow", 0, .Overflow},
+	{"overflow-clip-margin", Property(P_OTHERS + int(Others.Clip_Margin)), .None},
 	{"overflow-wrap", Property(P_WORDS + int(Words.Overflow_Wrap)), .None},
 	{"overflow-x", Property(P_WORDS + int(Words.Overflow_X)), .None},
 	{"overflow-y", Property(P_WORDS + int(Words.Overflow_Y)), .None},

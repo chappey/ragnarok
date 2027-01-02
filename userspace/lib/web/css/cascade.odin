@@ -1064,6 +1064,16 @@ ratio_put :: proc "contextless" (c: ^Sheets, s: ^Style, ratio: f32, auto: bool) 
 }
 
 @(private)
+clip_margin_put :: proc "contextless" (c: ^Sheets, s: ^Style, margin: Clip_Margin) {
+	if margin == {} && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.clip_margin = margin
+	}
+}
+
+@(private)
 shape_margin_put :: proc "contextless" (c: ^Sheets, s: ^Style, margin: Len) {
 	if margin == {} && s.rare == 0 {
 		return
@@ -1231,6 +1241,9 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	     .Column_Inset_Cap_Start, .Column_Inset_Cap_End, .Column_Inset_Junction_Start, .Column_Inset_Junction_End,
 	     .Row_Inset_Cap_Start, .Row_Inset_Cap_End, .Row_Inset_Junction_Start, .Row_Inset_Junction_End: gap_copy(c, s, from, p, by)
 	case .Aspect_Ratio: ratio_put(c, s, rare_of(c, from).ratio, bool(rare_of(c, from).ratio_auto))
+	case .Clip_Margin:
+		margin := rare_of(c, from).clip_margin
+		clip_margin_put(c, s, {margin.box, margin.out * by})
 	case .Shape_Margin: shape_margin_put(c, s, len_grown(rare_of(c, from).shape_margin, by))
 	case .Shape_Threshold: shape_threshold_put(c, s, rare_of(c, from).shape_threshold)
 	case .Perspective: perspective_put(c, s, rare_of(c, from).perspective * by, bool(rare_of(c, from).has_view))
@@ -1340,6 +1353,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		known := d.kind == .Length
 		intrinsic_put(c, s, p, {max(in_pixels(c, d.number, d.unit, sizes), 0) if known else 0, b16(known), b16(d.color != 0)})
 	case .Aspect_Ratio: ratio_put(c, s, d.number, d.word == .Auto)
+	case .Clip_Margin: clip_margin_put(c, s, {Word(d.color), in_pixels(c, d.number, d.unit, sizes)} if d.kind == .Length else {})
 	case .Shape_Margin: shape_margin_put(c, s, length_make(c, d, sizes))
 	case .Shape_Threshold: shape_threshold_put(c, s, d.number)
 	case .Perspective: perspective_put(c, s, max(in_pixels(c, d.number, d.unit, sizes), 0) if d.kind == .Length else 0, d.kind == .Length)

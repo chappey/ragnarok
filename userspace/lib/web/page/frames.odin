@@ -55,9 +55,10 @@ look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 		switch f.kind {
 		case .Inked:
 		case .Cut:
-			s.clip = cut(s.clip, shifted(f.rect, s.shift))
-			s.painted = cut(s.painted, shifted(f.rect, s.shift))
-			if is_rounded(&p.styles[f.style]) || css.has_border_shape(&p.c, &p.styles[f.style]) {
+			s.clip = cut(s.clip, shifted(f.cut, s.shift))
+			s.painted = cut(s.painted, shifted(f.cut, s.shift))
+			if f.open.x || f.open.y { // https://www.w3.org/TR/css-overflow-3/#corner-clipping
+			} else if is_rounded(&p.styles[f.style]) || css.has_border_shape(&p.c, &p.styles[f.style]) {
 				s.effect = u16(i)
 			}
 			if one := scroll_of(p, f.node, false); one != nil { // by a script
@@ -66,7 +67,7 @@ look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 			}
 		case .Scroll:
 			s.view = shifted(f.rect, s.shift)
-			s.clip, s.painted = cut(s.clip, s.view), cut(s.painted, s.view)
+			s.clip, s.painted = cut(s.clip, shifted(f.cut, s.shift)), cut(s.painted, shifted(f.cut, s.shift))
 			if is_rounded(&p.styles[f.style]) || css.has_border_shape(&p.c, &p.styles[f.style]) {
 				s.effect = u16(i)
 			}
@@ -206,7 +207,7 @@ local :: proc "contextless" (p: ^Page, frame: u16, at: [2]f32, backs := false) -
 			return inside(p.seen[frame].clip, at)
 		}
 		for f := frame; f != space; f = p.frames[f].outer { // nothing is left of its clip, see look
-			if kind := p.frames[f].kind; (kind == .Cut || kind == .Scroll) && !inside(shifted(p.frames[f].rect, p.seen[p.frames[f].outer].shift), at) {
+			if kind := p.frames[f].kind; (kind == .Cut || kind == .Scroll) && !inside(shifted(p.frames[f].cut, p.seen[p.frames[f].outer].shift), at) {
 				return false
 			}
 		}

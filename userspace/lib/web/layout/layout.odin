@@ -242,6 +242,8 @@ Frame :: struct {
 	node:    Id,
 	style:   u32,
 	using rect: Rect, // Cut and Scroll: the padding box. Sticky, Moved and Filtered: the border box
+	cut:     Rect, // Cut and Scroll: what is outside of this is not seen
+	open:    [2]bool, // Cut: on these axes it cuts nothing off
 	all_w, all_h: f32, // Cut and Scroll: how large it is inside
 	limit:   Rect, // Sticky: where it can be. Filtered: of an inline element, the first of its boxes
 	m:       css.Matrix, // Moved
@@ -412,7 +414,7 @@ keeps_of :: proc "contextless" (l: ^Layout, box: u32) -> css.Keeps {
 	return css.keeps_of(l.c, s)
 }
 
-// Whether what <body> says about its background and overflow is for itself, and not for the window.
+// Whether what <body> says about its background is for itself, and not for the window.
 // https://www.w3.org/TR/css-contain-2/#contain-property
 @(private)
 keeps_page :: proc "contextless" (l: ^Layout) -> bool {
@@ -422,6 +424,18 @@ keeps_page :: proc "contextless" (l: ^Layout) -> bool {
 		}
 	}
 	return false
+}
+
+// Whether what <body> says about its overflow is for the window: not if <html> has something to say about that itself.
+// https://www.w3.org/TR/css-overflow-3/#overflow-propagation
+@(private)
+body_is_page :: proc "contextless" (l: ^Layout) -> bool {
+	if id := l.d.html; id != 0 && l.d.nodes[id].user != 0 {
+		if s := css.style_of(l.c, id); s.word[.Overflow_X] != .Visible || s.word[.Overflow_Y] != .Visible {
+			return false
+		}
+	}
+	return !keeps_page(l)
 }
 
 // How large what is in a box counts as if the size of the box has nothing to do with it: 0 for the width, 1 for the height.

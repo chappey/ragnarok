@@ -899,6 +899,13 @@ out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
 	if is_intrinsic(d.property) && d.color != 0 {
 		out(b, "auto ")
 	}
+	if box := Word(d.color); d.property == of_other(.Clip_Margin) && d.kind == .Length && box != .None_Such && box != .Padding_Box {
+		out(b, word_names[box])
+		if d.number == 0 {
+			return
+		}
+		out(b, " ")
+	}
 	#partial switch d.kind {
 	case .Inherit: out(b, "inherit")
 	case .Initial: out(b, "initial")
@@ -1007,7 +1014,7 @@ out_color :: proc "contextless" (b: ^Block, color: u32) {
 has_lengths :: proc "contextless" (e: ^Entry) -> bool {
 	#partial switch e.short {
 	case .None:
-		return int(e.property) < P_WORDS || e.property == of_other(.Font_Size) || e.property == of_other(.Outline_Width) || e.property == of_other(.Outline_Offset) || e.property == of_other(.Rule_Width) || e.property == of_other(.Row_Rule_Width) || is_rule_inset(e.property) || e.property == of_other(.Columns_Width) || e.property == of_other(.Columns_Height) || is_intrinsic(e.property)
+		return int(e.property) < P_WORDS || e.property == of_other(.Font_Size) || e.property == of_other(.Outline_Width) || e.property == of_other(.Outline_Offset) || e.property == of_other(.Rule_Width) || e.property == of_other(.Row_Rule_Width) || is_rule_inset(e.property) || e.property == of_other(.Columns_Width) || e.property == of_other(.Columns_Height) || is_intrinsic(e.property) || e.property == of_other(.Clip_Margin)
 	case .Margin, .Margin_Block, .Margin_Inline, .Padding, .Padding_Block, .Padding_Inline, .Inset, .Inset_Block, .Inset_Inline, .Border, .Border_Top,
 	     .Border_Right, .Border_Bottom, .Border_Left, .Border_Block, .Border_Inline, .Border_Width, .Border_Block_Width, .Border_Inline_Width,
 	     .Border_Radius, .Border_Spacing, .Background_Position, .Gap, .Outline, .Column_Rule, .Intrinsic_Size, .Decoration_Inset,

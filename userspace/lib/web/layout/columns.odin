@@ -2226,7 +2226,8 @@ cut_frame :: proc "contextless" (l: ^Layout, v: ^View, outer: u16, y, h: f32, go
 	if last := &l.frames[l.cut_last]; l.cut_last != 0 && last.outer == outer && last.y == from && last.h == to - from {
 		return l.cut_last
 	}
-	made := frame_add(l, {kind = .Cut, outer = outer, rect = {-1e6, from, 1.1e7, to - from}})
+	r := Rect{-1e6, from, 1.1e7, to - from}
+	made := frame_add(l, {kind = .Cut, outer = outer, rect = r, cut = r})
 	if made != outer {
 		l.cut_last = made
 	}

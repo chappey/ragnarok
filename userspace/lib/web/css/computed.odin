@@ -672,6 +672,14 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		}
 	case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left: span_put(c, t, rare.corners[at - int(of_other(.Corner_Top_Left))], "round")
 	case .Border_Shape:      span_put(c, t, rare.border_shape, "none")
+	case .Clip_Margin:
+		margin := rare.clip_margin
+		named := margin.box != .None_Such && margin.box != .Padding_Box
+		put(t, word_names[margin.box] if named else "")
+		put(t, " " if named && margin.out != 0 else "")
+		if !named || margin.out != 0 {
+			pixels_put(t, margin.out)
+		}
 	case .Shape_Margin:      length_put(t, rare.shape_margin)
 	case .Shape_Threshold:   number_put(t, rare.shape_threshold)
 	case .Anchor_Name:       span_put(c, t, rare.anchor_name, "none")

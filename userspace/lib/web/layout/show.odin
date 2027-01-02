@@ -224,7 +224,7 @@ context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, on
 		if next.order < FLOAT { // behind all others but the box itself, and before those that went there already
 			outs_move(l, begin, back)
 			back += l.out_count - begin
-		} else if style(l, next.box).word[.Position] == .Static && keeps_of(l, next.box) & {.Layout, .Paint} != {} {
+		} else {
 			bars_last(l, frames, next.frame)
 		}
 	}
@@ -232,7 +232,7 @@ context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, on
 }
 
 // Moves the bars of what scrolls `frame` behind all that is drawn so far, as they lie on what is in there. `frames` is how many
-// there were before this context. (Limit: only asked for what waits just because of `contain`. Others in there cover the bars.)
+// there were before this context.
 @(private = "file")
 bars_last :: proc "contextless" (l: ^Layout, frames: int, frame: u16) {
 	for at := frame; at != 0 && int(at) >= frames; at = l.frames[at].outer {
@@ -315,7 +315,7 @@ out_add :: proc "contextless" (l: ^Layout, out: Out, hangs := f32(0)) {
 	}
 	l.outs[l.out_count] = out
 	l.out_count += 1
-	if out.w > hangs { // nobody has to scroll to spaces at the end of a line
+	if out.w > hangs && out.kind != .Outline { // nobody has to scroll to spaces at the end of a line, or to what takes no room
 		extent_note(l, out.frame, {out.x, out.y, out.w - hangs, out.h})
 	}
 	if out.w <= 0 || out.h <= 0 {
@@ -343,10 +343,15 @@ extent_note :: proc "contextless" (l: ^Layout, frame: u16, r: Rect) {
 		case .Cut:
 			f.all_w = max(f.all_w, r.x + r.w - f.x)
 			f.all_h = max(f.all_h, r.y + r.h - f.y)
-			right, bottom := min(r.x + r.w, f.x + f.w), min(r.y + r.h, f.y + f.h)
-			r.x, r.y = max(r.x, f.x), max(r.y, f.y)
+			right, bottom := min(r.x + r.w, f.cut.x + f.cut.w), min(r.y + r.h, f.cut.y + f.cut.h)
+			r.x, r.y = max(r.x, f.cut.x), max(r.y, f.cut.y)
 			r.w, r.h = right - r.x, bottom - r.y
-			if r.w <= 0 || r.h < 0 {
+			if f.open.y && r.w <= 0 { // it can still be scrolled to on the other axis
+				r.x, r.w = clamp(r.x, f.cut.x, f.cut.x + f.cut.w), 0
+			} else if f.open.x && r.h < 0 {
+				r.y, r.h = clamp(r.y, f.cut.y, f.cut.y + f.cut.h), 0
+			}
+			if r.w <= 0 && !f.open.y || r.h < 0 {
 				return
 			}
 		case .Scroll:
@@ -1001,7 +1006,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		}
 	}
 	if is_skipping(l, b) { // what is in it has its place, for scripts, but in a frame where nothing is seen. https://www.w3.org/TR/css-contain-2/#content-visibility
-		place.frame = frame_add(l, {kind = .Cut, outer = own, style = b.style, rect = {x, y, 0, 0}})
+		place.frame = frame_add(l, {kind = .Cut, outer = own, style = b.style, rect = {x, y, 0, 0}, cut = {x, y, 0, 0}})
 		if place.frame == own {
 			return own, false
 		}
@@ -1012,7 +1017,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	is_visible := across_ == .Visible && down == .Visible
 	keeps := keeps_of(l, place.box)
 	cuts_all := .Paint in keeps // https://www.w3.org/TR/css-contain-2/#containment-paint
-	is_page := b.node != 0 && (b.node == l.d.html || b.node == l.d.body && !keeps_page(l))
+	is_page := b.node != 0 && (b.node == l.d.html || b.node == l.d.body && body_is_page(l))
 	if is_visible && !cuts_all || is_page || b.kind == .Row || b.kind == .Group {
 		if .Layout in keeps && !is_page && b.first != 0 { // https://www.w3.org/TR/css-contain-2/#containment-layout
 			frame.kind, frame.node = .Inked, 0
@@ -1029,17 +1034,41 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		top, bottom := frame.y if v.is_first else max(frame.y, v.top), min(frame.y + frame.h, v.under if b.goes_out else v.bottom)
 		frame.y, frame.h = top, max(bottom - top, 0)
 	}
+	frame.cut = cut_rect(l, place.box, {x, y, b.w, b.h})
+	if scrolls(across_) {
+		r := frame.cut
+		frame.cut.x, frame.cut.y = max(r.x, frame.x), max(r.y, frame.y)
+		frame.cut.w, frame.cut.h = max(min(r.x + r.w, frame.x + frame.w) - frame.cut.x, 0), max(min(r.y + r.h, frame.y + frame.h) - frame.cut.y, 0)
+	}
 	if is_visible { // no script can scroll it
 		frame.node = 0
 	}
 	if frame.kind == .Cut && across_ == .Visible && !cuts_all { // only `clip` leaves the other direction as it is
-		frame.x, frame.w = -1e6, 1.1e7
+		frame.cut.x, frame.cut.w, frame.open.x = -1e6, 1.1e7, true
 	}
 	if frame.kind == .Cut && down == .Visible && !cuts_all {
-		frame.y, frame.h = -1e6, 1.1e7
+		frame.cut.y, frame.cut.h, frame.open.y = -1e6, 1.1e7, true
 	}
 	place.frame = frame_add(l, frame)
 	return own, true
+}
+
+// What a box at `r` shows of what is in it, as far as that is in this slice
+@(private)
+cut_rect :: proc "contextless" (l: ^Layout, box: u32, r: Rect) -> Rect {
+	b, s := &l.boxes[box], style(l, box)
+	edge := css.cut_edge(l.c, s)
+	less: [css.Side]f32
+	for &one, side in less {
+		border := s.length[css.Lengths(int(css.Lengths.Border_Top_Width) + int(side))].px
+		one = (0 if edge.box == .Border_Box else b.pad[side] if edge.box == .Content_Box else border) - edge.out
+	}
+	top, bottom := r.y + less[.Top], r.y + r.h - less[.Bottom]
+	if l.view != 0 && !l.whole {
+		v := &l.views[l.view]
+		top, bottom = top if v.is_first else max(top, v.top), min(bottom, v.under if b.goes_out else v.bottom)
+	}
+	return {r.x + less[.Left], top, max(r.w - less[.Left] - less[.Right], 0), max(bottom - top, 0)}
 }
 
 // Whether a fixed box goes by the window, although it has the frame of a clip-path around it

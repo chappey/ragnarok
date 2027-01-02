@@ -133,16 +133,21 @@ radii_inside :: proc "contextless" (radii: Radii, top, right, bottom, left: f32)
 
 // Those of a line around a box, at that distance. They keep their center, unless a corner is nearly sharp.
 // https://www.w3.org/TR/css-backgrounds-3/#shadow-shape
+// With the size of that box, one that is round all over stays so. https://drafts.csswg.org/css-borders-4/#corner-shaping
 @(private)
-radii_around :: proc "contextless" (radii: Radii, out: f32) -> Radii {
+radii_around :: proc "contextless" (radii: Radii, out: f32, size := [2]f32{}) -> Radii {
 	r := radii
 	for &one in r {
 		if one == {} {
 			continue
 		}
+		covered := f32(0)
+		if size.x > 0 && size.y > 0 {
+			covered = min(2 * one.x / size.x, 2 * one.y / size.y, 1)
+		}
 		for &radius in one[:2] {
 			part := min(radius / out, 1) - 1 if out > 0 else 0
-			radius = max(radius + out * (1 + part * part * part) * bend_part(one.z), 0)
+			radius = max(radius + out * (1 + part * part * part * (1 - covered * covered * covered)) * bend_part(one.z), 0)
 		}
 	}
 	return r
@@ -205,7 +210,24 @@ rounded_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [
 		return
 	}
 	radii := radii_of(&p.c, s, f.w + border[int(css.Side.Left)] + border[int(css.Side.Right)], f.h + border[int(css.Side.Top)] + border[int(css.Side.Bottom)])
-	radii = radii_inside(radii, border[int(css.Side.Top)], border[int(css.Side.Right)], border[int(css.Side.Bottom)], border[int(css.Side.Left)])
+	edge := css.cut_edge(&p.c, s)
+	less: [4]f32
+	is_inside := true
+	for &one, i in less {
+		one = 0 if edge.box == .Border_Box else border[i]
+		if edge.box == .Content_Box {
+			one += s.length[css.Lengths(int(css.Lengths.Padding_Top) + i)].px
+		}
+		is_inside &&= one >= edge.out
+	}
+	// As browsers do, what reaches out of the box goes around the corners of the one that it is measured from
+	out := edge.out if !is_inside else 0
+	less -= edge.out - out
+	radii = radii_inside(radii, less[int(css.Side.Top)], less[int(css.Side.Right)], less[int(css.Side.Bottom)], less[int(css.Side.Left)])
+	size := [2]f32{f.w + border[int(css.Side.Left)] + border[int(css.Side.Right)], f.h + border[int(css.Side.Top)] + border[int(css.Side.Bottom)]}
+	size -= {less[int(css.Side.Left)] + less[int(css.Side.Right)], less[int(css.Side.Top)] + less[int(css.Side.Bottom)]}
+	radii = radii_around(radii, out, size)
+	box = pixels_of(shifted(f.cut, p.seen[f.outer].shift), from, corner)
 	kept := corners_keep(p, to, box, &radii)
 	run_paint(p, to, from, corner, first, last, effect, depth)
 	corners_put(p, to, box, &radii, &kept)

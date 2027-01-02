@@ -152,6 +152,7 @@ Others :: enum u8 {
 	Contain, Content_Visibility, Intrinsic_Width, Intrinsic_Height,
 	Shape_Outside, Shape_Margin, Shape_Threshold, Clip_Path, // see shape.odin
 	Corner_Top_Left, Corner_Top_Right, Corner_Bottom_Right, Corner_Bottom_Left, Border_Shape, // see corner.odin
+	Clip_Margin, // overflow-clip-margin, see cut_edge
 	Zoom, // worked out before all others
 	Font_Ligatures, // font-variant-ligatures
 	Font_Size_Adjust, // see face.odin
@@ -356,6 +357,7 @@ Rare :: struct {
 	keeps:      Keeps, // as `contain` says it: see keeps_of
 	seen:       Seen, // content-visibility
 	intrinsic:  [2]Intrinsic, // width and height
+	clip_margin: Clip_Margin,
 	shape_margin: Len, // how far around the shape its lines stay away
 	line_inset:  [2]Len, // text-decoration-inset, at the start and at the end
 	perspective: f32, // how far away the eye is from what is in it, if `has_view`
@@ -382,6 +384,22 @@ Intrinsic :: struct {
 	size:      f32,
 	known:     b16, // else it is as if nothing was in it
 	remembers: b16, // the size that it had the last time counts before this one
+}
+
+// Where a box cuts off what is in it: so far outside of one of its boxes. https://www.w3.org/TR/css-overflow-3/#overflow-clip-margin
+Clip_Margin :: struct {
+	box: Word, // Border_Box, Padding_Box or Content_Box, or .None_Such if the page does not say
+	out: f32,
+}
+
+// The same as it counts. What can be scrolled never shows more than its padding box, see Frame.cut in lib:web/layout.
+cut_edge :: proc "contextless" (c: ^Sheets, s: ^Style) -> Clip_Margin {
+	m := rare_of(c, s).clip_margin
+	scrolls := s.word[.Overflow_X] != .Visible && s.word[.Overflow_X] != .Clip // on both axes then
+	if m.box == .None_Such || scrolls && m.box == .Border_Box {
+		return {.Padding_Box, 0 if m.box == .Border_Box else m.out}
+	}
+	return m
 }
 
 // All that a box keeps to itself, whichever property says so

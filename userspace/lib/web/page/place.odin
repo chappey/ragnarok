@@ -47,7 +47,7 @@ scrolled :: proc "contextless" (p: ^Page, box: u32) -> (at, most: [2]f32, ok: bo
 scroll_box :: proc "contextless" (p: ^Page, box: u32, to: [2]f32) -> bool {
 	at, _ := scrolled(p, box) or_return
 	s := &p.styles[p.boxes[box].style]
-	if s.word[.Overflow_X] == .Clip && s.word[.Overflow_Y] == .Clip {
+	if s.word[.Overflow_X] == .Clip || s.word[.Overflow_Y] == .Clip { // the other one is visible then
 		return false
 	}
 	return scroll_by(p, layout.inner_frame(&p.l, box), to - at)

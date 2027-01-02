@@ -73,7 +73,7 @@ is_own_flow :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	s := style(l, box)
 	// That of the body is for the window. https://www.w3.org/TR/css-overflow-3/#overflow-propagation
 	is_cut := scrolls(s.word[.Overflow_X]) || scrolls(s.word[.Overflow_Y])
-	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body || keeps_page(l)) || is_fieldset(l, box) ||
+	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body || !body_is_page(l)) || is_fieldset(l, box) ||
 		s.word[.Display] == .Flow_Root || b.axes.down || s.clamps || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
 		s.rare != 0 && b.kind == .Block && (css.has_columns(l.c, s) || css.keeps_of(l.c, s) & {.Layout, .Paint} != {})
 }

@@ -1178,6 +1178,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 			return false
 		}
 	case .Aspect_Ratio: return ratio_read(c, pieces)
+	case .Clip_Margin: d = clip_margin_read(pieces) or_return
 	case .Shape_Margin: // https://www.w3.org/TR/css-shapes-1/#shape-margin-property
 		if len(pieces) != 1 || d.kind == .Word || !length_fits(.Padding_Top, &d) {
 			return false
@@ -1504,6 +1505,32 @@ intrinsic_take :: proc "contextless" (pieces: []Piece) -> (d: Decl, rest: []Piec
 @(private)
 is_intrinsic :: #force_inline proc "contextless" (p: Property) -> bool {
 	return p == of_other(.Intrinsic_Width) || p == of_other(.Intrinsic_Height)
+}
+
+// <visual-box> || <length>, the former in Decl.color. https://www.w3.org/TR/css-overflow-3/#overflow-clip-margin
+@(private)
+clip_margin_read :: proc "contextless" (pieces: []Piece) -> (d: Decl, ok: bool) {
+	d = {kind = .Length, unit = .Px}
+	box := Word.None_Such
+	has_length := false
+	for &piece in pieces {
+		if piece.comma || piece.slash {
+			return
+		}
+		if word := piece.d.word; piece.d.kind == .Word {
+			if box != .None_Such || word != .Border_Box && word != .Padding_Box && word != .Content_Box {
+				return
+			}
+			box = word
+			continue
+		}
+		if has_length || piece.d.kind == .Percent || !length_fits(.Text_Indent, &piece.d) {
+			return
+		}
+		d, has_length = piece.d, true
+	}
+	d.color = u32(box)
+	return d, box != .None_Such || has_length
 }
 
 RATIO_MOST :: 1e5 // our choice

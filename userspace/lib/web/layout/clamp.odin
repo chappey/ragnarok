@@ -373,5 +373,6 @@ float_frame :: proc "contextless" (l: ^Layout, float: u32, y: f32, outer: u16) -
 		return outer
 	}
 	FAR :: 1e6
-	return frame_add(l, {kind = .Cut, outer = outer, node = b.node, style = b.style, rect = {-FAR, -FAR, 11 * FAR, FAR + bottom}})
+	r := Rect{-FAR, -FAR, 11 * FAR, FAR + bottom}
+	return frame_add(l, {kind = .Cut, outer = outer, node = b.node, style = b.style, rect = r, cut = r})
 }
