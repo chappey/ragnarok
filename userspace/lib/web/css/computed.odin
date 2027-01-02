@@ -715,7 +715,10 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		} else {
 			span_put(c, t, text, "none")
 		}
-	case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left: span_put(c, t, rare.corners[at - int(of_other(.Corner_Top_Left))], "round")
+	case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left:
+		w := Writer{into = t.into[t.count:]}
+		curve_put(c, &w, rare.corners[at - int(of_other(.Corner_Top_Left))])
+		t.count += w.count
 	case .Border_Shape:      span_put(c, t, rare.border_shape, "none")
 	case .Border_Image_Source: pictures_put(c, t, s, rare.border_image[0])
 	case .Mask_Border_Source: pictures_put(c, t, s, rare.mask_border[0])
@@ -1018,7 +1021,9 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 				return shape
 			}
 			return plain(c, s, &w, p, text, "none")
-		case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left: return plain(c, s, &w, p, rare_text(r, o)^, "round")
+		case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left:
+			curve_put(c, &w, rare_text(r, o)^)
+			return written(&w)
 		case .Rule_Width, .Rule_Color, .Row_Rule_Width, .Row_Rule_Color:
 			axis, part := gap_part(o, .Rule_Style, 3)
 			if r.rule_lists[axis][part].count > 0 {

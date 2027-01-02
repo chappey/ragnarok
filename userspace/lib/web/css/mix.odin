@@ -542,6 +542,7 @@ values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, par
 	case .Shape_Outside, .Clip_Path:
 		shapes_mix(c, &w, p, a, b, {1 - part, part}, limits) or_return
 	case .Background_Size: layers_mix(c, &w, a, b, {1 - part, part}, limits) or_return
+	case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left: curves_mix(c, &w, a, b, part) or_return
 	case: texts_mix(c, &w, a, b, {1 - part, part}, limits) or_return
 	}
 	return written(&w), !w.full && !c.cut
@@ -939,6 +940,9 @@ views_mix :: proc "contextless" (w: ^Writer, r, q: ^Reader, by: Weights) -> bool
 @(private)
 value_blend :: proc "contextless" (c: ^Sheets, p: Property, under, value: string, how: Compose, into: []u8) -> string {
 	if how == .Replace || p == CUSTOM || p == of_other(.Background_Image) || p == of_other(.Border_Image_Source) || p == of_other(.Mask_Border_Source) || p == of_other(.Mask) || int(p) >= P_WORDS && int(p) < P_OTHERS {
+		return value
+	}
+	if is_corner(p) { // our choice: there is no sum of two curves
 		return value
 	}
 	is_list := p == of_other(.Transform) || p == of_other(.Filter) || p == of_other(.Backdrop_Filter)

@@ -1,13 +1,14 @@
 #+vet !unused-procedures
 package css
 
+import "lib:math"
 import "lib:web/html"
 
 // What round corners look like, and borders that go along a shape: https://drafts.csswg.org/css-borders-4/
 // Left out: the shorthands for a side and for one corner, such as corner-top-shape and corner-top-left.
 
 @(private = "file")
-SHARP :: 1000 // stands for infinity: a superellipse is a corner long before that
+SHARP :: 1000 // stands for infinity where it is drawn: a superellipse is a corner long before that
 
 @(private)
 is_corner :: proc "contextless" (p: Property) -> bool {
@@ -59,10 +60,10 @@ curve_read :: proc "contextless" (c: ^Sheets, text: Span) -> (curve: f32, ok: bo
 		switch {
 		case html.same(name, "round"):    return 1, true
 		case html.same(name, "squircle"): return 2, true
-		case html.same(name, "square"):   return SHARP, true
+		case html.same(name, "square"):   return f32(math.INF), true
 		case html.same(name, "bevel"):    return 0, true
 		case html.same(name, "scoop"):    return -1, true
-		case html.same(name, "notch"):    return -SHARP, true
+		case html.same(name, "notch"):    return f32(-math.INF), true
 		}
 		return
 	}
@@ -71,10 +72,10 @@ curve_read :: proc "contextless" (c: ^Sheets, text: Span) -> (curve: f32, ok: bo
 	}
 	t = next_solid(&r)
 	#partial switch t.kind {
-	case .Number: curve = clamp(t.number, -SHARP, SHARP)
+	case .Number: curve = t.number
 	case .Ident:
 		name = text_of(c, t.text)
-		curve = SHARP if html.same(name, "infinity") else -SHARP
+		curve = f32(math.INF) if html.same(name, "infinity") else f32(-math.INF)
 		if curve < 0 && !html.same(name, "-infinity") {
 			return
 		}
@@ -89,7 +90,51 @@ curve_read :: proc "contextless" (c: ^Sheets, text: Span) -> (curve: f32, ok: bo
 // How a corner bends, from the upper left one on: 1 is round, 0 is straight, and below that it goes inward.
 corner_curve :: proc "contextless" (c: ^Sheets, s: ^Style, i: int) -> f32 {
 	text := rare_of(c, s).corners[i]
-	return curve_read(c, text) or_else 1 if text.count > 0 else 1
+	return clamp(curve_read(c, text) or_else 1, -SHARP, SHARP) if text.count > 0 else 1
+}
+
+// The computed value: always a superellipse(). https://drafts.csswg.org/css-borders-4/#typedef-corner-shape-value
+@(private)
+curve_put :: proc "contextless" (c: ^Sheets, w: ^Writer, text: Span) {
+	curve_write(w, f64(curve_read(c, text) or_else 1))
+}
+
+@(private = "file")
+curve_write :: proc "contextless" (w: ^Writer, curve: f64) {
+	write(w, "superellipse(")
+	if math.is_inf(curve) {
+		write(w, "-infinity" if curve < 0 else "infinity")
+	} else {
+		write_number(w, curve)
+	}
+	write(w, ")")
+}
+
+// Not the parameter is what goes on evenly, but the place where the curve crosses the diagonal of its corner: 0 is the inner end,
+// and 1 the tip. https://drafts.csswg.org/css-borders-4/#corner-shape-interpolation
+@(private)
+curves_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, part: f64) -> bool {
+	from, to := f64(curve_read(c, a) or_return), f64(curve_read(c, b) or_return)
+	if part == 0 || part == 1 { // as it is, and not rounded by the way there and back
+		curve_write(w, from if part == 0 else to)
+		return true
+	}
+	crossing :: proc "contextless" (curve: f64) -> f64 {
+		if math.is_inf(curve) {
+			return 0 if curve < 0 else 1
+		}
+		outward := math.pow(0.5, math.exp2(-abs(curve)))
+		return 1 - outward if curve < 0 else outward
+	}
+	at := math.lerp(crossing(from), crossing(to), part)
+	switch {
+	case at <= 0: curve_write(w, -math.INF)
+	case at >= 1: curve_write(w, math.INF)
+	case:
+		curve := -math.log2(-math.log2(max(at, 1 - at)))
+		curve_write(w, -curve if at < 0.5 else curve)
+	}
+	return true
 }
 
 // One shape whose line the border follows, or two that it lies between. None: 0. Each is a function, with its box behind it.
