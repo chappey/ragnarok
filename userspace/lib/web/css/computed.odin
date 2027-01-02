@@ -367,16 +367,18 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 		put(&t, " ")
 		property_put(c, s, &t, of_other(.Emphasis_Color), w, h)
 	case .Font_Variant:
-		caps := s.word[.Font_Caps]
-		if s.ligatures == LIGATURES_NONE && caps != .Normal { // there is no way to say that
+		is_plain := s.word[.Font_Caps] == .Normal && s.word[.Font_Position] == .Normal
+		if s.ligatures == LIGATURES_NONE && !is_plain { // there is no way to say that
 			break
 		}
-		if s.ligatures != {} || caps == .Normal {
+		if s.ligatures != {} || is_plain {
 			property_put(c, s, &t, of_other(.Font_Ligatures), w, h)
 		}
-		if caps != .Normal {
-			put(&t, " " if t.count > 0 else "")
-			property_put(c, s, &t, of_word(.Font_Caps), w, h)
+		for part in ([2]Words{.Font_Caps, .Font_Position}) {
+			if s.word[part] != .Normal {
+				put(&t, " " if t.count > 0 else "")
+				property_put(c, s, &t, of_word(part), w, h)
+			}
 		}
 	case .Font_Synthesis:
 		if s.word[.Synthesis_Style] == .Oblique_Only { // there is no way to say that

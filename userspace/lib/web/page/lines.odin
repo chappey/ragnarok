@@ -185,7 +185,7 @@ holes_find :: proc "contextless" (p: ^Page, w: ^Written, s: ^css.Style, line: cs
 	}
 	t := &p.type
 	how := writing_of(t, s)
-	f := how.face
+	f, baseline := how.face, w.baseline - how.raise
 	if by_ink && .Spaces not_in s.skips && (band[0] > w.baseline + int(f.size) || band[1] < w.baseline - 2 * int(f.size)) {
 		return
 	}
@@ -219,9 +219,9 @@ holes_find :: proc "contextless" (p: ^Page, w: ^Written, s: ^css.Style, line: cs
 				continue
 			}
 			left, right := max(int), min(int)
-			top := w.baseline + int(g.top)
+			top := baseline + int(g.top)
 			for row in max(band[0] - top, 0) ..< min(band[1] - top, int(g.height)) {
-				moved := (w.baseline - top - row) * lean / LEAN_ONE
+				moved := (baseline - top - row) * lean / LEAN_ONE
 				for cover, column in t.ink[int(g.at) + row * int(g.width):][:g.width] {
 					if cover >= SKIP_INK {
 						left, right = min(left, column + moved), max(right, column + moved + (2 if strong else 1))

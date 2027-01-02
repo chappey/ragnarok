@@ -21,6 +21,12 @@ STRONG      :: 40 // our choice: a letter that is drawn twice is wider by its si
 FACES_MOST  :: 32 // our choice: fonts at one size
 @(private = "file")
 CAPITAL     :: 0.7 // our choice: how large a small capital is for its font
+@(private = "file")
+POSITIONED  :: 0.65 // our choice, like both below: how large a letter is that stands lower or higher
+@(private = "file")
+RAISED      :: 0.35 // how much higher, for the size of its font
+@(private = "file")
+LOWERED     :: 0.15
 
 @(private)
 Face :: struct {
@@ -178,15 +184,17 @@ strong_more :: #force_inline proc "contextless" (f: ^Face, s: ^css.Style) -> int
 }
 
 // How a text is written. No font here has small capitals, so they are made from larger ones.
-// https://www.w3.org/TR/css-fonts-4/#font-variant-caps-prop
+// https://www.w3.org/TR/css-fonts-4/#font-variant-caps-prop Nor has one letters that stand lower or higher, so all of such a text is
+// made smaller and moved. https://www.w3.org/TR/css-fonts-4/#font-variant-position-prop
 @(private)
 Writing :: struct {
-	face:    ^Face,
+	face:    ^Face, // of its letters. That of the line is face_of
 	capital: ^Face, // for those, or nil if there are none
 	caps:    css.Word, // which letters are such ones
 	rest:    ^Face, // for letters that the font of the page is not for, or nil if those look the same
 	part:    u8, // which those are, for css.font_has
 	letter, space, capital_gap: int, // what comes behind each of them
+	raise:   int, // how many pixels above the baseline of the line it stands
 }
 
 // One letter of it
@@ -210,13 +218,19 @@ letter_part :: #force_inline proc "contextless" (l: ^Letter, i: int) -> rune {
 @(private)
 writing_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> (w: Writing) {
 	w.face, w.caps = face_of(t, s), s.word[.Font_Caps]
+	part := f32(1) // how large its letters are for those of other texts
+	if position := s.word[.Font_Position]; position != .Normal && s.word[.Synthesis_Position] != .None {
+		part = POSITIONED
+		w.raise = int(math.round(css.letters_size(s) * (RAISED if position == .Super else -LOWERED)))
+		w.face = face_at(t, s.family, face_size(css.letters_size(s) * part), w.face.strong, w.face.said)
+	}
 	w.letter, w.space = gaps_of(w.face, s)
 	if w.caps != .Normal && w.caps != .Titling_Caps && s.word[.Synthesis_Caps] != .None {
-		w.capital = face_at(t, s.family, face_size(css.letters_size(s) * CAPITAL), w.face.strong, w.face.said)
+		w.capital = face_at(t, s.family, face_size(css.letters_size(s) * part * CAPITAL), w.face.strong, w.face.said)
 		w.capital_gap, _ = gaps_of(w.capital, s)
 	}
 	if css.has_rest(s) {
-		w.rest = face_at(t, s.own.behind, face_size(s.size * s.own.rest), w.face.strong && s.own.behind in t.has_bold, {-1, -1})
+		w.rest = face_at(t, s.own.behind, face_size(s.size * s.own.rest * part), w.face.strong && s.own.behind in t.has_bold, {-1, -1})
 		w.part = s.own.part
 	}
 	return
@@ -529,7 +543,7 @@ letter_start :: proc "contextless" (text: string) -> (at: int) {
 // Draws from the pen on, or to the left of it. False if all that follows is beyond the right side.
 @(private = "file")
 letters_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, w: ^Writing, x: ^int, y: int, text: string, color: u32, turned: bool) -> bool {
-	strong, lean := is_doubled(w.face, s), lean_of(s)
+	strong, lean, baseline := is_doubled(w.face, s), lean_of(s), y - w.raise
 	pen := x^
 	defer x^ = pen
 	last := Letter{} // that a sign stands on
@@ -553,10 +567,10 @@ letters_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, w
 					continue
 				}
 				if g := glyph_get(t, f, c); g != nil && g.width > 0 {
-					glyph_show(t, to, g, (place + 32) >> 6, y, color, strong, lean)
+					glyph_show(t, to, g, (place + 32) >> 6, baseline, color, strong, lean)
 					if font.g_drawn != nil { // somebody wants to know what the page shows
-						cell := draw.Rect{left, y - int(f.size), char_width(t, f, c) >> 6, int(f.size) * 5 / 4}
-						ink := draw.Rect{((place + 32) >> 6) + int(g.left), y + int(g.top), int(g.width), int(g.height)}
+						cell := draw.Rect{left, baseline - int(f.size), char_width(t, f, c) >> 6, int(f.size) * 5 / 4}
+						ink := draw.Rect{((place + 32) >> 6) + int(g.left), baseline + int(g.top), int(g.width), int(g.height)}
 						font.g_drawn(to, cell, c, ink, t.ink[g.at:])
 					}
 				}
@@ -587,7 +601,8 @@ letter_shown :: #force_inline proc "contextless" (l: ^Letter, i: int, turned: bo
 	return letter_part(l, l.count - 1 - i if turned && !layout.hangs(l.more[0]) else i)
 }
 
-// `lean` is as lean_of has it.
+// `lean` is as lean_of has it. A color that lets something through does that once for the letter as a whole, with its edges and where it is
+// drawn twice, as `opacity` would. https://www.w3.org/TR/css-color-4/#transparency
 @(private)
 glyph_show :: proc "contextless" (t: ^Type, to: draw.Surface, g: ^Glyph, x, y: int, color: u32, strong: bool, lean: int) {
 	clip := to.clip
@@ -600,14 +615,15 @@ glyph_show :: proc "contextless" (t: ^Type, to: draw.Surface, g: ^Glyph, x, y: i
 		}
 		left := x + int(g.left) + (y - at) * lean / LEAN_ONE
 		cover := t.ink[int(g.at) + row * int(g.width):][:g.width]
-		for i in 0 ..< (2 if strong else 1) {
-			for column in max(clip.x - left - i, 0) ..< min(int(g.width), clip.x + clip.w - left - i) {
-				if part := u32(cover[column]); part != 0 {
-					pixel := &to.pixels[at * to.pitch + left + i + column]
-					ink := solid if alpha == 255 else draw.blend_plain(pixel^, solid, alpha)
-					pixel^ = ink if part == 255 else draw.blend(pixel^, ink, part)
-				}
+		for column in max(clip.x - left, 0) ..< min(int(g.width) + (1 if strong else 0), clip.x + clip.w - left) {
+			part := u32(cover[column]) if column < int(g.width) else 0
+			again := u32(cover[column - 1]) if strong && column > 0 else 0
+			if part | again == 0 {
+				continue
 			}
+			pixel := &to.pixels[at * to.pitch + left + column]
+			ink := solid if part == 255 || again == 255 else draw.blend(draw.blend(pixel^, solid, part), solid, again)
+			pixel^ = ink if alpha == 255 else draw.blend_plain(pixel^, ink, alpha)
 		}
 	}
 }

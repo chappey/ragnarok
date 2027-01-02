@@ -91,7 +91,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Column_Span: return .None
 	case .Column_Wrap: return .Auto
 	case .Margin_Trim: return .None
-	case .Font_Caps: return .Normal
+	case .Font_Caps, .Font_Position: return .Normal
 	case .Ruby_Position: return .Alternate
 	case .Ruby_Align: return .Space_Around
 	case .Ruby_Overhang: return .Auto
@@ -273,7 +273,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 @(private)
 marker_settle :: proc "contextless" (c: ^Sheets) {
 	WORDS :: bit_set[Words; u128] {
-		.Font_Style, .Font_Caps, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
+		.Font_Style, .Font_Caps, .Font_Position, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
 		.White_Space, .Text_Transform, .Overflow_Wrap, .Word_Break, .Line_Break, .Direction, .Unicode_Bidi,
 	}
 	for &d, at in c.winners {

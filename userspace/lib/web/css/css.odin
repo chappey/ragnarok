@@ -106,6 +106,7 @@ Words :: enum u8 {
 	Break_Before, Break_After, Break_Inside, Box_Decoration_Break, Column_Fill, Column_Span, Column_Wrap, Margin_Trim, // see lib:web/layout/columns.odin
 	Column_Rule_Break, Row_Rule_Break, Column_Rule_Seen, Row_Rule_Seen, Rule_Overlap, // see lib:web/layout/gaps.odin
 	Font_Caps, // font-variant-caps
+	Font_Position, // font-variant-position: sub or super if letters are small and lower or higher, without a say in how high a line is
 	Ruby_Position, // which side of a text its annotations are at
 	Ruby_Align, Ruby_Overhang, // see lib:web/layout/ruby.odin
 	Font_Kerning, // letters are never moved towards each other here
@@ -114,7 +115,7 @@ Words :: enum u8 {
 	Interpolate_Size, // see between.odin
 }
 WORDS_INHERITED :: bit_set[Words; u128] {
-	.Interpolate_Size, .Font_Caps, .Ruby_Position, .Ruby_Align, .Ruby_Overhang, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
+	.Interpolate_Size, .Font_Caps, .Font_Position, .Ruby_Position, .Ruby_Align, .Ruby_Overhang, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Justify, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .Text_Autospace, .Hanging_Punctuation, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
 }

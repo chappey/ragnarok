@@ -234,6 +234,7 @@ KNOWN := [?]Known {
 	{"font-variant", 0, .Font_Variant},
 	{"font-variant-caps", Property(P_WORDS + int(Words.Font_Caps)), .None},
 	{"font-variant-ligatures", Property(P_OTHERS + int(Others.Font_Ligatures)), .None},
+	{"font-variant-position", Property(P_WORDS + int(Words.Font_Position)), .None},
 	{"font-variation-settings", Property(P_OTHERS + int(Others.Font_Variation)), .None},
 	{"font-weight", Property(P_OTHERS + int(Others.Font_Weight)), .None},
 	{"gap", 0, .Gap},
@@ -579,6 +580,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		#partial switch w {
 		case .Normal, .Small_Caps, .All_Small_Caps, .Petite_Caps, .All_Petite_Caps, .Unicase, .Titling_Caps: return true
 		}
+	case .Font_Position: return w == .Normal || w == .Sub || w == .Super
 	case .Ruby_Align: return w == .Start || w == .Center || w == .Space_Between || w == .Space_Around
 	case .Ruby_Overhang: return w == .Auto || w == .Spaces
 	case .Ruby_Position: return w == .Alternate || w == .Over || w == .Under || w == .Inter_Character

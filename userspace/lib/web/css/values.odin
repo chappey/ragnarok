@@ -1650,7 +1650,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Background_Position: return p == of_length(.Background_X) || p == of_length(.Background_Y)
 	case .Font:
 		return p == of_other(.Font_Size) || p == of_other(.Font_Weight) || p == of_other(.Font_Family) || p == of_other(.Line_Height) || p == of_word(.Font_Style) || p == of_word(.Font_Kerning) || p == of_other(.Font_Size_Adjust) || p == of_other(.Font_Variation) || covers(.Font_Variant, p)
-	case .Font_Variant:   return p == of_word(.Font_Caps) || p == of_other(.Font_Ligatures)
+	case .Font_Variant:   return p == of_word(.Font_Caps) || p == of_word(.Font_Position) || p == of_other(.Font_Ligatures)
 	case .Font_Synthesis: return p >= of_word(.Synthesis_Weight) && p <= of_word(.Synthesis_Position)
 	case .List_Style:     return p == of_word(.List_Style_Type) || p == of_word(.List_Style_Position)
 	case .Flex:           return p == of_other(.Flex_Grow) || p == of_other(.Flex_Shrink) || p == of_length(.Flex_Basis)
@@ -2156,19 +2156,24 @@ ligatures_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (ligatures
 // The parts of it that are not here make it invalid. https://www.w3.org/TR/css-fonts-4/#font-variant-prop
 @(private = "file")
 variant_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
-	caps := Word.Normal
+	caps, position := Word.Normal, Word.Normal
 	ligatures, alone := ligatures_read(c, pieces)
 	if !alone {
 		ligatures = {}
 		for &piece in pieces {
-			if d := piece.d; d.kind == .Word && d.word != .Normal && word_fits(.Font_Caps, d.word) && caps == .Normal && !piece.comma && !piece.slash {
+			d := piece.d
+			is_word := d.kind == .Word && d.word != .Normal && !piece.comma && !piece.slash
+			if is_word && caps == .Normal && word_fits(.Font_Caps, d.word) {
 				caps = d.word
+			} else if is_word && position == .Normal && word_fits(.Font_Position, d.word) {
+				position = d.word
 			} else {
 				ligature_take(c, &ligatures, &piece) or_return
 			}
 		}
 	}
 	put(c, of_word(.Font_Caps), {kind = .Word, word = caps})
+	put(c, of_word(.Font_Position), {kind = .Word, word = position})
 	put(c, of_other(.Font_Ligatures), {kind = .Number, number = f32(transmute(u8)ligatures)})
 	return true
 }
@@ -2239,6 +2244,7 @@ font_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 	style, caps := Decl{kind = .Word, word = .Normal}, Word.Normal
 	weight := Decl{kind = .Number, number = 400}
 	put(c, of_other(.Font_Ligatures), {kind = .Number})
+	put(c, of_word(.Font_Position), {kind = .Word, word = .Normal})
 	put(c, of_other(.Font_Size_Adjust), {kind = .Word, word = .None})
 	put(c, of_other(.Font_Variation), {kind = .Word, word = .Normal})
 	if len(pieces) == 1 && is_system_font(text_of(c, pieces[0].name)) {

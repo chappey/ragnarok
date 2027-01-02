@@ -63,7 +63,7 @@ emphasis_style :: proc "contextless" (s: ^Style) -> (like: Style) {
 	like = s^
 	like.size /= 2
 	like.length[.Letter_Spacing], like.length[.Word_Spacing] = {}, {}
-	like.word[.Font_Caps] = .Normal
+	like.word[.Font_Caps], like.word[.Font_Position] = .Normal, .Normal
 	return
 }
 

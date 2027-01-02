@@ -774,10 +774,11 @@ border_joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok:
 variant_joined :: proc "contextless" (b: ^Block) -> (important, ok: bool) {
 	c := b.c
 	start := b.out_count
-	texts: [2]Span
-	words: [2]Word
+	texts: [3]Span
+	words: [3]Word
 	common := 0 // so many are a word that all properties have
-	for p, i in ([2]Property{of_other(.Font_Ligatures), of_word(.Font_Caps)}) {
+	is_same, is_plain := true, true // all of them, and those behind the first one
+	for p, i in ([3]Property{of_other(.Font_Ligatures), of_word(.Font_Caps), of_word(.Font_Position)}) {
 		e := Entry{sets = sets_of(p, .None), property = p}
 		is_important, has := get(b, &e)
 		texts[i] = keep(c, string(b.out[start:b.out_count]))
@@ -788,16 +789,20 @@ variant_joined :: proc "contextless" (b: ^Block) -> (important, ok: bool) {
 		important = is_important
 		words[i] = word_find(text_of(c, texts[i]))
 		common += int(words[i] != .None && is_common(c, texts[i]))
+		is_same &&= words[i] == words[0]
+		is_plain &&= i == 0 || words[i] == .Normal
 	}
-	if common > 0 && words[0] != words[1] || words[0] == .None && words[1] != .Normal {
+	if common > 0 && !is_same || words[0] == .None && !is_plain {
 		return false, false
 	}
-	if words[0] != .Normal || words[1] == .Normal {
+	if words[0] != .Normal || is_plain {
 		out(b, text_of(c, texts[0]))
 	}
-	if common == 0 && words[1] != .Normal {
-		out(b, " " if b.out_count > start else "")
-		out(b, text_of(c, texts[1]))
+	for i in 1 ..< len(texts) {
+		if common == 0 && words[i] != .Normal {
+			out(b, " " if b.out_count > start else "")
+			out(b, text_of(c, texts[i]))
+		}
 	}
 	return important, true
 }

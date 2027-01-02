@@ -427,7 +427,8 @@ filter_paint :: #force_no_inline proc "contextless" (p: ^Page, onto: Grounds, fr
 	box := pixels_of(border, {}, {})
 	filter: ^svg.Layer_Filter
 	slots, reach := 2, [2]int{}
-	if text.count > 0 {
+	fainter, is_fainter := opacity_of(p, s, text)
+	if !is_fainter {
 		filter = filter_open(p, s, text, pixels_of(moved_bounds(p, effect, border), {}, {}), 1, false, p.enlarged == effect)
 		if filter != nil && filter.state == .Nothing {
 			return
@@ -465,11 +466,15 @@ filter_paint :: #force_no_inline proc "contextless" (p: ^Page, onto: Grounds, fr
 			return
 		}
 	}
-	opacity := u32(s.opacity * 255 + 0.5)
+	opacity := u32(s.opacity * fainter * 255 + 0.5)
+	is_over := filter == nil && backdrop < 0 && f.node != p.d.html
+	for i := first; i < last && is_over; i += 1 {
+		is_over = !is_backdrop(p, i, effect) // that one is not to see what is behind the layer
+	}
 	for top := rect.y; top < rect.y + rect.h; top += rows {
 		band := draw.Rect{rect.x, top, rect.w, min(rows, rect.y + rect.h - top)}
 		part := draw.intersect(rect, {rect.x, top - reach.y, rect.w, band.h + 2 * reach.y}) if rows < rect.h else rect
-		filter_band(p, onto, clip, from, corner, first, last, effect, depth, filter, slots, band, part, opacity, backdrop, &cut) or_break
+		filter_band(p, onto, clip, from, corner, first, last, effect, depth, filter, slots, band, part, opacity, backdrop, is_over, &cut) or_break
 	}
 }
 
@@ -526,9 +531,28 @@ region_seen :: proc "contextless" (p: ^Page, frame: u16) -> (r: layout.Rect, ok:
 	return {f32(filter.region[0]), f32(filter.region[1]), f32(filter.region[2]), f32(filter.region[3])}, true
 }
 
-// Does that for some rows. `part` is what is drawn for them.
+// How much all filters of a list leave to be seen, if they do nothing else. Not ok if one of them does, and then it is 1.
+// https://www.w3.org/TR/filter-effects-1/#funcdef-filter-opacity
 @(private = "file")
-filter_band :: proc "contextless" (p: ^Page, onto: Grounds, clip: draw.Rect, from, corner: [2]int, first, last: int, effect: u16, depth: int, filter: ^svg.Layer_Filter, slots: int, band, part: draw.Rect, opacity: u32, backdrop: int, cut: ^draw.Clip) -> bool {
+opacity_of :: proc "contextless" (p: ^Page, s: ^css.Style, text: css.Span) -> (part: f32, ok: bool) {
+	if text.count == 0 {
+		return 1, true
+	}
+	list: [css.FILTERS_MOST]css.Filter
+	part = 1
+	for &one in list[:css.filters_of(&p.c, s, text, &list)] {
+		if one.kind != .Opacity {
+			return 1, false
+		}
+		part *= one.amount
+	}
+	return part, true
+}
+
+// Does that for some rows. `part` is what is drawn for them. `is_over`: it is drawn over a copy of what is there, and mixed with that.
+// So the edges of letters stay as they are without a layer, where a pixel lets more through of one color than of another.
+@(private = "file")
+filter_band :: proc "contextless" (p: ^Page, onto: Grounds, clip: draw.Rect, from, corner: [2]int, first, last: int, effect: u16, depth: int, filter: ^svg.Layer_Filter, slots: int, band, part: draw.Rect, opacity: u32, backdrop: int, is_over: bool, cut: ^draw.Clip) -> bool {
 	to := onto.black
 	temp := dsa.arena_temp_begin(&p.layers)
 	defer dsa.arena_temp_end(temp)
@@ -543,7 +567,16 @@ filter_band :: proc "contextless" (p: ^Page, onto: Grounds, clip: draw.Rect, fro
 	window := p.window
 	p.window.x += from.x - corner.x - part.x
 	p.window.y += from.y - corner.y - part.y
+	shift := [2]int{corner.x - from.x, corner.y - from.y} // from that space to the pixels of the surface
 	for ground, i in grounds {
+		if is_over {
+			if below := &to if i == 0 else onto.white; below != nil {
+				for y in 0 ..< part.h {
+					copy(ground.pixels[y * ground.pitch:][:part.w], below.pixels[(part.y + y + shift.y) * below.pitch + part.x + shift.x:][:part.w])
+				}
+			}
+			continue
+		}
 		draw.fill(ground, ground.clip, 0 if i == 0 else 0xFFFFFF)
 		if p.frames[effect].node == p.d.html { // https://www.w3.org/TR/filter-effects-1/#FilterProperty: that of the root is for the background of the page too
 			draw.fill(ground, ground.clip, p.l.ground & 0xFFFFFF)
@@ -556,30 +589,33 @@ filter_band :: proc "contextless" (p: ^Page, onto: Grounds, clip: draw.Rect, fro
 		into := Grounds{grounds[0], &grounds[1]}
 		backdrop_paint(p, onto, from, corner, backdrop, p.seen[p.frames[effect].outer].filter, depth, &into, {part.x - from.x + corner.x, part.y - from.y + corner.y})
 	}
-	backdrops_paint(p, grounds[0], &grounds[1], {part.x, part.y}, {}, first, last, effect, depth)
+	backdrops_paint(p, grounds[0], &grounds[1] if !is_over || onto.white != nil else nil, {part.x, part.y}, {}, first, last, effect, depth)
 	p.window = window
 	p.layers.used = all
-	svg.layer_join(pixels[:size], pixels[size:][:size])
 	made := pixels[:size]
+	if !is_over {
+		svg.layer_join(made, pixels[size:][:size])
+	}
 	if filter != nil {
 		made = filter_run(p, filter, pixels, part) or_return
 	}
 	into := draw.intersect({band.x - from.x + corner.x, band.y - from.y + corner.y, band.w, band.h}, draw.intersect(to.clip, clip))
 	for y in into.y ..< into.y + into.h {
-		row := made[(y - corner.y + from.y - part.y) * part.w + into.x - corner.x + from.x - part.x:][:into.w]
+		start := (y - corner.y + from.y - part.y) * part.w + into.x - corner.x + from.x - part.x
+		row := made[start:][:into.w]
 		cover: []u8
 		if cut.has_mask {
 			cover = draw.clip_row(cut, into.x - corner.x + from.x, y - corner.y + from.y, into.w)
 		}
 		for above, i in row {
-			if above == 0 {
+			if above == 0 && !is_over {
 				continue
 			}
 			seen := opacity if cover == nil else (opacity * u32(cover[i]) + 127) / 255
-			for ground in ([2]^draw.Surface{&to, onto.white}) {
+			for ground, which in ([2]^draw.Surface{&to, onto.white}) {
 				if ground != nil {
 					pixel := &ground.pixels[y * ground.pitch + into.x + i]
-					pixel^ = layer_mix(pixel^, above, seen)
+					pixel^ = layer_mix(pixel^, pixels[which * size + start + i] | 0xFF << 24 if is_over else above, seen)
 				}
 			}
 		}
