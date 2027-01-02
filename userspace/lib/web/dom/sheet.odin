@@ -192,11 +192,14 @@ sheet_forget :: proc "contextless" (d: ^Dom, id: Id) {
 	}
 }
 
-// The text of a <style> in the page is another one.
+// The text of a <style> is another one.
 @(private)
 style_changed :: proc "contextless" (d: ^Dom, id: Id) {
-	sheet_moved(d, id)
 	sheet_forget(d, id)
+	if !is_in_page(d, id) {
+		return // what a frame has is read again with each version of the document
+	}
+	sheet_moved(d, id)
 	style_tell_later(d, id)
 }
 
@@ -280,7 +283,7 @@ sheets_forget_gone :: proc "contextless" (d: ^Dom) {
 	list := (^js.Array)(js.as_object(d.sheet_list))
 	for i := int(list.count) - 1; i >= 0; i -= 1 {
 		one, _ := js.as_host(list.items[i])
-		if owner, _ := node_in(d, slot(one, K_OWNER)^); !is_in_page(d, owner) {
+		if owner, _ := node_in(d, slot(one, K_OWNER)^); !is_shown(d, owner) {
 			sheet_forget(d, owner)
 		}
 	}
@@ -296,7 +299,7 @@ is_sheet_link :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 @(private = "file")
 sheet_of :: proc "contextless" (d: ^Dom, id: Id) -> (v: Value, ok: bool) {
 	vm := &d.vm
-	if !is_sheet_link(d, id) || !is_in_page(d, id) {
+	if !is_sheet_link(d, id) || !is_shown(d, id) {
 		return js.NULL, true
 	}
 	href := js.NULL
@@ -529,9 +532,11 @@ give :: proc "contextless" (d: ^Dom, h: ^js.Host, number: int, into: ^css.Sheets
 		return
 	}
 	kids := (^js.Array)(js.as_object(slot(h, K_KIDS)^))
+	css.namespaces_forget(c)
 	for v in kids.items[:kids.count] {
-		css.sheet_add(c, rule_text(v), number)
+		css.sheet_add(c, rule_text(v), number, is_part = true)
 	}
+	css.namespaces_forget(c)
 }
 
 // -- What scripts see --

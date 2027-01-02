@@ -140,6 +140,9 @@ names_each :: proc "contextless" (c: ^Sheets, id: Id, bits: []u64, sets: bool) -
 	for a in d.attrs[n.attrs:][:n.attr_count] {
 		name, value := html.text_of(d, a.name), html.text_of(d, a.value)
 		found |= one(bits, name_bit(.Attr, .Unknown, name), sets)
+		if local := html.key_local(name); len(local) < len(name) { // for a selector with a namespace
+			found |= one(bits, name_bit(.Attr, .Unknown, local), sets)
+		}
 		if len(value) <= VALUE_MOST {
 			found |= one(bits, name_bit(.Attr_Is, .Unknown, name, value), sets)
 		}
@@ -179,7 +182,7 @@ can_fit :: proc "contextless" (c: ^Sheets, number: u32, notes: bool, choices: ^i
 		case .Class: bit = name_bit(.Class, .Unknown, text_of(c, p.name))
 		case .Named: bit = name_bit(.Named, .Unknown, text_of(c, p.name))
 		case .Attr_Is, .Attr, .Attr_Word, .Attr_Dash, .Attr_Starts, .Attr_Ends, .Attr_Has:
-			if p.kind == .Attr_Is && p.value.count <= VALUE_MOST {
+			if p.kind == .Attr_Is && p.among == .Bare && p.value.count <= VALUE_MOST {
 				bit = name_bit(.Attr_Is, .Unknown, text_of(c, p.name), text_of(c, p.value))
 			} else {
 				bit = name_bit(.Attr, .Unknown, text_of(c, p.name))
@@ -428,6 +431,7 @@ rules_sift :: proc "contextless" (c: ^Sheets, text: string, number: u32, depth: 
 		}
 		s.at = min(s.at + 1, len(text))
 		if is_at {
+			c.namespaces_end |= has_block && depth == 0
 			if !at_rule_sift(c, text[from:s.at], head - from, has_block, number, depth) {
 				return from
 			}
@@ -460,7 +464,7 @@ at_rule_sift :: proc "contextless" (c: ^Sheets, text: string, head: int, has_blo
 	is_layer := html.same(name, "layer")
 	from := c.used
 	if !has_block || html.same(name, "property") || html.same(name, "keyframes") || html.same(name, "-webkit-keyframes") {
-		if (has_block && !c.repeats || is_layer || html.same(name, "import")) && keep(c, text).count > 0 {
+		if (has_block && !c.repeats || is_layer || html.same(name, "import") || html.same(name, "namespace")) && keep(c, text).count > 0 {
 			r := Reader{c, from, c.used}
 			rules_read(&r, number, depth)
 		}

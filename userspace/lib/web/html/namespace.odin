@@ -60,6 +60,12 @@ local_of :: proc "contextless" (qualified: string) -> string {
 	return qualified
 }
 
+// The end of a key that is the local name if it has a namespace
+key_local :: proc "contextless" (key: string) -> string {
+	qualified, _ := key_split(key)
+	return local_of(qualified)
+}
+
 // How a name is kept that `capital_name` knows: in small letters. Any other stays as it is. `buffer` has room for it.
 @(private)
 small_name :: proc "contextless" (space: Space, name: string, buffer: []u8) -> string {

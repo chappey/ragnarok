@@ -112,7 +112,7 @@ subject_sign :: proc "contextless" (c: ^Sheets, what: ^Subject) -> (sign: u64) {
 		hash := name_hash(sort, text)
 		return name_bit(hash) if c.sign_names[hash % 4096 / 64] >> (hash % 64) & 1 != 0 else 0
 	}
-	sign |= name(c, '[', what.attr)
+	sign |= name(c, '[', what.attr) | name(c, '[', html.key_local(what.attr))
 	switch what.attr {
 	case "id": sign |= name(c, '#', what.before) | name(c, '#', what.after)
 	case "class":

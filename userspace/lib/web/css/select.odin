@@ -48,13 +48,24 @@ Part_Kind :: enum u8 {
 	Slotted, // the <slot> that shows it
 }
 
+// Which attributes with its name a selector is about. https://www.w3.org/TR/selectors-4/#attrnmsp
+@(private)
+Among :: enum u8 {
+	Bare, // the one without a namespace
+	Any,
+	Named, // the one with that in `space`
+}
+
 Part :: struct {
 	kind:   Part_Kind,
 	folds:  bool, // the value of an attribute in any case
+	folds_html: bool, // the same, but only at an element of HTML, and for an attribute without a namespace
+	among:  Among,
 	only_html: bool, // an attribute only counts at an element of HTML
 	tag:    html.Tag,
 	name:   Span,
 	value:  Span,
+	space:  Span, // of an attribute, for .Named
 	step, offset: i16,
 	list:   u32, // the first selector of a list in ( )
 	state:  State,
@@ -332,6 +343,21 @@ selector_read :: proc "contextless" (r: ^Reader, nest: int, relative := false) -
 @(private)
 attr_read :: proc "contextless" (r: ^Reader) -> (p: Part, ok: bool) {
 	t := next_solid(r)
+	// https://www.w3.org/TR/css-namespaces-3/#css-qnames, with no space in it
+	if t.kind == .Delim && t.char == '*' {
+		if t = next(r); t.kind != .Delim || t.char != '|' {
+			return
+		}
+		p.among = .Any
+		t = next(r)
+	} else if t.kind == .Delim && t.char == '|' {
+		t = next(r)
+	} else if t.kind == .Ident && peek(r) == '|' && peek(r, 1) != '=' {
+		p.among = .Named
+		p.space = namespace_find(r.c, text_of(r.c, t.text)) or_return
+		r.at += 1
+		t = next(r)
+	}
 	if t.kind != .Ident {
 		return
 	}
@@ -368,18 +394,32 @@ attr_read :: proc "contextless" (r: ^Reader) -> (p: Part, ok: bool) {
 		return
 	}
 	p.value = t.text
-	name := text_of(r.c, p.name)
-	p.folds = name == "type" || name == "align" || name == "method" // https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
+	p.folds_html = value_folds(text_of(r.c, p.name))
 	t = next_solid(r)
 	if t.kind == .Ident {
 		how := text_of(r.c, t.text)
-		p.folds = html.same(how, "i")
+		p.folds, p.folds_html = html.same(how, "i"), false
 		if !p.folds && !html.same(how, "s") {
 			return
 		}
 		t = next_solid(r)
 	}
 	return p, t.kind == .Close
+}
+
+// Whether the values of an attribute are the same in any case.
+// https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
+// (Limit: in a document of XML too.)
+@(private)
+value_folds :: proc "contextless" (name: string) -> bool {
+	switch name {
+	case "accept", "accept-charset", "align", "alink", "axis", "bgcolor", "charset", "checked", "clear", "codetype", "color", "compact",
+	     "declare", "defer", "dir", "direction", "disabled", "enctype", "face", "frame", "hreflang", "http-equiv", "lang", "language",
+	     "link", "media", "method", "multiple", "nohref", "noresize", "noshade", "nowrap", "readonly", "rel", "rev", "rules", "scope",
+	     "scrolling", "selected", "shape", "target", "text", "type", "valign", "valuetype", "vlink":
+		return true
+	}
+	return false
 }
 
 /*
@@ -1043,28 +1083,30 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 		value, ok := attr_of(c, id, "id")
 		return ok && value == text_of(c, p.name)
 	case .Attr, .Attr_Is, .Attr_Word, .Attr_Dash, .Attr_Starts, .Attr_Ends, .Attr_Has:
-		have, ok := attr_of(c, id, text_of(c, p.name))
-		if !ok || p.only_html && n.space != .None {
+		if p.only_html && n.space != .None {
 			return false
 		}
-		want := text_of(c, p.value)
-		c.work += len(have) / 8
-		#partial switch p.kind {
-		case .Attr_Is:   return have == want || (p.folds && html.same(have, want))
-		case .Attr_Word: return word_in(have, want, p.folds)
-		case .Attr_Dash: return have == want || (len(have) > len(want) && part_same(have[:len(want)], want, p.folds) && have[len(want)] == '-') || p.folds && html.same(have, want)
-		case .Attr_Starts: return want != "" && len(have) >= len(want) && part_same(have[:len(want)], want, p.folds)
-		case .Attr_Ends: return want != "" && len(have) >= len(want) && part_same(have[len(have) - len(want):], want, p.folds)
-		case .Attr_Has:
-			steps_add(c, len(have) / 16)
-			for i := 0; want != "" && i + len(want) <= len(have); i += 1 {
-				if part_same(have[i:][:len(want)], want, p.folds) {
-					return true
-				}
+		want := text_of(c, p.name)
+		folds := p.folds || p.folds_html && n.space == .None
+		if p.among == .Bare {
+			have, ok := attr_of(c, id, want)
+			return ok && value_fits(c, p, have, folds)
+		}
+		steps_add(c, int(n.attr_count >> 3))
+		for a, i in d.attrs[n.attrs:][:n.attr_count] {
+			key := html.text_of(d, a.name)
+			if key != want && html.key_local(key) != want {
+				continue
 			}
-			return false
+			name := html.attr_name(d, id, i)
+			if (name.local if name.space != "" else key) != want || p.among == .Named && name.space != text_of(c, p.space) {
+				continue
+			}
+			if value_fits(c, p, html.text_of(d, a.value), folds if name.space == "" else p.folds) {
+				return true
+			}
 		}
-		return true
+		return false
 	case .Link:    return is_link(d, id) && (c.is_visited == nil || !c.is_visited(c.user_ptr, id))
 	case .Visited: return is_link(d, id) && c.is_visited != nil && c.is_visited(c.user_ptr, id)
 	case .Root:    return id == d.html
@@ -1164,6 +1206,29 @@ runs_from_right :: proc "contextless" (d: ^html.Document, id: Id) -> bool {
 		}
 	}
 	return false
+}
+
+// Whether the value of an attribute is what a selector wants of it
+@(private)
+value_fits :: proc "contextless" (c: ^Sheets, p: ^Part, have: string, folds: bool) -> bool {
+	want := text_of(c, p.value)
+	c.work += len(have) / 8
+	#partial switch p.kind {
+	case .Attr_Is:     return part_same(have, want, folds)
+	case .Attr_Word:   return word_in(have, want, folds)
+	case .Attr_Dash:   return part_same(have, want, folds) || len(have) > len(want) && part_same(have[:len(want)], want, folds) && have[len(want)] == '-'
+	case .Attr_Starts: return want != "" && len(have) >= len(want) && part_same(have[:len(want)], want, folds)
+	case .Attr_Ends:   return want != "" && len(have) >= len(want) && part_same(have[len(have) - len(want):], want, folds)
+	case .Attr_Has:
+		steps_add(c, len(have) / 16)
+		for i := 0; want != "" && i + len(want) <= len(have); i += 1 {
+			if part_same(have[i:][:len(want)], want, folds) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
 }
 
 @(private)

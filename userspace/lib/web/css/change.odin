@@ -447,7 +447,9 @@ part_reads :: proc "contextless" (c: ^Sheets, p: ^Part, what: ^Subject) -> bool 
 		}
 		return what.attr == "class" && word_in(what.before, name, c.d.quirks) != word_in(what.after, name, c.d.quirks)
 	case .Named: return what.attr == "id" && (text_of(c, p.name) == what.before || text_of(c, p.name) == what.after)
-	case .Attr, .Attr_Is, .Attr_Word, .Attr_Dash, .Attr_Starts, .Attr_Ends, .Attr_Has: return what.attr == text_of(c, p.name)
+	case .Attr, .Attr_Is, .Attr_Word, .Attr_Dash, .Attr_Starts, .Attr_Ends, .Attr_Has:
+		name := text_of(c, p.name)
+		return what.attr == name || p.among != .Bare && html.key_local(what.attr) == name
 	case .Link, .Visited, .Any_Link: return what.attr == "href"
 	case .Enabled, .Disabled: return what.attr == "disabled" || what.attr == "type"
 	case .Lang: return what.attr == ("dir" if p.folds else "lang")

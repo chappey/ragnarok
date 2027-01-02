@@ -500,6 +500,9 @@ Sheets :: struct {
 	quotes_count: int,
 	has_near:     bool, // a length is a part of one of them
 	has_border_shapes: bool, // perhaps: a sheet speaks of them
+	namespaces:   [NAMESPACES_MOST]Namespace, // that the sheet which is being read has given a prefix
+	namespace_count: int,
+	namespaces_end: bool, // a rule came in it behind which no @namespace counts
 	in_has:       bool, // a :has() is being read
 	strict:       bool, // no list of selectors is forgiving: see selector_known
 	scope:        Id, // of the Question that is being asked, or 0
@@ -647,6 +650,15 @@ Layer :: struct {
 	rank:   u16, // what is in a higher one wins
 }
 
+@(private)
+NAMESPACES_MOST :: 32 // our choice: in one sheet
+
+// https://www.w3.org/TR/css-namespaces-3/#declaration
+@(private)
+Namespace :: struct {
+	prefix, uri: Span,
+}
+
 // What & stands for. https://www.w3.org/TR/css-nesting-1/#nest-selector
 @(private)
 Nest :: struct {
@@ -772,7 +784,8 @@ resize :: proc "contextless" (c: ^Sheets, width, height: f32, zoom := f32(1)) ->
 // Adds a sheet of the page, behind the others. `number` is only for its imports and pictures, and `layer` for a sheet
 // that was imported into one. For one with a file of its own `said` is what the server says about it, or .Unknown.
 // `comes_again`: the same one follows once more, in the same layer, so that all of its rules win over those of this one.
-sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer := "", layered := false, said := charset.Encoding.Utf8, comes_again := false) {
+// `is_part`: it is only some of the rules of a sheet, and the caller calls `namespaces_forget` before the first and behind the last.
+sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer := "", layered := false, said := charset.Encoding.Utf8, comes_again := false, is_part := false) {
 	if c.sheet_count == 0 {
 		c.sheet_ends[0] = {u32(c.used), 0} // our own
 		c.sheet_count = 1
@@ -783,7 +796,13 @@ sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer :=
 		c.layer = layer_of(c, at, at + int(name.count))
 	}
 	c.repeats = comes_again
+	if !is_part {
+		namespaces_forget(c)
+	}
 	sheet_read(c, text, u32(number), said)
+	if !is_part {
+		namespaces_forget(c)
+	}
 	c.repeats = false
 	c.layer = 0
 	if last := &c.sheet_ends[c.sheet_count - 1]; int(last.number) == number { // as when each rule comes on its own
@@ -792,6 +811,11 @@ sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer :=
 		c.sheet_ends[c.sheet_count] = {u32(c.used), u32(number)}
 		c.sheet_count += 1
 	}
+}
+
+// Prefixes are only for the sheet that gives them: https://www.w3.org/TR/css-namespaces-3/#scope
+namespaces_forget :: proc "contextless" (c: ^Sheets) {
+	c.namespace_count, c.namespaces_end = 0, false
 }
 
 // The number of the sheet that a text stands in, as its URLs are relative to that. 0 for what is not from a sheet,

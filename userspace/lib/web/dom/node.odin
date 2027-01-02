@@ -255,13 +255,15 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 			}
 			sheets_forget_gone(d)
 		}
-		if n := &doc(d).nodes[up]; n.kind == .Element && n.tag == .Style {
-			style_changed(d, up)
-		}
 		work := d.view.c.work
 		page.node_removed(d.view, id, up)
 		transitions_lose(d, id)
 		spend(d, d.view.c.work - work)
+	} else if d.frame_count > 0 && d.sheet_list != js.UNDEFINED && load_of(d, id).has_sheet {
+		sheets_forget_gone(d)
+	}
+	if n := &doc(d).nodes[up]; n.kind == .Element && n.tag == .Style {
+		style_changed(d, up)
 	}
 }
 
@@ -368,7 +370,7 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id, notes := true) {
 		one(d, id, parent, next, is_there)
 	}
 	roots_find(d, parent, is_there)
-	if up := &doc.nodes[parent]; is_there && up.kind == .Element && up.tag == .Style {
+	if up := &doc.nodes[parent]; up.kind == .Element && up.tag == .Style {
 		style_changed(d, parent)
 	}
 }
@@ -564,8 +566,10 @@ data_set :: proc "contextless" (d: ^Dom, id: Id, text: string, is_part := false)
 		}
 	}
 	d.version += 1
-	if up := doc.nodes[id].parent; doc.nodes[id].kind == .Text && is_in_page(d, up) {
-		page.text_changed(d.view, up)
+	if up := doc.nodes[id].parent; doc.nodes[id].kind == .Text && up != 0 {
+		if is_in_page(d, up) {
+			page.text_changed(d.view, up)
+		}
 		if doc.nodes[up].tag == .Style {
 			style_changed(d, up)
 		}

@@ -126,6 +126,7 @@ rule_read :: proc "contextless" (r: ^Reader, number: u32, depth: int, around: ^R
 	rule := Rule{first = c.selector_count, number = number, depth = depth}
 	part_count := c.part_count
 	ok := depth <= DEPTH_MOST && selectors_read(c, from, to, &rule.most)
+	c.namespaces_end |= ok && around == nil && depth == 0
 	if ok && c.selector_count == rule.first { // no element can have it
 		s := Skim{text = string(c.bytes[:r.end]), start = r.at, at = r.at}
 		if is_whole := is_alone || skim_to(&s, .Block) && !s.nests; is_whole && !contains_said(s.text[r.at:len(s.text) if is_alone else s.at]) {
@@ -225,6 +226,8 @@ at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth
 				import_read(c, from, to, number)
 			} else if html.same(name, "layer") {
 				layers_name(c, from, to)
+			} else if html.same(name, "namespace") && around == nil && depth == 0 && !c.namespaces_end {
+				namespace_read(c, from, to)
 			}
 			return
 		case .Function: block_skip(r)
@@ -238,6 +241,7 @@ at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth
 				block_skip(r)
 				continue
 			}
+			c.namespaces_end |= around == nil && depth == 0
 			if html.same(name, "property") {
 				at := r.at
 				block_skip(r)
@@ -294,6 +298,38 @@ at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth
 			return
 		}
 	}
+}
+
+// https://www.w3.org/TR/css-namespaces-3/#syntax
+// (Limit: the one without a prefix, which is for the names of elements, says nothing here.)
+@(private)
+namespace_read :: proc "contextless" (c: ^Sheets, from, to: int) {
+	r := Reader{c, from, to}
+	prefix := next_solid(&r)
+	if prefix.kind != .Ident {
+		return
+	}
+	uri := next_solid(&r)
+	if uri.kind != .String && uri.kind != .Url || next_solid(&r).kind != .End {
+		return
+	}
+	if c.namespace_count == NAMESPACES_MOST {
+		c.cut = true
+		return
+	}
+	c.namespaces[c.namespace_count] = {prefix.text, uri.text}
+	c.namespace_count += 1
+}
+
+// The last one with a prefix counts. Capitals do too.
+@(private)
+namespace_find :: proc "contextless" (c: ^Sheets, prefix: string) -> (uri: Span, ok: bool) {
+	#reverse for one in c.namespaces[:c.namespace_count] {
+		if text_of(c, one.prefix) == prefix {
+			return one.uri, true
+		}
+	}
+	return
 }
 
 // https://www.w3.org/TR/css-cascade-5/#at-import
