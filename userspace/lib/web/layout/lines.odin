@@ -661,6 +661,9 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	line.rest = PLACE_END
 	line.next.item = b.item
 	line.balances = own.word[.Text_Wrap_Style] == .Balance && may_repeat(l)
+	if line.balances && l.clamp.counts {
+		line.balances, l.clamp.uneven = false, true
+	}
 	indent := indent_of(l, box, around)
 	for {
 		if line.balances {

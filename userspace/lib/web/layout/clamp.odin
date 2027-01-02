@@ -12,7 +12,8 @@ there, gets a place and is hidden, and the line right before it ends with the do
 box that holds it.
 
 As dots and margins change how high all is, a height is only known once the box was laid out up to a point. So the points are
-counted first, and then tried from the last one that can do.
+counted first, and then tried from the last one that can do. Lines are only balanced once it is known which of them are shown, so that
+they are not while the points are counted.
 */
 
 @(private)
@@ -24,6 +25,8 @@ Clamp :: struct {
 	near:   int, // which of those was the last one above `limit`
 	limit:  f32,
 	done:   bool, // what comes now is hidden
+	counts: bool, // the points are only counted, so that no lines are balanced
+	uneven: bool, // there are some that would be
 }
 
 @(private = "file")
@@ -53,9 +56,18 @@ clamped_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, inside, heigh
 	from, frags := f^, l.frag_count
 	clamp_ := Clamp{root = box, lines = int(s.max_lines) if s.max_lines > 0 else max(int), points = max(int), limit = limit}
 	l.clamp = clamp_
+	l.clamp.counts = limit < NO_LIMIT
 	children_lay(l, box, f, 0, f.width, inside, true)
 	commit(l, f)
-	for points := l.clamp.near; f.y > limit + SLACK && points >= 0; points -= 1 {
+	near := l.clamp.near
+	if l.clamp.uneven && f.y <= limit + SLACK { // all of it can be shown
+		f^ = from
+		l.frag_count, l.float_count = frags, from.floats
+		l.clamp = clamp_
+		children_lay(l, box, f, 0, f.width, inside, true)
+		commit(l, f)
+	}
+	for points := near; f.y > limit + SLACK && points >= 0; points -= 1 {
 		f^ = from
 		l.frag_count, l.float_count = frags, from.floats
 		l.clamp = clamp_
