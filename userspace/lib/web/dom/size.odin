@@ -482,7 +482,11 @@ computed_text :: proc "contextless" (d: ^Dom, h: ^js.Host, name: string, into: [
 			}
 		}
 	}
-	return css.computed(c, s, name, w, h_, into)
+	text, known = css.computed(c, s, name, w, h_, into)
+	if c != &d.view.c && needs_layout(name, text) {
+		text = ""
+	}
+	return
 }
 
 @(private)

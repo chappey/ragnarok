@@ -96,11 +96,15 @@ hints_add :: proc "contextless" (c: ^Sheets, id: Id) {
 				}
 			}
 		case "hspace":
-			length_hint(c, .Margin_Left, value, false)
-			length_hint(c, .Margin_Right, value, false)
+			if has_space_around(d, id) {
+				length_hint(c, .Margin_Left, value, false)
+				length_hint(c, .Margin_Right, value, false)
+			}
 		case "vspace":
-			length_hint(c, .Margin_Top, value, false)
-			length_hint(c, .Margin_Bottom, value, false)
+			if has_space_around(d, id) {
+				length_hint(c, .Margin_Top, value, false)
+				length_hint(c, .Margin_Bottom, value, false)
+			}
 		case "marginwidth", "leftmargin":
 			if n.tag == .Body {
 				length_hint(c, .Margin_Left, value, false)
@@ -168,6 +172,17 @@ hints_add :: proc "contextless" (c: ^Sheets, id: Id) {
 			}
 		}
 	}
+}
+
+// Whether `hspace` and `vspace` say something about this element.
+// https://html.spec.whatwg.org/multipage/rendering.html#attributes-for-embedded-content-and-images
+@(private = "file")
+has_space_around :: proc "contextless" (d: ^html.Document, id: Id) -> bool {
+	#partial switch d.nodes[id].tag {
+	case .Embed, .Img, .Object, .Marquee: return true
+	case .Input: return html.control_of(d, id) == .Image
+	}
+	return false
 }
 
 @(private)

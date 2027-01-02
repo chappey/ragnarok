@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package dom
 
+import "lib:strings"
 import "lib:web/css"
 import "lib:web/html"
 import "lib:web/layout"
@@ -23,20 +24,37 @@ Framed_For :: struct {
 	style:   u32, // of `element`, or 0
 }
 
-// How large the window of a frame is, in pixels of that of the page. Places have to be up to date.
+// How large the window of a frame is, in pixels of that of the page, and whether it is shown at all: what is in an <iframe> without
+// a box has no style. Places have to be up to date.
 @(private)
-frame_size :: proc "contextless" (d: ^Dom, f: ^Frame) -> (w, h: f32) {
-	id := f.element.id
-	if !is_in_page(d, id) { // a frame in a frame. Our choice: as large as one that says nothing of it
-		return 300 * zoom_of(d), 150 * zoom_of(d)
+frame_size :: proc "contextless" (d: ^Dom, f: ^Frame) -> (w, h: f32, shown: bool) {
+	outer := f
+	for around := frame_around(d, f.element.id); around != nil; around = frame_around(d, around.element.id) {
+		outer = around
 	}
-	box, steps := layout.box_of(&d.view.l, id)
+	box, steps := layout.box_of(&d.view.l, outer.element.id)
 	spend(d, steps >> 3)
 	if box == 0 {
 		return
 	}
+	if outer != f { // a frame in a frame. Our choice: as large as one that says nothing of it
+		return 300 * zoom_of(d), 150 * zoom_of(d), true
+	}
 	b := &d.view.boxes[box]
-	return max(b.w - b.pad[.Left] - b.pad[.Right], 0), max(b.h - b.pad[.Top] - b.pad[.Bottom], 0)
+	return max(b.w - b.pad[.Left] - b.pad[.Right], 0), max(b.h - b.pad[.Top] - b.pad[.Bottom], 0), true
+}
+
+// Whether what a script asks for is what the layout made of this value, which is not known in a frame: of these the sheets
+// only say all if it is a length. https://drafts.csswg.org/cssom/#resolved-value
+@(private)
+needs_layout :: proc "contextless" (name, value: string) -> bool {
+	switch name {
+	case "width", "height", "inline-size", "block-size",
+	     "margin-top", "margin-right", "margin-bottom", "margin-left",
+	     "padding-top", "padding-right", "padding-bottom", "padding-left":
+		return value == "auto" || strings.contains_byte(value, '%')
+	}
+	return false
 }
 
 // The style of an element in the page or in a frame, and the tables that it is in. nil if it has none. Places have to be up to date.
@@ -55,7 +73,10 @@ style_seen :: proc "contextless" (d: ^Dom, id: Id) -> (c: ^css.Sheets, s: ^css.S
 	for first != 0 && nodes[first].kind != .Element {
 		first = nodes[first].next
 	}
-	w, h := frame_size(d, f)
+	w, h, shown := frame_size(d, f)
+	if !shown {
+		return
+	}
 	now := Framed_For{root = f.root, version = d.version, serial = d.sheet_serial, w = w, h = h, zoom = c.zoom}
 	known := d.framed
 	known.element, known.style = {}, 0
