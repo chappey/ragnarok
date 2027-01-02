@@ -158,6 +158,14 @@ stores_mark :: proc "contextless" (d: ^Dom) {
 @(private)
 window_get_storage :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := of(vm)
+	if w := window_in(this); w != nil {
+		if _, is_there := node_in(d, slot(w, W_DOCUMENT)^); !is_there {
+			return js.UNDEFINED, throw_dom(d, .Security, "The document in this frame is of another site")
+		}
+		if d.hooks.store == nil { // own_store is only for the page itself
+			return js.UNDEFINED, throw_dom(d, .Security, "A frame cannot keep anything here")
+		}
+	}
 	lasts := js.as_int(vm.callee.data[0]) == 1
 	which := u32(Interface.Storage) + 1000 * u32(js.as_int(vm.callee.data[0]))
 	h := kin_find(d, d.names, which)
