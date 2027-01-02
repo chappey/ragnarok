@@ -710,6 +710,8 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		text := rare.shape if p == of_other(.Shape_Outside) else rare.clip
 		if inset := inset_text(c, s, p, text, into[:]); inset != "" {
 			put(t, inset)
+		} else if shape := shape_text(c, s, p, text, .Computed, into[:]); shape != "" {
+			put(t, shape)
 		} else {
 			span_put(c, t, text, "none")
 		}
@@ -1008,8 +1010,14 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 		case .Offset_Distance: return plain(c, s, &w, p, r.offset_distance, "0px")
 		case .Offset_Position: return plain(c, s, &w, p, r.offset_position, "normal")
 		case .Offset_Anchor, .Offset_Rotate: return plain(c, s, &w, p, rare_text(r, o)^, "auto")
-		case .Offset_Path, .Transform, .Translate, .Rotate, .Scale, .Filter, .Backdrop_Filter, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside, .Clip_Path, .Border_Shape:
+		case .Offset_Path, .Transform, .Translate, .Rotate, .Scale, .Filter, .Backdrop_Filter, .Stroke, .Grid_Columns, .Grid_Rows, .Border_Shape:
 			return plain(c, s, &w, p, rare_text(r, o)^, "none")
+		case .Shape_Outside, .Clip_Path:
+			text := rare_text(r, o)^
+			if shape := shape_text(c, s, p, text, .Mixed, into); shape != "" {
+				return shape
+			}
+			return plain(c, s, &w, p, text, "none")
 		case .Corner_Top_Left, .Corner_Top_Right, .Corner_Bottom_Right, .Corner_Bottom_Left: return plain(c, s, &w, p, rare_text(r, o)^, "round")
 		case .Rule_Width, .Rule_Color, .Row_Rule_Width, .Row_Rule_Color:
 			axis, part := gap_part(o, .Rule_Style, 3)

@@ -1141,7 +1141,7 @@ out_color :: proc "contextless" (b: ^Block, color: u32) {
 has_lengths :: proc "contextless" (e: ^Entry) -> bool {
 	#partial switch e.short {
 	case .None:
-		return int(e.property) < P_WORDS || e.property == of_other(.Font_Size) || e.property == of_other(.Outline_Width) || e.property == of_other(.Outline_Offset) || e.property == of_other(.Rule_Width) || e.property == of_other(.Row_Rule_Width) || is_rule_inset(e.property) || e.property == of_other(.Columns_Width) || e.property == of_other(.Columns_Height) || is_intrinsic(e.property) || e.property == of_other(.Clip_Margin)
+		return int(e.property) < P_WORDS || e.property == of_other(.Font_Size) || e.property == of_other(.Outline_Width) || e.property == of_other(.Outline_Offset) || e.property == of_other(.Rule_Width) || e.property == of_other(.Row_Rule_Width) || is_rule_inset(e.property) || e.property == of_other(.Columns_Width) || e.property == of_other(.Columns_Height) || is_intrinsic(e.property) || e.property == of_other(.Clip_Margin) || e.property == of_other(.Shape_Margin)
 	case .Margin, .Margin_Block, .Margin_Inline, .Padding, .Padding_Block, .Padding_Inline, .Inset, .Inset_Block, .Inset_Inline, .Border, .Border_Top,
 	     .Border_Right, .Border_Bottom, .Border_Left, .Border_Block, .Border_Inline, .Border_Width, .Border_Block_Width, .Border_Inline_Width,
 	     .Border_Radius, .Border_Spacing, .Background_Position, .Gap, .Outline, .Column_Rule, .Intrinsic_Size, .Decoration_Inset,
@@ -1195,7 +1195,21 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 		out_border_image(b, e)
 		return
 	}
+	start := b.out_count
 	out_tokens(b, e, from, to, 0)
+	is_shape := e.property == of_other(.Shape_Outside) || e.property == of_other(.Clip_Path)
+	if e.short != .None || b.full || !is_shape && e.property != of_other(.Shape_Margin) {
+		return
+	}
+	used, cut := c.used, c.cut
+	defer c.used, c.cut = used, cut
+	into: [VALUE_BYTES]u8
+	w := Writer{into = into[:]}
+	text := keep(c, string(b.out[start:b.out_count]))
+	if !c.cut && (shape_put(c, &w, e.property, text, .Said) if is_shape else sum_put(c, &w, text)) && !w.full {
+		b.out_count = start
+		out(b, written(&w))
+	}
 }
 
 // One of the parts of `border-image` or `mask-border`, whose sides are left out if they are as those across from them
@@ -1301,7 +1315,7 @@ out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
 		case .Ident:
 			word := text_of(c, t.text)
 			_, is_color := color_named(word)
-			is_ours := e.short == .None && (int(e.property) < P_OTHERS || e.property == of_other(.Clip_Path) || e.property == of_other(.Border_Shape)) || word_find(word) != .None_Such || is_color || html.same(word, "currentcolor")
+			is_ours := e.short == .None && (int(e.property) < P_OTHERS || e.property == of_other(.Clip_Path) || e.property == of_other(.Shape_Outside) || e.property == of_other(.Border_Shape)) || word_find(word) != .None_Such || is_color || html.same(word, "currentcolor")
 			if (is_ours || e.raw) && !is_dashed(word) {
 				out_lower(b, source)
 			} else {

@@ -12,7 +12,7 @@ And the one that is left of an element with `clip-path`: https://www.w3.org/TR/c
 
 What comes out is a list of straight edges from the corner of the margin box, with curves in short pieces. Each line around a
 part of the shape is closed, and its edges come one after the other. Or there is a Trail that only goes along them: see motion.odin.
-Left out: places in shape() that are said with three or four values.
+Left out: places in shape() that are said with three or four values, and that x-start and y-start go by the flow of the text.
 */
 
 Shape_Box :: enum u8 {
@@ -805,10 +805,10 @@ place_read :: proc "contextless" (r: ^Reader, sizes: ^Sizes, box: [2]f32) -> (p:
 @(private = "file")
 word_place :: proc "contextless" (name: string, v: ^Share) -> (axis: int, ok: bool) {
 	switch {
-	case html.same(name, "left"):   v^ = {}
-	case html.same(name, "right"):  v^ = {part = 1}
-	case html.same(name, "top"):    v^, axis = {}, 1
-	case html.same(name, "bottom"): v^, axis = {part = 1}, 1
+	case html.same(name, "left"), html.same(name, "x-start"): v^ = {}
+	case html.same(name, "right"), html.same(name, "x-end"):  v^ = {part = 1}
+	case html.same(name, "top"), html.same(name, "y-start"):  v^, axis = {}, 1
+	case html.same(name, "bottom"), html.same(name, "y-end"): v^, axis = {part = 1}, 1
 	case html.same(name, "center"): v^, axis = {part = 0.5}, -1
 	case: return
 	}

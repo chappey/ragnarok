@@ -260,6 +260,54 @@ amount_read :: proc "contextless" (r: ^Reader, t: ^Token) -> (a: Amount) {
 	return
 }
 
+// A percentage or a length in the form of plain_put, from the other end of what it is a part of
+@(private)
+from_end_put :: proc "contextless" (c: ^Sheets, w: ^Writer, text: Span) -> bool {
+	r := Reader{c, int(text.at), int(text.at + text.count)}
+	t := next_solid(&r)
+	a := amount_read(&r, &t)
+	if a.kind != .Length && (a.kind != .Number || a.px != 0) {
+		return false
+	}
+	length_put(w, {kind = .Length, px = -a.px, percent = 100 - a.percent, has_percent = true})
+	return true
+}
+
+// A calc() that goes by nothing but itself has only one sum left. False for any other, and then nothing is written.
+// https://www.w3.org/TR/css-values-4/#calc-simplification
+@(private)
+sum_put :: proc "contextless" (c: ^Sheets, w: ^Writer, text: Span) -> bool {
+	r := Reader{c, int(text.at), int(text.at + text.count)}
+	t := next_solid(&r)
+	if t.kind != .Function || !html.same(text_of(c, t.text), "calc") {
+		return false
+	}
+	inside := r
+	has_percent := false
+	for one := next_solid(&inside); one.kind != .End; one = next_solid(&inside) {
+		#partial switch one.kind {
+		case .Percent: has_percent = true
+		case .Number, .Delim, .Open, .Close:
+		case .Dimension:
+			unit := unit_find(text_of(c, one.text)) or_return
+			if unit != .Px && unit < .Pt { // it goes by a font or a window
+				return false
+			}
+		case: return false
+		}
+	}
+	a := amount_read(&r, &t)
+	if a.kind != .Length || next_solid(&r).kind != .End {
+		return false
+	}
+	a.has_percent = has_percent
+	is_sum := a.has_percent && a.px != 0 // has its calc() already
+	write(w, "" if is_sum else "calc(")
+	length_put(w, a)
+	write(w, "" if is_sum else ")")
+	return true
+}
+
 @(private = "file")
 colors_between :: proc "contextless" (a, b: Tint, part: f64) -> u32 {
 	mixed := tints_mix(a, b, f32(clamp(part, -10, 10)), {space = .Srgb})
@@ -492,10 +540,7 @@ values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, par
 		}
 	case .Offset_Path, .Offset_Distance, .Offset_Position, .Offset_Anchor, .Offset_Rotate: texts_mix(c, &w, a, b, {1 - part, part}, limits) or_return
 	case .Shape_Outside, .Clip_Path:
-		if !texts_mix(c, &w, a, b, {1 - part, part}, limits) {
-			w.count = 0
-			insets_mix(c, &w, a, b, {1 - part, part}) or_return
-		}
+		shapes_mix(c, &w, p, a, b, {1 - part, part}, limits) or_return
 	case .Background_Size: layers_mix(c, &w, a, b, {1 - part, part}, limits) or_return
 	case: texts_mix(c, &w, a, b, {1 - part, part}, limits) or_return
 	}
@@ -802,6 +847,31 @@ insets_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, by: Weight
 	return true
 }
 
+// https://www.w3.org/TR/css-shapes-1/#basic-shape-interpolation: there is no way between radii that go by a side
+@(private = "file")
+shapes_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, p: Property, a, b: Span, by: Weights, limits: Limits) -> bool {
+	for one in ([2]Span{a, b}) {
+		if text := text_of(c, one); has_fold(text, "closest-side") || has_fold(text, "farthest-side") {
+			return false
+		}
+	}
+	start := w.count
+	if !texts_mix(c, w, a, b, by, limits) {
+		w.count = start
+		return insets_mix(c, w, a, b, by)
+	}
+	mixed := keep(c, string(w.into[start:w.count]))
+	if c.cut || w.full {
+		return false
+	}
+	w.count = start
+	if !shape_put(c, w, p, mixed, .Mixed) { // a curve that goes too far can have brought a radius below 0
+		w.count = start
+		write(w, text_of(c, mixed))
+	}
+	return true
+}
+
 // The computed value of a shape that is a rectangle, or nothing if it is another one.
 @(private)
 inset_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, text: Span, into: []u8) -> string {
@@ -822,6 +892,16 @@ inset_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, text: Span
 	}
 	for &one in inset.sides { // percentages are less exact than what they are taken from
 		one.px, one.percent = near(one.px, 0, {1, 0}, 0), near(one.percent, 0, {1, 0}, 0)
+	}
+	for &side in inset.radii {
+		for &one in side {
+			if !one.has_percent || one.px == 0 { // as in amounts_put
+				one.px, one.percent = max(one.px, 0), max(one.percent, 0)
+			}
+		}
+	}
+	if html.same(text_of(c, inset.box), "border-box" if p == of_other(.Clip_Path) else "margin-box") { // as without one
+		inset.box = {}
 	}
 	w := Writer{into = into}
 	inset_put(c, &w, &inset)
@@ -882,6 +962,9 @@ value_blend :: proc "contextless" (c: ^Sheets, p: Property, under, value: string
 		}
 		if is_sizing(p) && (has_fold(under, "calc-size(") || has_fold(value, "calc-size(")) {
 			return written(&w) if !c.cut && calcs_mix(c, &w, p, a, b, SUM) else value
+		}
+		if p == of_other(.Shape_Outside) || p == of_other(.Clip_Path) {
+			return written(&w) if !c.cut && shapes_mix(c, &w, p, a, b, SUM, limits) && !w.full else value
 		}
 		mix := layers_mix if p == of_other(.Background_Size) else texts_mix
 		if !c.cut && mix(c, &w, a, b, SUM, limits) && !w.full {
