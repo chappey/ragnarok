@@ -27,13 +27,13 @@ For a driver that nothing here can run, report a suspected bug instead of fixing
 Every commit builds, boots, and makes one logical change.
 
 ```text
-Kernel: Map every page of RAM
+kernel/mm: Map every page of RAM
 
 Explain why the change exists and what trade-off it makes, wrapped at
 72 columns. The diff already shows what changed.
 ```
 
-- **Subject:** `Category: Summary`, at most 72 characters, with a capitalized imperative verb and no period at the end. The categories are `Kernel`, `Userspace`, `Documentation`, `Meta`, and `Tests`, joined with `+` if there are several.
+- **Subject:** `scope: Summary`, at most 72 characters, with a capitalized imperative verb and no period at the end. Use the narrowest subsystem or package prefix — e.g. `web`, `browse`, `wm`, `net`, `fs`, `kernel/mm`, `kernel/xhci`, `docs`, `meta` (joined with `+` if a change spans two scopes; use `kernel` or `userspace` only when a change spans most of it).
 - **Body:** optional, after a blank line, wrapped at 72 columns. No `Signed-off-by:` trailers.
 - **History:** linear. Rebase onto `master` and fast-forward, and squash fixups before that.
 
