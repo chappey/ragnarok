@@ -27,6 +27,7 @@ Clamp :: struct {
 	done:   bool, // what comes now is hidden
 	counts: bool, // the points are only counted, so that no lines are balanced
 	uneven: bool, // there are some that would be
+	spare:  f32, // how much less high the last lines so far would be if the box ended behind them, see trim.odin
 }
 
 @(private = "file")
@@ -105,7 +106,7 @@ is_followed :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 }
 
 // Whether another line follows from a place in an item on. https://www.w3.org/TR/css-inline-3/#invisible-line-boxes
-@(private = "file")
+@(private)
 has_line :: proc "contextless" (l: ^Layout, number: u32, at: int) -> bool {
 	at := at
 	for number := number; number != 0; number, at = l.items[number].next, 0 {
@@ -139,6 +140,9 @@ line_close :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fits: ^Mark
 	c := &l.clamp
 	if c.root == 0 {
 		line_end(l, box, line, forced, above)
+		if line.trims_end && !has_line(l, number, at) {
+			line_trim(l, box, line)
+		}
 		return false
 	}
 	has_more := has_line(l, number, at)
@@ -153,7 +157,13 @@ line_close :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fits: ^Mark
 	}
 	line_end(l, box, line, forced, above)
 	c.lines -= 1
-	ends := has_more && clamp_point(l, top + line.y)
+	spare := line.spare[1] if line.trims_cut else 0
+	ends := has_more && clamp_point(l, top + line.y - spare)
+	if c.spare = 0; ends && line.trims_cut || !has_more && (line.trims_end || line.trims_cut && (c.lines <= 0 || c.points <= 1)) {
+		line_trim(l, box, line)
+	} else if !has_more {
+		c.spare = spare
+	}
 	if ends && line.rest == PLACE_END {
 		line.rest = {number, at}
 	}

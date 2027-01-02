@@ -271,9 +271,10 @@ children_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, w, inside
 			l.clamp, l.float_count, b.baseline, b.last_line = clamp_, floats, baseline, last_line
 			continue
 		}
+		l.clamp.spare = 0
 		child_lay(l, box, child, f, x, w, inside)
 		if l.clamp.root != 0 && !l.clamp.done && flow_next(l, child) == child && flow_next(l, k.next) != 0 {
-			clamp_point(l, f.y)
+			clamp_point(l, f.y - l.clamp.spare)
 		}
 	}
 	if alone { // the corner of the flow is that of its content
@@ -295,7 +296,7 @@ child_lay :: proc "contextless" (l: ^Layout, box, child: u32, f: ^Flow, x, w, in
 		wait(l, child)
 	} else if k.floats {
 		lay_alone(l, child, w, height_around = inside)
-		float_place(l, child, f, x, w, f.y + f.more + f.less)
+		float_place(l, child, f, x, w, f.y + f.more + f.less - float_lift(l, child))
 		k.x += b.pad[.Left] - x
 	} else if k.kind == .Lines {
 		if !k.solid {

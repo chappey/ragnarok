@@ -189,7 +189,7 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 			}
 			if !ok {
 				dx, dy = moved_by(l, f.above, b.parent)
-				line = f.top + f.pushed
+				line = f.top + f.over + f.pushed
 				from, base, ok = f.x, y, true
 			} else if f.box == 0 {
 				base = y

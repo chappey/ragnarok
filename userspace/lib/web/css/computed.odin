@@ -401,6 +401,16 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 			put(&t, " " if look != .Auto else "")
 		}
 		put(&t, word_names[look] if look != .Auto else "")
+	case .Text_Box:
+		trim, edge := s.word[.Text_Box_Trim], s.word[.Text_Box_Edge]
+		switch {
+		case trim == .None && edge == .Auto: put(&t, "normal")
+		case trim == .Trim_Both && edge != .Auto: put(&t, word_names[edge])
+		case:
+			put(&t, word_names[trim])
+			put(&t, " " if edge != .Auto else "")
+			put(&t, word_names[edge] if edge != .Auto else "")
+		}
 	case .Text_Emphasis:
 		property_put(c, s, &t, of_other(.Emphasis_Style), w, h)
 		put(&t, " ")

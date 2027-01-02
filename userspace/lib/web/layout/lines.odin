@@ -363,6 +363,7 @@ Line :: struct {
 	beside:  Beside,
 	using even: Even,
 	is_centered: bool, // its baseline goes through the middle of letters
+	using trim: Trim,
 }
 
 // A place in the items of a Lines
@@ -607,6 +608,10 @@ open_draw :: proc "contextless" (l: ^Layout, box, number: u32, line: ^Line, arou
 	}
 	ascent, descent := letters_reach(l, line, s)
 	up, apart := raised(l, line, box, number)
+	over, under := ascent, descent // of what is drawn
+	if s.word[.Text_Box_Trim] != .None { // https://drafts.csswg.org/css-inline-3/#text-box-trim
+		over, under = inline_trimmed(l, box, line, s, ascent, descent)
+	}
 	if !l.d.quirks { // it counts without a text as well: https://www.w3.org/TR/CSS22/visudet.html#leading
 		line_grow(line, s, ascent, descent, up, apart)
 	}
@@ -617,8 +622,8 @@ open_draw :: proc "contextless" (l: ^Layout, box, number: u32, line: ^Line, arou
 	top := length(edges.length[.Padding_Top], around) + edges.length[.Border_Top_Width].px
 	bottom := length(edges.length[.Padding_Bottom], around) + edges.length[.Border_Bottom_Width].px
 	item.frag = frag_add(l, {
-		kind = .Back, node = item.node, style = item.style, x = line.x, y = up + ascent + top, w = -1,
-		h = ascent + descent + top + bottom, ends = {.Left} if begins else {}, apart = apart, level = item.level, gap = 255, above = number, part = item.part,
+		kind = .Back, node = item.node, style = item.style, x = line.x, y = up + over + top, w = -1,
+		h = over + under + top + bottom, ends = {.Left} if begins else {}, apart = apart, level = item.level, gap = 255, above = number, part = item.part,
 	})
 }
 
@@ -660,6 +665,9 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	line := Line{reach = REACH_NONE, pens = &l.pens, is_centered = b.axes.down && css.is_centered(own)}
 	strut := half_leading(l, &line, own)
 	least_height := max(strut.ascent + strut.descent, 1)
+	if b.solid {
+		trim_begin(l, box, &line, own, strut)
+	}
 	line.rest = PLACE_END
 	line.next.item = b.item
 	line.balances = own.word[.Text_Wrap_Style] == .Balance && may_balance(l)
@@ -1375,19 +1383,20 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 		case: shift += spare if from_right else 0
 		}
 	}
-	baseline := line.y + line.ascent
+	from, trimmed := line_trim_start(l, box, line, own, height)
+	baseline := from + line.ascent
 	for &frag in frags {
-		frag.top, frag.tall = line.y, height
+		frag.top, frag.tall, frag.spare = line.y + trimmed, height - trimmed, {line.spare[0] - trimmed, line.spare[1]}
 		if frag.part == 0 || note_of(l, frag.part) == 0 { // an annotation can be over them
 			blank_leave(&frag, gone_at, line.gone)
 		}
 		frag.x += shift
 		switch frag.apart {
 		case 0: frag.y = baseline - frag.y
-		case ALONE: frag.y = line.y + (height - frag.h if .To_Bottom in frag.ends else 0)
+		case ALONE: frag.y = from + (height - frag.h if .To_Bottom in frag.ends else 0)
 		case:
 			one := &line.apart[frag.apart - 1]
-			own_baseline := line.y + (height - one.descent if one.bottom else one.ascent)
+			own_baseline := from + (height - one.descent if one.bottom else one.ascent)
 			frag.y, frag.apart_up = own_baseline - frag.y, baseline - own_baseline
 		}
 		if frag.w < 0 {

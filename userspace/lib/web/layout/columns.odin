@@ -882,12 +882,13 @@ lead_of :: proc "contextless" (l: ^Layout, box: u32) -> (lead: f32) {
 	switch b.kind {
 	case .Lines:
 		at, stop := b.frag_first, b.frag_first + b.frag_count
+		trims := is_trimmed_cut(l, box, true)
 		for _ in 0 ..< max(style(l, box).orphans, 1) {
 			if at == stop {
 				break
 			}
 			end, top, tall := line_of(l, b, at)
-			lead = top + tall
+			lead = top + tall - (l.frags[at].spare[1] if trims else 0)
 			at = end
 		}
 		return
@@ -1438,6 +1439,7 @@ lines_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, floa
 	pushed := l.frags[start].pushed if b.frag_count > 0 else 0
 	tries := 0
 	here := u32(0) // the slice of the line before
+	trims := [2]bool{is_trimmed_cut(l, box, false), is_trimmed_cut(l, box, true)}
 	for at := b.frag_first; at < stop; {
 		end, old, tall := line_of(l, b, at)
 		y := top + old + shift
@@ -1447,11 +1449,14 @@ lines_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, floa
 			slice = here
 		}
 		limit := end_of(k, slice)
-		need := tall
+		spare := l.frags[at].spare
+		slice_from := l.slices[slice].from + above_of(k, slice)
+		is_first := line == begun && (line > 0 || slice != l.strips[k.strip].first && y <= slice_from + NEAR) // in its slice
+		over := spare[0] if trims[0] && is_first else 0
+		need := tall - over - (spare[1] if trims[1] else 0)
 		if line == count - 1 && !is_over(k, slice, tall + behind) {
 			need += behind
 		}
-		slice_from := l.slices[slice].from + above_of(k, slice)
 		if y + need > limit + NEAR || is_cut {
 			short_note(k, slice, y + need - limit)
 			if y > slice_from + NEAR && tries < 2 * count + 4 {
@@ -1483,13 +1488,16 @@ lines_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, floa
 				slice = slice_for(k, &y)
 				limit = end_of(k, slice)
 				begun, start = line, at
+				spare = l.frags[at].spare
+				over = spare[0] if trims[0] else 0
 			}
 		}
 		here = slice
-		shift = y - top - old
+		tall -= over
+		shift = y - over - top - old
 		for &frag in l.frags[at:end] {
 			frag.y += shift - frag.pushed
-			frag.pushed = shift
+			frag.pushed, frag.over = shift, over
 			if frag.box != 0 {
 				inner := &l.boxes[frag.box]
 				inner.y += shift - inner.pushed
@@ -1499,10 +1507,12 @@ lines_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, floa
 		slices_use(k, y, min(y + tall, limit))
 		tall_note(k, slice, tall)
 		if y + tall > limit + NEAR { // what follows is in the next column
-			break_note(k, slice, y + tall - limit)
+			if y + tall - (spare[1] if trims[1] else 0) > limit + NEAR {
+				break_note(k, slice, y + tall - limit)
+			}
 			shift += slice_stretch(k, slice, y + tall) - y - tall
 		}
-		bottom = old + tall
+		bottom = old + over + tall
 		at = end
 		line += 1
 	}
@@ -2349,7 +2359,7 @@ strip_extent :: proc "contextless" (l: ^Layout, box: u32) -> (end: f32) {
 			end = max(end, y + (min(b.h, 1) if b.whole || b.kind == .Lines else b.h))
 			if b.kind == .Lines {
 				for &frag in l.frags[b.frag_first:][:b.frag_count] {
-					end = max(end, y + frag.top + frag.pushed + min(frag.tall, 1))
+					end = max(end, y + frag.top + frag.over + frag.pushed + min(frag.tall, 1))
 				}
 				for item := b.item; item != 0; item = l.items[item].next {
 					inner := l.items[item].box

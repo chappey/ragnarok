@@ -3,12 +3,14 @@ package css
 // All words that a property here can have as its value, in the order of their bytes.
 Word :: enum u16 {
 	None_Such,
-	Webkit_Box, Webkit_Fill_Available, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Allow_Keywords, Alternate, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Ruby, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
-	Break_All, Break_Spaces, Break_Word, Capitalize, Center, Circle, Clip, Clone, Close_Quote, Collapse, Column,
+	Webkit_Box, Webkit_Fill_Available, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Allow_Keywords, Alphabetic, Alternate, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Ruby, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
+	Break_All, Break_Spaces, Break_Word, Cap, Cap_Alphabetic, Cap_Ideographic, Cap_Ideographic_Ink, Capitalize, Center, Circle, Clip, Clone, Close_Quote, Collapse, Column,
 	Column_Dense, Column_Fill_Reverse, Column_Both_Reverse, Column_Track_Reverse, Column_Over_Row, Column_Reverse, Condensed, Contain, Content, Content_Box, Contents, Cover, Currentcolor, Dashed, Decimal,
-	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, Ellipsis, Embed, End, Expanded, Extra_Condensed, Extra_Expanded, Fill_Box, Fit_Content,
+	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, Ellipsis, Embed, End, Ex, Ex_Alphabetic, Ex_Ideographic, Ex_Ideographic_Ink, Expanded, Extra_Condensed, Extra_Expanded, Fill_Box, Fit_Content,
 	Fixed, Flat, Flex, Flex_End, Flex_Start, Flow_End, Flow_Root, Flow_Start,
-	Georgian, Grid, Grid_Lanes, Groove, Hidden, Horizontal, Horizontal_Tb, Ideograph_Alpha, Ideograph_Alpha_Numeric, Ideograph_Numeric, Infinite, Inherit, Initial, Inline, Inline_Axis, Inline_Block, Inline_Flex, Inline_Grid, Inline_Grid_Lanes, Inline_Table,
+	Georgian, Grid, Grid_Lanes, Groove, Hidden, Horizontal, Horizontal_Tb, Ideograph_Alpha, Ideograph_Alpha_Numeric, Ideograph_Numeric,
+	Ideographic, Ideographic_Alphabetic, Ideographic_Ideographic_Ink, Ideographic_Text, Ideographic_Ink, Ideographic_Ink_Alphabetic, Ideographic_Ink_Ideographic, Ideographic_Ink_Text,
+	Infinite, Inherit, Initial, Inline, Inline_Axis, Inline_Block, Inline_Flex, Inline_Grid, Inline_Grid_Lanes, Inline_Table,
 	Inset, Inside, Inter_Character, Inter_Word, Intersection, Invert, Isolate, Isolate_Override, Italic, Justify, Keep_All, Large, Larger, Last, Layout, Left, Lighter, Line_Through, List_Item, Local, Loose,
 	Lower_Alpha, Lower_Greek, Lower_Latin, Lower_Roman, Lowercase, Ltr, Max_Content, Medium, Middle, Min_Content, Mixed,
 	No_Autospace, No_Close_Quote, No_Open_Quote, No_Repeat, None, Normal, Nowrap, Numeric_Only, Oblique, Oblique_Only, Open_Quote, Outset, Outside, Over, Overlap_Join, Overline,
@@ -16,13 +18,17 @@ Word :: enum u16 {
 	Row_Fill_Reverse, Row_Both_Reverse, Row_Track_Reverse, Row_Over_Column, Row_Reverse, Rtl, Ruby, Ruby_Base, Ruby_Base_Container, Ruby_Text, Ruby_Text_Container, Safe, Safe_Center, Safe_End, Safe_Flex_Start, Scroll, Self_End, Self_Start, Semi_Condensed, Semi_Expanded, Separate, Sideways, Sideways_Lr, Sideways_Rl, Slice, Small, Small_Caps, Smaller, Solid, Space,
 	Space_Around, Space_Between, Space_Evenly, Spaces, Square, Stable, Start, Static, Sticky, Stretch, Strict, Stroke_Box, Sub, Super, Table,
 	Table_Caption, Table_Cell, Table_Column, Table_Column_Group, Table_Footer_Group, Table_Header_Group, Table_Row,
-	Table_Row_Group, Text_Bottom, Text_Top, Thick, Thin, Titling_Caps, Top, Transparent, Ultra_Condensed, Ultra_Expanded, Under, Underline, Unicase, Unsafe_Center, Unsafe_End, Unset, Upper_Alpha,
+	Table_Row_Group, Text, Text_Ideographic, Text_Ideographic_Ink, Text_Bottom, Text_Top, Thick, Thin, Titling_Caps, Top, Transparent, Trim_Both, Trim_End, Trim_Start, Ultra_Condensed, Ultra_Expanded, Under, Underline, Unicase, Unsafe_Center, Unsafe_End, Unset, Upper_Alpha,
 	Upper_Latin, Upper_Roman, Uppercase, Upright, Verso, Vertical, Vertical_Lr, Vertical_Rl, View_Box, Visible, Wavy, Wrap, Wrap_Reverse, Wrap_Reverse_Balance, X_Large, X_Small, Xx_Large, Xx_Small,
 	Xxx_Large,
 }
 
 @(private, rodata)
 word_names := [Word]string {
+	.Alphabetic = "alphabetic", .Cap = "cap", .Ex = "ex", .Ideographic = "ideographic", .Text = "text", .Cap_Alphabetic = "cap alphabetic",
+	.Cap_Ideographic = "cap ideographic", .Cap_Ideographic_Ink = "cap ideographic-ink", .Ex_Alphabetic = "ex alphabetic", .Ex_Ideographic = "ex ideographic", .Ex_Ideographic_Ink = "ex ideographic-ink", .Ideographic_Alphabetic = "ideographic alphabetic",
+	.Ideographic_Ideographic_Ink = "ideographic ideographic-ink", .Ideographic_Text = "ideographic text", .Ideographic_Ink = "ideographic-ink", .Ideographic_Ink_Alphabetic = "ideographic-ink alphabetic", .Ideographic_Ink_Ideographic = "ideographic-ink ideographic", .Ideographic_Ink_Text = "ideographic-ink text",
+	.Text_Ideographic = "text ideographic", .Text_Ideographic_Ink = "text ideographic-ink", .Trim_Both = "trim-both", .Trim_End = "trim-end", .Trim_Start = "trim-start",
 	.None_Such = "", .Webkit_Box = "-webkit-box", .Webkit_Fill_Available = "-webkit-fill-available", .Webkit_Inline_Box = "-webkit-inline-box",
 	.All_Petite_Caps = "all-petite-caps", .All_Small_Caps = "all-small-caps", .Oblique_Only = "oblique-only", .Petite_Caps = "petite-caps",
 	.Alternate = "alternate", .Inter_Character = "inter-character", .Over = "over", .Under = "under",

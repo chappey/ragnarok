@@ -18,7 +18,7 @@ Short :: enum u8 {
 	Row_Insets, Row_Insets_Start, Row_Insets_End, Row_Insets_Cap, Row_Insets_Junction,
 	Both_Insets, Both_Insets_Start, Both_Insets_End, Both_Insets_Cap, Both_Insets_Junction,
 	Both_Cap_Start, Both_Cap_End, Both_Junction_Start, Both_Junction_End,
-	Transition, Baseline_Shift, Text_Emphasis, Corner_Shape, Border_Image, Mask_Border, White_Space, Text_Wrap,
+	Transition, Baseline_Shift, Text_Emphasis, Corner_Shape, Border_Image, Mask_Border, White_Space, Text_Wrap, Text_Box,
 }
 
 @(private)
@@ -417,6 +417,9 @@ KNOWN := [?]Known {
 	{"text-align", Property(P_WORDS + int(Words.Text_Align)), .None},
 	{"text-align-last", Property(P_WORDS + int(Words.Text_Align_Last)), .None},
 	{"text-autospace", Property(P_WORDS + int(Words.Text_Autospace)), .None},
+	{"text-box", 0, .Text_Box},
+	{"text-box-edge", Property(P_WORDS + int(Words.Text_Box_Edge)), .None},
+	{"text-box-trim", Property(P_WORDS + int(Words.Text_Box_Trim)), .None},
 	{"text-decoration", 0, .Text_Decoration},
 	{"text-decoration-color", Property(P_OTHERS + int(Others.Decoration_Color)), .None},
 	{"text-decoration-inset", 0, .Decoration_Inset},
@@ -604,6 +607,8 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Column_Span: return w == .None || w == .All
 	case .Column_Wrap: return w == .Auto || w == .Nowrap || w == .Wrap
 	case .Margin_Trim: return w == .None || w == .Block || w == .Block_Start || w == .Block_End
+	case .Text_Box_Trim: return w == .None || w == .Trim_Both || w == .Trim_End || w == .Trim_Start
+	case .Text_Box_Edge: return false // text_edge_read
 	case .Lanes_Pack: return w == .Normal || w == .Dense
 	case .Column_Rule_Break, .Row_Rule_Break: return w == .None || w == .Normal || w == .Intersection
 	case .Column_Rule_Seen, .Row_Rule_Seen: return w == .Normal || w == .All || w == .Around || w == .Between

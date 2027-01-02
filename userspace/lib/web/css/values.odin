@@ -876,6 +876,11 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 		put(c, property, {kind = .Word, word = word})
 		return true
 	}
+	if property == of_word(.Text_Box_Edge) {
+		word := text_edge_read(pieces) or_return
+		put(c, property, {kind = .Word, word = word})
+		return true
+	}
 	if property == of_word(.Margin_Trim) && len(pieces) == 2 { // https://drafts.csswg.org/css-box-4/#margin-trim
 		a, b := pieces[0].d.word, pieces[1].d.word
 		if a == .Block_Start && b == .Block_End || a == .Block_End && b == .Block_Start {
@@ -1846,6 +1851,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Flex:           return p == of_other(.Flex_Grow) || p == of_other(.Flex_Shrink) || p == of_length(.Flex_Basis)
 	case .White_Space:    return p == of_word(.White_Space) || p == of_word(.Text_Wrap_Mode)
 	case .Text_Wrap:      return p == of_word(.Text_Wrap_Mode) || p == of_word(.Text_Wrap_Style)
+	case .Text_Box:       return p == of_word(.Text_Box_Trim) || p == of_word(.Text_Box_Edge)
 	case .Flex_Flow:      return p == of_word(.Flex_Direction) || p == of_word(.Flex_Wrap)
 	case .Gap:            return p == of_length(.Row_Gap) || p == of_length(.Column_Gap)
 	case .Overflow:       return p == of_word(.Overflow_X) || p == of_word(.Overflow_Y)
@@ -2055,6 +2061,7 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 	case .Font_Synthesis: return synthesis_read(c, pieces)
 	case .White_Space: return white_space_read(c, pieces)
 	case .Text_Wrap: return text_wrap_read(c, pieces)
+	case .Text_Box: return text_box_read(c, pieces)
 	case .List_Style: // https://www.w3.org/TR/css-lists-3/#list-style-property
 		type, position := Word.Disc, Word.Outside
 		for piece in pieces {

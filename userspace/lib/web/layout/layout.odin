@@ -188,6 +188,8 @@ Frag :: struct {
 	hangs: f32, // how much of `w` is spaces that hang at the end of the line
 	plain: [2]f32, // as those three of its Out
 	apart_up: f32,
+	over:  f32, // how much of `top` is left out as the line begins a column, see trim.odin
+	spare: [2]f32, // what can be left out of the line where it begins and where it ends, and is still there
 	cut:   u16,
 	marked: f32, // as that of its Out
 	text:  string,

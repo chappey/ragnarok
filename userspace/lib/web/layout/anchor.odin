@@ -380,7 +380,7 @@ inline_place :: proc "contextless" (a: ^Asking, anchor: Anchor) -> (r: Rect, ok:
 			if frag.kind != .Back || frag.node != item.node || frag.style != item.style {
 				continue
 			}
-			one := rect_place(l, box, {frag.x, frag.y, frag.w, frag.h}, true, frag.top + frag.pushed, a.holder, a.item)
+			one := rect_place(l, box, {frag.x, frag.y, frag.w, frag.h}, true, frag.top + frag.over + frag.pushed, a.holder, a.item)
 			x, y := one.x + dx, one.y + dy
 			if !ok {
 				r.x, r.y, right, bottom, ok = x, y, x + frag.w, y + frag.h, true

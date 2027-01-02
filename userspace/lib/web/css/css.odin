@@ -118,9 +118,10 @@ Words :: enum u8 {
 	Synthesis_Weight, Synthesis_Style, Synthesis_Caps, Synthesis_Position, // none if a look that the font lacks is not made up
 	Transform_Style, Backface_Visibility, Transform_Box, // see move.odin
 	Interpolate_Size, // see between.odin
+	Text_Box_Trim, Text_Box_Edge, // see text_box.odin
 }
 WORDS_INHERITED :: bit_set[Words; u128] {
-	.Interpolate_Size, .Font_Caps, .Font_Position, .Ruby_Position, .Ruby_Align, .Ruby_Overhang, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
+	.Text_Box_Edge, .Interpolate_Size, .Font_Caps, .Font_Position, .Ruby_Position, .Ruby_Align, .Ruby_Overhang, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Justify, .Text_Transform, .White_Space, .Text_Wrap_Mode, .Text_Wrap_Style, .Overflow_Wrap, .Word_Break, .Line_Break, .Text_Autospace, .Hanging_Punctuation, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Text_Orientation, .Direction,
 }

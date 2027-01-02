@@ -785,7 +785,7 @@ bars_show :: #force_no_inline proc "contextless" (l: ^Layout, outer, frame: u16,
 @(private)
 frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place: ^Late) -> u32 {
 	frag := &l.frags[number]
-	if l.view != 0 && !l.whole && !in_view(&l.views[l.view], place.y + frag.top + frag.pushed) {
+	if l.view != 0 && !l.whole && !in_view(&l.views[l.view], place.y + frag.top + frag.over + frag.pushed) {
 		return 0
 	}
 	if frag.box != 0 {
