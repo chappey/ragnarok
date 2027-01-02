@@ -1265,8 +1265,11 @@ atom_put :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, number: u32, 
 			below = k.h - k.baseline + k.margin[.Bottom]
 		}
 	}
+	if line.is_centered && k.last_line < 0 { // https://www.w3.org/TR/css-inline-3/#baseline-synthesis-box
+		below = h / 2
+	}
 	#partial switch s.word[.Vertical_Align] {
-	case .Middle:   below = h / 2 - outer.size / 4
+	case .Middle:   below = h / 2 - (outer.size / 4 if !line.is_centered else 0)
 	case .Top:      ends = {.To_Top}
 	case .Bottom:   ends = {.To_Bottom}
 	case .Text_Top: below = h - ascent

@@ -682,7 +682,7 @@ note_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fit: Fit, x: 
 	is_box := outer != 0 && role_of(l, &l.items[outer]) == .Notes
 	outer = l.items[outer].above if is_box else outer
 	up, apart := raised(l, line, box, outer)
-	top, bottom := l.metrics(l.user_ptr, &l.c.styles[l.items[outer].style] if outer != 0 else style(l, box))
+	top, bottom := letters_reach(l, line, &l.c.styles[l.items[outer].style] if outer != 0 else style(l, box))
 	top, bottom = up + top, up - bottom
 	own_top, own_bottom := f32(-1e9), f32(1e9)
 	has_text, has_box := false, false
@@ -709,7 +709,7 @@ note_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fit: Fit, x: 
 	if own_top >= own_bottom {
 		if n.kind == .Open && (has_text || !has_box) { // its line is at least as high as its letters would be. Our choice: not if there are only boxes without a line in it
 			raise, _ := raised(l, line, box, note)
-			over, below := l.metrics(l.user_ptr, &l.c.styles[n.style])
+			over, below := letters_reach(l, line, &l.c.styles[n.style])
 			own_top, own_bottom = max(own_top, raise + over), min(own_bottom, raise - below)
 		}
 		by := bottom - own_top if side == .Under else top - own_bottom

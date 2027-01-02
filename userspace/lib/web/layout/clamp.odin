@@ -274,7 +274,7 @@ dots_add :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fits: ^Mark, 
 		l.frag_count = line.first
 		line.x, line.reach, line.apart_count = line.indent, REACH_NONE, 0
 	}
-	ascent, descent := l.metrics(l.user_ptr, own)
+	ascent, descent := letters_reach(l, line, own)
 	frag_add(l, {
 		kind = .Text, node = node, style = l.boxes[box].style, x = line.x, y = ascent, w = wide, h = ascent + descent, ascent = ascent, text = text,
 		level = 1 if l.boxes[box].from_right else 0, gap = 255,

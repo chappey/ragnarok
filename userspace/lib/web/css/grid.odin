@@ -190,6 +190,11 @@ line_names :: proc "contextless" (r: ^Reader, want: string, found: ^Line_Set, li
 	}
 }
 
+// Whether a list of tracks has as many as there is room for. https://www.w3.org/TR/css-grid-1/#auto-repeat
+has_auto_repeat :: proc "contextless" (c: ^Sheets, text: Span) -> bool {
+	return has_fold(text_of(c, text), "auto-fi") // auto-fill or auto-fit
+}
+
 // Whether a list of tracks is for those of the grid around it.
 is_subgrid :: proc "contextless" (c: ^Sheets, text: Span) -> bool {
 	if text.count == 0 {

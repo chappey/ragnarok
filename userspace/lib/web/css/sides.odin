@@ -8,7 +8,8 @@ Properties that speak of the start and the end of a line instead of the left and
 
 A sheet is read before anybody knows which way an element runs. So what such a property sets is kept under the name that it has in
 a page from left to right, with Decl.flows, and until all winners are known it is beside them: see flows_settle. That is
-only done for the direction: where lines run down, such a property still speaks of the sides that it would if they ran across.
+only done for the direction: where lines run down, such a property still speaks of the sides that it would if they ran across. Only lib:web/layout
+knows whether they do, so Style.flowing tells it which lengths those are, and flow_named gives them to the sides that are meant.
 Which way an element says that it runs is in its Flow_Axes, and lib:web/layout/axes.odin decides which boxes are laid out like that.
 */
 
@@ -53,6 +54,39 @@ line_sides :: proc "contextless" (s: ^Style) -> [Side]Side {
 	return sides
 }
 
+// Adds a style where all that was said for the flow of a box whose lines run down is said for the sides of the page that it means there.
+// If there is no room, it is the same style.
+flow_named :: proc "contextless" (c: ^Sheets, style: u32) -> (named: u32, ok: bool) {
+	if c.style_count == len(c.styles) {
+		return style, false
+	}
+	named = u32(c.style_count)
+	c.style_count += 1
+	from, to := &c.styles[style], &c.styles[named]
+	to^ = from^
+	to.flowing = {}
+	initial := INITIAL()
+	for p in from.flowing {
+		to.length[p] = initial.length[p]
+	}
+	sides := flow_sides(from)
+	for p in from.flowing {
+		if p <= .Max_Height {
+			to.length[Lengths(int(p) ~ 1)] = from.length[p] // each width is beside its height
+			continue
+		}
+		one := Side((int(p) - int(Lengths.Top)) % 4)
+		side := sides[one]
+		to.length[Lengths(int(p) - int(one) + int(side))] = from.length[p]
+		if p >= .Border_Top_Width {
+			to.word[Words.Border_Top_Style + Words(side)] = from.word[Words.Border_Top_Style + Words(one)]
+			to.color[Colors.Border_Top_Color + Colors(side)] = from.color[Colors.Border_Top_Color + Colors(one)]
+			to.tint[Colors.Border_Top_Color + Colors(side)] = from.tint[Colors.Border_Top_Color + Colors(one)]
+		}
+	}
+	return named, true
+}
+
 /*
 Adds a style that says on the axes of a flow whose lines run down what another one says on those of the page: its Width is the
 height. Only what places boxes is turned, and nothing that is only drawn. If there is no room, it is the same style.
@@ -63,6 +97,12 @@ style_turn :: proc "contextless" (c: ^Sheets, style: u32, sides: [Side]Side) -> 
 	}
 	turned = u32(c.style_count)
 	c.style_count += 1
+	style_turn_again(c, style, turned, sides)
+	return turned, true
+}
+
+// The same for a style that was turned before, and has changed since then
+style_turn_again :: proc "contextless" (c: ^Sheets, style, turned: u32, sides: [Side]Side) {
 	from, to := &c.styles[style], &c.styles[turned]
 	to^ = from^
 	for first in ([?]Lengths{.Top, .Margin_Top, .Padding_Top, .Border_Top_Width}) {
@@ -74,7 +114,6 @@ style_turn :: proc "contextless" (c: ^Sheets, style: u32, sides: [Side]Side) -> 
 		to.length[pair[0]], to.length[pair[1]] = from.length[pair[1]], from.length[pair[0]]
 	}
 	to.word[.Overflow_X], to.word[.Overflow_Y] = from.word[.Overflow_Y], from.word[.Overflow_X]
-	return turned, true
 }
 
 // Whether lines run down
@@ -105,7 +144,7 @@ is_flow_name :: proc "contextless" (name: string) -> bool {
 	case 'b', 'c', 'i', 'm', 'p': // border, corner, inset, margin, padding
 	case: return false
 	}
-	return has_fold(name, "inline") || has_fold(name, "border-start") || has_fold(name, "border-end") || has_fold(name, "corner-start") || has_fold(name, "corner-end")
+	return has_fold(name, "inline") || has_fold(name, "block") || has_fold(name, "border-start") || has_fold(name, "border-end") || has_fold(name, "corner-start") || has_fold(name, "corner-end")
 }
 
 @(private)
@@ -162,6 +201,9 @@ flows_settle :: proc "contextless" (c: ^Sheets, made, above: u32) {
 		p := turned(Property(i)) if c.turns else Property(i)
 		if c.winners[p] == nil || c.winner_steps[p] < c.flowing_steps[i] {
 			c.winners[p] = d
+			if p <= of_length(.Border_Left_Width) {
+				s.flowing += {Lengths(p)}
+			}
 		}
 	}
 	c.flowing, c.has_flowing = {}, false

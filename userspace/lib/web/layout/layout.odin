@@ -53,6 +53,7 @@ Box :: struct {
 	solid:   bool, // Lines: there is something in it to see
 	axes:    css.Flow_Axes, // which way it is laid out, which is not always what its style asks for: see axes.odin
 	aside:   bool, // its style, size, margins and place are on the axes of the flow around it right now, and not on those of the page: see aside.odin
+	plain:   u32, // the style of its element, if `style` is one that css.flow_named made of it, or 0
 	twin:    u32, // the style that it has on the other ones of both, or 0 if it never needs that
 	turned:  bool, // Lines: some of it can run from right to left, so each line is put in order: see bidi_make
 	from_right: bool, // Lines: they begin at the right
@@ -65,7 +66,6 @@ Box :: struct {
 	placing, placed: bool, // it was in there, and is being laid out or has its place
 	waits:   bool, // it is in Layout.waiting. Once that is done, (flexed, base, least, most) is what it was placed in, on the page
 	has_legend: bool, // and that is the first child
-	sized:   bool, // `least` and `most` are known
 	within:  f32, // Subgrid: how high its rows were when these were found, or -1. See item_widths
 	line_wide: bool, // in a line
 	shared:  bool, // its borders collapse with those beside it
@@ -88,16 +88,11 @@ Box :: struct {
 	x, y, w, h: f32, // the border box, from that of the parent
 	margin:  [css.Side]f32,
 	pad:     [css.Side]f32, // border and padding
-	inner:   f32, // `least` for what is in it alone, whatever width was asked for
-	widest:  f32, // the same for `most`
-	packed:  f32, // `inner` without what follows from its height by a ratio
-	pad_zero: f32, // the padding and borders at its sides that are in those, where a part of the width around counts as 0
-	leans:   bool, // these go by a height that can turn out to be another one
-	leant:   f32, // and that was this one, see inside_find
+	using widths: Widths,
+	widths_twin: Widths, // those on the other axes, see `twin`
 	inside:  f32, // how high the inside is that the percentages in it are of, or -1 if that is not known
 	tall:    f32, // the height that it gets from what is around it, if that is known before it is laid out, or -1
 	natural: f32, // how high it was by what is in it, or -1 as long as that is not known
-	least, most: f32, // widths of the border box: as narrow as it can be, and as wide as it wants to be
 	baseline: f32, // of the first line, from the top, or -1
 	last_line: f32, // of the last one
 	flexed, base, floor: f32, // in a flex container: the width it gets, and those that it begins with and stops at. In lanes: see slots_find
@@ -114,13 +109,25 @@ Box :: struct {
 	spans:   bool, // it is as wide as all columns, in a slice of its own
 	repeats: f32, // the head of a table that stands in each column again: how far down the first row behind it is, or 0. Its foot: how high it is, from the last row on
 	raised:  f32, // it is shown so much further down than `y`, as a margin before it goes back over the begin of a column
-	span_least, span_most: f32, // the widths of what spans the columns in it, which are not multiplied by their count
 	hidden:  bool, // it is behind the last line that a box around it shows, see clamp.odin
 	stopped: bool, // Lines: so is some of what is in it
 	leaks:   bool, // there is a positioned box in it whose place goes by one around it, in the same strip
 	pushed:  f32, // how much of `y` is because of the cuts between columns
 	grown:   f32, // and of `h`
 	gaps:    u32, // Grid, Flex: in Layout.gaps, if there are lines in its gaps
+}
+
+// What is known of how wide a box is by what is in it: see widths_find
+Widths :: struct {
+	sized:   bool, // `least` and `most` are known
+	leans:   bool, // these go by a height that can turn out to be another one
+	leant:   f32, // and that was this one, see inside_find
+	least, most: f32, // of the border box: as narrow as it can be, and as wide as it wants to be
+	inner:   f32, // `least` for what is in it alone, whatever width was asked for
+	widest:  f32, // the same for `most`
+	packed:  f32, // `inner` without what follows from its height by a ratio
+	pad_zero: f32, // the padding and borders at its sides that are in those, where a part of the width around counts as 0
+	span_least, span_most: f32, // the widths of what spans the columns in it, which are not multiplied by their count
 }
 
 Item_Kind :: enum u8 {
@@ -456,6 +463,7 @@ body_is_page :: proc "contextless" (l: ^Layout) -> bool {
 // https://www.w3.org/TR/css-sizing-4/#intrinsic-size-override
 @(private)
 inner_size :: proc "contextless" (l: ^Layout, b: ^Box, which: int) -> (size: f32, known: bool) {
+	which := 1 - which if b.aside else which // what is rare in a style is never turned
 	r := css.rare_of(l.c, &l.c.styles[b.style])
 	one := r.intrinsic[which]
 	if one.remembers && r.seen == .Hidden { // https://www.w3.org/TR/css-sizing-4/#last-remembered
@@ -536,7 +544,16 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	children_build(l, root, top)
 	l.c.used = used
 	for box in 1 ..< u32(l.box_count) {
+		if above := l.boxes[box].parent; above > box { // the first box in a line is made before that is
+			l.boxes[above].axes = axes_find(l, above)
+		}
 		l.boxes[box].axes = axes_find(l, box)
+		if b := &l.boxes[box]; b.kind == .Block && b.axes.down && style(l, box).flowing != {} {
+			ok: bool
+			b.plain = b.style
+			b.style, ok = css.flow_named(l.c, b.style)
+			l.cut ||= !ok
+		}
 		if l.boxes[box].axes.down || l.boxes[l.boxes[box].parent].axes.down {
 			twin_make(l, box)
 		}
@@ -711,6 +728,9 @@ edges_make :: proc "contextless" (l: ^Layout, box: u32, around: f32) {
 		crossed_edges(l, box, around)
 		return
 	}
+	if b.aside && b.axes.down && is_orthogonal(l, box) { // they were turned with it, and go by the width that is around it on the page
+		return
+	}
 	s := style(l, box)
 	b.margin, b.pad = {}, {}
 	if b.kind == .Lines {
@@ -812,7 +832,9 @@ width_limit :: proc "contextless" (l: ^Layout, box: u32, w, around: f32) -> f32 
 @(private)
 ratio_of :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
 	#partial switch l.boxes[box].kind {
-	case .Block, .Flex, .Grid: return css.rare_of(l.c, style(l, box)).ratio
+	case .Block, .Flex, .Grid:
+		ratio := css.rare_of(l.c, style(l, box)).ratio
+		return 1 / ratio if l.boxes[box].aside && ratio > 0 else ratio
 	}
 	return 0
 }
@@ -939,6 +961,10 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 	b.sized, b.leans = true, false
 	b.least, b.most, b.span_least, b.span_most = 0, 0, 0, 0
 	b.leant = inside_find(l, box)
+	if is_crossing(b) {
+		crossing_widths(l, box)
+		return
+	}
 	b.inside = b.leant if b.kind == .Block || b.kind == .Flex else -1
 	margins, pads := b.margin, b.pad
 	edges_make(l, box, 0)

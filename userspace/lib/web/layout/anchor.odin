@@ -88,7 +88,11 @@ anchors_use :: proc "contextless" (l: ^Layout, box, holder, item: u32, area: Rec
 	}
 	l.boxes[box].in_part = ok
 	if css.anchors_apply(l.c, style(l, box), answer, &a) {
-		l.boxes[box].sized = false
+		b := &l.boxes[box]
+		b.sized, b.widths_twin.sized = false, false
+		if b.twin != 0 {
+			css.style_turn_again(l.c, b.style, b.twin, sides_of(l, box))
+		}
 	}
 	return
 }

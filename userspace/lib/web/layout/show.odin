@@ -1002,7 +1002,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		has_image := css.has_border_image(l.c, s)
 		if is_row && (!has_ground(s) || cells_apart(l, table_of(l, place.box))) {
 			// its borders are for the cells, and so is its background if there is something between them
-		} else if (is_seen(s) || has_image) && b.style != sh.owner || (b.style == sh.owner && (border_seen(s) || has_image)) {
+		} else if is_owner := b.style == sh.owner || b.plain != 0 && b.plain == sh.owner; (is_seen(s) || has_image) && !is_owner || (is_owner && (border_seen(s) || has_image)) {
 			ground := out
 			ground.ground = l.group.level if !css.is_text_ground(l.c, s) else 0 // that is only seen through the text behind it
 			if cut != own && s.word[.Box_Decoration_Break] == .Clone { // each part looks like a box
@@ -1269,7 +1269,7 @@ marker_style :: proc "contextless" (l: ^Layout, item: u32) -> u32 {
 marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) {
 	b := &l.boxes[box]
 	s := style(l, box)
-	number := marker_style(l, b.style)
+	number := marker_style(l, b.plain if b.plain != 0 else b.style)
 	own := &l.c.styles[number]
 	ascent, descent := l.metrics(l.user_ptr, own)
 	baseline := b.baseline if b.baseline >= 0 else ascent

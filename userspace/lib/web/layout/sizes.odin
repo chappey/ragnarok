@@ -156,7 +156,7 @@ inside_around :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
 // The height of a box if that can be said before it is laid out
 @(private)
 height_known :: proc "contextless" (l: ^Layout, box: u32) -> (h: f32, ok: bool) {
-	if l.boxes[box].tall >= 0 {
+	if l.boxes[box].tall >= 0 && !l.boxes[box].aside {
 		return l.boxes[box].tall, true
 	}
 	#partial switch l.boxes[box].kind {
@@ -178,7 +178,7 @@ height_known :: proc "contextless" (l: ^Layout, box: u32) -> (h: f32, ok: bool) 
 @(private)
 inside_find :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
 	b := &l.boxes[box]
-	if b.kind == .Lines || b.kind == .Picture || b.kind == .Control {
+	if b.kind == .Lines || b.kind == .Picture || b.kind == .Control || is_crossing(b) {
 		return inside_around(l, box)
 	}
 	if h, ok := height_known(l, box); ok {

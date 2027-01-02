@@ -89,8 +89,8 @@ is_fieldset :: #force_inline proc "contextless" (l: ^Layout, box: u32) -> bool {
 @(private)
 lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1), h := f32(-1), height_around := f32(-1)) {
 	b := &l.boxes[box]
-	if is_crossed(b) {
-		crossed_lay(l, box, around, w, h, height_around)
+	if is_crossing(b) {
+		crossing_lay(l, box, around, w, h, height_around)
 		return
 	}
 	l.laid += 1
@@ -110,7 +110,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		}
 		if !ok {
 			w = around - across(b.margin)
-			if b.floats || b.out || b.line_wide || b.kind == .Table {
+			if b.floats || b.out || b.line_wide || b.kind == .Table || fits_lines(l, box) {
 				w = shrink(l, box, w)
 			} else {
 				w = width_own(l, box, w, around)
@@ -179,9 +179,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	l.span = f.width if strip != 0 else 0
 	f.width = wide
 	clamped := is_clamped(l, box)
-	if strip == 0 && b.axes.down && !b.aside {
-		f.y = aside_lay(l, box, inside)
-	} else if clamped {
+	if clamped {
 		clamped_lay(l, box, &f, inside, height_around)
 	} else {
 		children_lay(l, box, &f, 0, f.width, inside, true)
@@ -352,8 +350,8 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	apart := is_apart(l, box)
 	w: f32
 	sized := false
-	crossed := is_crossed(b)
-	if crossed { // how long it is here is how high it is, so that is only known behind it. https://www.w3.org/TR/css-writing-modes-4/#orthogonal-auto
+	crossed := is_crossing(b)
+	if crossed { // its width is how far its own flow goes, so that is only known behind it. https://www.w3.org/TR/css-writing-modes-4/#orthogonal-auto
 		lay_alone(l, box, around, height_around = height_around)
 		w, sized = b.w, true
 	} else {
@@ -1092,7 +1090,7 @@ placing_try :: proc "contextless" (l: ^Layout, p: ^Placing, option: css.Option) 
 			if is_auto(insets[0][0]) && is_auto(insets[0][1]) { // from where it stands to the edge
 				room = static_room(p, 0)
 			}
-			if ratio == 0 || is_auto(s.length[.Height]) && !stretches[1] {
+			if !is_crossing(b) && (ratio == 0 || is_auto(s.length[.Height]) && !stretches[1]) { // that has its width from lay_alone
 				size[0] = shrink(l, box, max(room - across(b.margin), 0))
 				edges_make(l, box, area.w)
 				size[0] = width_limit(l, box, ratio_limit(l, box, size[0], area.h), area.w)

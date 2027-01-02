@@ -7,10 +7,14 @@ Flows whose lines run down. https://www.w3.org/TR/css-writing-modes-4/#abstract-
 
 There is one way to lay out blocks, floats and lines, for lines that run across. A block whose lines run down is turned for that, with
 all that is right in it: Box.aside. Then its width is how long a line is, its y is how far down the flow it is, and its style is the
-twin of its own. Behind that, all of it is turned back, so that nobody else has to know: outside of aside_lay all is on the axes of the page.
+twin of its own. Behind that, all of it is turned back, so that nobody else has to know: outside of crossing_lay all is on the axes of the page.
 
 So are the blocks in it whose lines run down as well, which are a part of its flow, and its lines with all frags that they get.
 A box in there whose own lines run across is crossed: the flow sees it turned, but what is in it is laid out on the axes of the page.
+
+Both are the same thing from two sides, and is_crossing says so: a box that the flow around it sees on other axes than what is in it. Its width
+there is how far its own flow goes, which only its layout can tell. So crossing_lay turns it, lays it out and turns it back, and crossing_widths
+does that to measure it. What is known of its widths is known once for each of its axes: Box.widths and Box.widths_twin.
 What is positioned is no part of it. Only the place where it would have stood is turned.
 */
 
@@ -33,6 +37,12 @@ is_in_aside :: #force_inline proc "contextless" (l: ^Layout, b: ^Box) -> bool {
 @(private)
 is_crossed :: #force_inline proc "contextless" (b: ^Box) -> bool {
 	return b.aside && !b.axes.down
+}
+
+// Whether a box is on the axes of the flow around it right now, while what is in it is laid out on the other ones. Containers turn theirs on their own.
+@(private)
+is_crossing :: #force_inline proc "contextless" (b: ^Box) -> bool {
+	return b.aside != b.axes.down && (b.aside || b.kind == .Block)
 }
 
 // How wide the inside of a box is
@@ -61,19 +71,29 @@ twin_make :: proc "contextless" (l: ^Layout, box: u32) {
 			}
 		}
 	}
-	around := box if b.kind == .Block && b.axes.down else b.parent
-	if b.kind == .Lines || around != box && !is_in_aside(l, b) {
+	if b.kind == .Lines || !(b.kind == .Block && b.axes.down) && !is_in_aside(l, b) {
 		return
 	}
 	ok: bool
-	b.twin, ok = css.style_turn(l.c, b.style, css.flow_sides(style(l, around)))
+	b.twin, ok = css.style_turn(l.c, b.style, sides_of(l, box))
 	l.cut ||= !ok
+}
+
+// Where the sides that a box has while it is turned are on the page. One that is crossed and stands in a line has those of the letters beside it.
+@(private)
+sides_of :: proc "contextless" (l: ^Layout, box: u32) -> [css.Side]css.Side {
+	b := &l.boxes[box]
+	if b.axes.down {
+		return css.flow_sides(style(l, box))
+	}
+	s := style(l, b.parent)
+	return css.line_sides(s) if l.boxes[b.parent].kind == .Lines && !b.floats else css.flow_sides(s)
 }
 
 // Turns a box from the axes of the page to those of a flow, but for its place.
 @(private)
-aside_enter :: proc "contextless" (l: ^Layout, box: u32, sides: [css.Side]css.Side) {
-	b := &l.boxes[box]
+aside_enter :: proc "contextless" (l: ^Layout, box: u32) {
+	b, sides := &l.boxes[box], sides_of(l, box)
 	margin, pad := b.margin, b.pad
 	for of_page, side in sides {
 		b.margin[side], b.pad[side] = margin[of_page], pad[of_page]
@@ -83,11 +103,10 @@ aside_enter :: proc "contextless" (l: ^Layout, box: u32, sides: [css.Side]css.Si
 	b.aside = true
 }
 
-// Turns it back, and gives the sides to turn it again.
+// Turns it back.
 @(private)
-aside_leave :: proc "contextless" (l: ^Layout, box: u32) -> (sides: [css.Side]css.Side) {
-	b := &l.boxes[box]
-	sides = css.flow_sides(style(l, box if b.axes.down else b.parent))
+aside_leave :: proc "contextless" (l: ^Layout, box: u32) {
+	b, sides := &l.boxes[box], sides_of(l, box)
 	margin, pad := b.margin, b.pad
 	for of_page, side in sides {
 		b.margin[of_page], b.pad[of_page] = margin[side], pad[side]
@@ -95,7 +114,6 @@ aside_leave :: proc "contextless" (l: ^Layout, box: u32) -> (sides: [css.Side]cs
 	b.w, b.h = b.h, b.w
 	twins_swap(b)
 	b.aside = false
-	return
 }
 
 @(private = "file")
@@ -103,6 +121,7 @@ twins_swap :: proc "contextless" (b: ^Box) {
 	if b.twin != 0 {
 		b.style, b.twin = b.twin, b.style
 	}
+	b.widths, b.widths_twin = b.widths_twin, b.widths
 }
 
 // Turns the place of a box, from the corner of one that is as large as `around` on the axes of the flow. So is the box still, if it
@@ -117,16 +136,16 @@ place_turn :: proc "contextless" (b: ^Box, around: [2]f32, sides: [css.Side]css.
 
 // Turns all that is laid out with a block, or with its lines.
 @(private = "file")
-children_enter :: proc "contextless" (l: ^Layout, box: u32, sides: [css.Side]css.Side) {
+children_enter :: proc "contextless" (l: ^Layout, box: u32) {
 	it: Inner
 	for child in inner_next(l, box, &it) {
 		k := &l.boxes[child]
 		if k.out {
 			continue
 		}
-		aside_enter(l, child, sides)
+		aside_enter(l, child)
 		if k.axes.down {
-			children_enter(l, child, sides)
+			children_enter(l, child)
 		}
 	}
 }
@@ -143,15 +162,15 @@ children_leave :: proc "contextless" (l: ^Layout, box: u32, sides: [css.Side]css
 			continue
 		}
 		if k.axes.down {
-			children_leave(l, child, sides)
 			frags_leave(l, child, sides)
+			children_leave(l, child, sides)
 			k.baseline, k.last_line = -1, -1
 		}
 		aside_leave(l, child)
 	}
 }
 
-// Turns what stands in lines. In vertical-lr the letters have their upper side where the next line is, so each line is turned over in itself.
+// Turns what stands in lines, before the boxes in there are turned. In vertical-lr the letters have their upper side where the next line is, so each line is turned over in itself.
 @(private = "file")
 frags_leave :: proc "contextless" (l: ^Layout, box: u32, sides: [css.Side]css.Side) {
 	b := &l.boxes[box]
@@ -163,6 +182,10 @@ frags_leave :: proc "contextless" (l: ^Layout, box: u32, sides: [css.Side]css.Si
 		x, y := frag.x, frag.y
 		if is_over {
 			y = 2 * frag.top + frag.tall - y - frag.h
+			if frag.box != 0 {
+				k := &l.boxes[frag.box]
+				k.y = 2 * frag.top + frag.tall - k.y - k.h
+			}
 		}
 		frag.x = b.h - y - frag.h if sides[.Top] == .Right else y
 		frag.y = b.w - x - frag.w if sides[.Left] == .Bottom else x
@@ -182,42 +205,77 @@ frags_leave :: proc "contextless" (l: ^Layout, box: u32, sides: [css.Side]css.Si
 	}
 }
 
-// Lays out what is in a block whose lines run down. `inside` is how long they are, or -1 if that follows from size containment, and is
-// given back. See block_runs_down for what can be in it.
+// Lays out a box that is crossing: turned to its own axes, where all that is known of its width is known of its height. If nobody knows how high
+// the box around it is, its lines have the room of the window. https://www.w3.org/TR/css-writing-modes-4/#orthogonal-auto
 @(private)
-aside_lay :: proc "contextless" (l: ^Layout, box: u32, inside: f32) -> (long: f32) {
+crossing_lay :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, around, w, h, height_around: f32) {
 	b := &l.boxes[box]
-	inside := inside
-	if inside < 0 {
-		inside, _ = inner_size(l, b if contains(l, b) == .Both else &l.boxes[b.parent], 1)
+	edges_make(l, box, max(around, 0))
+	w, h := w, h
+	if !b.aside { // on the page some of its margins are not in the room that it can fill, see stretch_margins
+		s := style(l, box)
+		if kind := s.length[.Width].kind; w < 0 && around >= 0 && (kind == .Stretch || kind == .Stretch_To) {
+			w, _ = width_from(l, box, .Width, around)
+		}
+		if kind := s.length[.Height].kind; h < 0 && height_around >= 0 && (kind == .Stretch || kind == .Stretch_To) {
+			h, _ = height_from(l, box, .Height, height_around)
+			h = height_limit(l, box, h, height_around)
+		}
 	}
-	b.h = inside + upright(b.pad)
-	sides := css.flow_sides(style(l, box))
-	aside_enter(l, box, sides)
-	children_enter(l, box, sides)
-	room := b.h - upright(b.pad)
-	f := Flow{floats = l.float_count, width = inside, is_placed = true}
-	children_lay(l, box, &f, 0, inside, room, true)
-	commit(l, &f)
-	content_align(l, box, room - f.y)
-	children_leave(l, box, sides)
-	aside_leave(l, box)
-	b.baseline, b.last_line = -1, -1 // those of its lines run down
-	return inside
+	outer_room := l.room
+	defer l.room = outer_room
+	l.room.w, l.room.h = l.room.h, l.room.w
+	if b.aside {
+		aside_leave(l, box)
+		lay_alone(l, box, height_around if height_around >= 0 else l.width, h, w, around)
+		aside_enter(l, box)
+		b.baseline, b.last_line = -1, -1 // those of its lines cross the ones of this flow
+	} else {
+		sides := sides_of(l, box)
+		aside_enter(l, box)
+		children_enter(l, box)
+		lay_alone(l, box, height_around if height_around >= 0 else l.height, h, w, around)
+		children_leave(l, box, sides)
+		aside_leave(l, box)
+		b.baseline, b.last_line = -1, -1 // those of its lines run down
+		b.inside, b.natural = max(b.h - upright(b.pad), 0), b.h
+		l.content_h = b.h
+	}
 }
 
-// As lay_alone, for a box that is crossed: on the axes of the page, all that is known of its width is known of its height.
+// Whether a box is on its own axes right now and those of the flow around it are the other ones, so that its lines are only as long as what is in them.
+// A grid that has as many tracks as there is room for takes all of that.
+// https://www.w3.org/TR/css-writing-modes-4/#orthogonal-auto
 @(private)
-crossed_lay :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, around, w, h, height_around: f32) {
-	sides := aside_leave(l, box)
-	lay_alone(l, box, height_around if height_around >= 0 else l.width, h, w, around)
-	aside_enter(l, box, sides)
+fits_lines :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	b := &l.boxes[box]
+	return b.aside == b.axes.down && is_orthogonal(l, box) && !(b.kind == .Grid && css.has_auto_repeat(l.c, css.rare_of(l.c, style(l, box)).columns))
+}
+
+// As widths_find, for a box that is crossing. How far its flow goes is only known once it is laid out. So that is done here, and what comes of it is
+// thrown away but for the size.
+@(private)
+crossing_widths :: #force_no_inline proc "contextless" (l: ^Layout, box: u32) {
+	b := &l.boxes[box]
+	margins, pads := b.margin, b.pad
+	frags, floats, place := l.frag_count, l.float_count, [2]f32{b.w, b.h}
+	edges_make(l, box, 0)
+	b.pad_zero = across(b.pad)
+	size := b.pad_zero
+	if may_repeat(l) {
+		lay_alone(l, box, -1, height_around = b.leant)
+		size = b.w
+	}
+	b.inner, b.widest, b.packed, b.least, b.most = size, size, size, size, size
+	b.leans = true
+	b.margin, b.pad, b.w, b.h = margins, pads, place.x, place.y
+	l.frag_count, l.float_count = frags, floats
 }
 
 // As edges_make: a table shares its borders with its cells, which are not turned.
 @(private)
 crossed_edges :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, around: f32) {
-	sides := aside_leave(l, box)
+	aside_leave(l, box)
 	edges_make(l, box, around)
-	aside_enter(l, box, sides)
+	aside_enter(l, box)
 }

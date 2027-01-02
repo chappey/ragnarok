@@ -20,11 +20,16 @@ float_shape :: proc "contextless" (l: ^Layout, one: ^Float, around: f32) {
 		before := &l.floats[l.float_count - 1]
 		one.edge_first = before.edge_first + before.edge_count
 	}
-	b, s := &l.boxes[one.box], style(l, one.box)
-	rare := css.rare_of(l.c, s)
-	if rare.shape.count == 0 {
+	b := &l.boxes[one.box]
+	if css.rare_of(l.c, style(l, one.box)).shape.count == 0 {
 		return
 	}
+	is_turned := b.aside // the shape is said for the page
+	if is_turned {
+		aside_leave(l, one.box)
+	}
+	s := style(l, one.box)
+	rare := css.rare_of(l.c, s)
 	shape := css.shape_of(l.c, s)
 	free := l.edges[one.edge_first:]
 	count: int
@@ -35,6 +40,16 @@ float_shape :: proc "contextless" (l: ^Layout, one: ^Float, around: f32) {
 	case .Picture: // https://www.w3.org/TR/css-shapes-1/#shapes-from-image
 		at, room := css.shape_box(s, .Content, {b.w, b.h}, b.margin, b.pad)
 		count, ok = l.picture_edges(l.user_ptr, s, &shape.pick, {at.x, at.y, room.x, room.y}, rare.shape_threshold, free)
+	}
+	if is_turned {
+		room := [2]f32{b.w + across(b.margin), b.h + upright(b.margin)}
+		aside_enter(l, one.box)
+		sides := css.flow_sides(style(l, b.parent))
+		for &edge in free[:count] {
+			for p in ([2]^[2]f32{&edge.a, &edge.b}) {
+				p^ = {room.y - p.y if sides[.Left] == .Bottom else p.y, room.x - p.x if sides[.Top] == .Right else p.x}
+			}
+		}
 	}
 	if ok { // else it is as if there was no shape
 		one.shaped, one.edge_count, one.reach = true, count, max(length(rare.shape_margin, around), 0)

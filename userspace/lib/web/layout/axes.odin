@@ -13,12 +13,12 @@ size. Whatever lays a box out goes by Box.axes, and only what speaks of the styl
 // A subgrid needs the axes of the grid around it, which has a lower number.
 @(private)
 axes_find :: proc "contextless" (l: ^Layout, box: u32) -> css.Flow_Axes {
-	b, s := &l.boxes[box], style(l, box)
+	b, s := &l.boxes[box], principal(l, box)
 	across := css.Flow_Axes{back = {from_right(s), false}}
 	if b.kind == .Lines {
 		return l.boxes[b.parent].axes if l.boxes[b.parent].kind == .Block else across
 	}
-	above := style(l, b.parent)
+	above := principal(l, b.parent)
 	if b.kind == .Grid && l.boxes[b.parent].kind == .Grid {
 		// Its columns are the rows of the grid around it if only one of both has vertical writing. They are counted from the top then.
 		// https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows
@@ -30,7 +30,7 @@ axes_find :: proc "contextless" (l: ^Layout, box: u32) -> css.Flow_Axes {
 	}
 	// A page that is vertical as a whole is laid out as if it was not, with all that it says of blocks and lines.
 	around := &l.boxes[b.parent]
-	if css.is_upright(above) && !(b.kind == .Block && (around.axes.down && around.kind != .Flex || is_all_of_grid(l, box))) {
+	if css.is_upright(above) && !(b.kind == .Block && (around.axes.down || is_all_of_grid(l, box))) {
 		return across
 	}
 	if is_in_aside(l, b) { // it is a part of that flow, or stands in it as a whole
@@ -45,6 +45,16 @@ axes_find :: proc "contextless" (l: ^Layout, box: u32) -> css.Flow_Axes {
 	return css.flow_axes(s) if runs_down else across
 }
 
+// The style that says which way a box wants its lines to run. For the page as a whole that is the one of <body>.
+// https://www.w3.org/TR/css-writing-modes-4/#principal-flow
+@(private = "file")
+principal :: proc "contextless" (l: ^Layout, box: u32) -> ^css.Style {
+	if id := l.d.body; box != 0 && l.boxes[box].node == l.d.html && id != 0 && l.d.nodes[id].user != 0 && !keeps_page(l) {
+		return css.style_of(l.c, id)
+	}
+	return style(l, box)
+}
+
 // Whether the columns and rows of a container have changed places
 @(private)
 is_turned :: proc "contextless" (l: ^Layout, box: u32) -> bool {
@@ -52,16 +62,51 @@ is_turned :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	return (b.kind == .Grid || b.kind == .Flex) && b.axes.down
 }
 
-// Our choice: only if the block has a size of its own, whatever is in it. So has all in it that asks for vertical writing but does not get it, as it would be
-// as large as if its lines ran down, and a positioned box that goes by where it would have stood: see waiting_lay.
-// All else can be laid out like that: see aside.odin.
+/*
+Whether a block whose style asks for it gets lines that run down. All that is in its flow is turned with it, and it needs no size: see aside.odin.
+Limits, which are our choice:
+- The page as a whole, and what stands in a flex container or a grid, needs a size of its own.
+- So has a box in it that asks for lines that run down and does not get them, as it would be as large as if it did, and a positioned one that goes by
+  where it would have stood: see waiting_lay.
+- Grids without a size and blocks with columns are not turned yet. What pages have in the same place should look like those, so these are not either:
+  a box in a line whose letters are sideways or whose size is said for its flow, and a block that only holds boxes placed by such insets.
+*/
 @(private = "file")
 block_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> bool {
-	has_some, ok := flow_runs_down(l, box)
-	if around := l.boxes[l.boxes[box].parent].kind; around == .Flex || around == .Grid { // these can also say how large it is
-		ok &&= l.boxes[l.boxes[box].parent].axes.down || is_all_of_grid(l, box) || !has_text(l, box)
+	b := &l.boxes[box]
+	flow_runs_down(l, box) or_return
+	around := l.boxes[b.parent].kind
+	s := style(l, box)
+	if b.line_wide || has_only_placed(l, box) {
+		for p in s.flowing & {.Width, .Height} {
+			if is_fixed(s.length[p]) {
+				return false
+			}
+		}
 	}
-	return ok && has_some && (is_sized(l, box) || is_contained(l, box) || is_all_of_grid(l, box))
+	if around == .Flex && b.first == 0 { // it looks the same, but for how far its margins can be scrolled to
+		return false
+	}
+	if around == .Flex || around == .Grid {
+		(l.boxes[b.parent].axes.down || is_all_of_grid(l, box) || !has_text(l, box)) or_return
+	} else if b.parent != 0 && !(b.line_wide && is_sideways(s)) {
+		return true
+	}
+	return is_sized(l, box) || is_contained(l, box) || is_all_of_grid(l, box)
+}
+
+// Whether nothing is in a block but positioned boxes that have a place by insets which are said for their flow
+@(private = "file")
+has_only_placed :: proc "contextless" (l: ^Layout, box: u32) -> (has_some: bool) {
+	for child := l.boxes[box].first; child != 0; child = l.boxes[child].next {
+		k := &l.boxes[child]
+		if k.out {
+			has_some |= style(l, child).flowing & {.Top, .Right, .Bottom, .Left} != {}
+		} else if k.kind != .Lines || k.solid {
+			return false
+		}
+	}
+	return
 }
 
 // Whether a box says how large it is without what is in it, and with no other size
@@ -94,9 +139,9 @@ has_text :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	return false
 }
 
-// Whether all that is in the flow of a block can be turned with it. `has_some`: there is something
+// Whether all that is in the flow of a block can be turned with it
 @(private = "file")
-flow_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> (has_some, ok: bool) {
+flow_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	is_held :: proc "contextless" (l: ^Layout, s: ^css.Style) -> bool {
 		texts := &css.rare_of(l.c, s).anchored
 		for p in ([2]css.Lengths{.Left, .Right}) {
@@ -110,18 +155,17 @@ flow_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> (has_some, ok: bo
 		return !css.is_upright(style(l, box)) || is_sized(l, box) || is_sized_by_ratio(l, box)
 	}
 	b, s := &l.boxes[box], style(l, box)
-	if b.has_legend || s.clamps || s.rare != 0 && css.has_columns(l.c, s) {
-		return
+	if b.has_legend || s.rare != 0 && css.has_columns(l.c, s) {
+		return false
 	}
 	if (scrolls(s.word[.Overflow_X]) || scrolls(s.word[.Overflow_Y])) && has_text(l, box) { // nobody can scroll to what goes out at the left or the top
-		return
+		return false
 	}
 	for child := b.first; child != 0; child = l.boxes[child].next {
 		k := &l.boxes[child]
 		if k.out {
 			if !is_held(l, style(l, child)) {
 				is_sized(l, child) or_return
-				has_some = true
 			}
 			continue
 		}
@@ -129,17 +173,15 @@ flow_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> (has_some, ok: bo
 			if !goes_on(l, child) {
 				can_stand(l, child) or_return
 			}
-			has_some = true
 			continue
 		}
 		if k.solid {
 			if s.word[.Display] == .List_Item || !lines_run_down(l, child) { // a marker is not turned
-				return
+				return false
 			}
-			has_some = true
 		}
 		it: Inner
-		for inner in inner_next(l, child, &it) { // only floats and what is positioned
+		for inner in inner_next(l, child, &it) { // boxes, floats and what is positioned
 			switch {
 			case l.boxes[inner].out:
 				if !k.solid && !is_held(l, style(l, inner)) {
@@ -147,59 +189,85 @@ flow_runs_down :: proc "contextless" (l: ^Layout, box: u32) -> (has_some, ok: bo
 				}
 			case !goes_on(l, inner): can_stand(l, inner) or_return
 			}
-			has_some = true
 		}
 	}
-	return has_some, true
+	return true
 }
 
-// Whether a block whose lines run down has the same flow as the one around it. Our choice: only with
-// text in it. Without, it needs a size of its own, as all else that stands there.
+// Whether a block whose lines run down has the same flow as the one around it
 @(private = "file")
 goes_on :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	b := &l.boxes[box]
 	if b.kind != .Block || b.out || style(l, box).word[.Writing_Mode] != style(l, b.parent).word[.Writing_Mode] {
 		return false
 	}
-	if !has_text(l, box) {
+	if s := style(l, box); scrolls(s.word[.Overflow_X]) || scrolls(s.word[.Overflow_Y]) { // as in flow_runs_down
 		return false
 	}
-	_, ok := flow_runs_down(l, box)
-	return ok
+	return (is_sized(l, box) || has_text(l, box) || !is_asking(l, box)) && flow_runs_down(l, box)
 }
 
-// Limits: no boxes stand in such lines, no text in them has annotations, and no letters that would stay upright.
+// Whether the size of a block without text goes by something that is not known where lines run down: where it stands in its room, a ratio,
+// parts of a size that follows from what is in it, or how far the box around it can be scrolled
+@(private = "file")
+is_asking :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	b, s := &l.boxes[box], style(l, box)
+	above := style(l, b.parent)
+	if s.word[.Justify_Self] != .Auto && s.word[.Justify_Self] != .Normal || ratio_of(l, box) > 0 || scrolls(above.word[.Overflow_X]) || scrolls(above.word[.Overflow_Y]) {
+		return true
+	}
+	for child := b.first; child != 0; child = l.boxes[child].next {
+		if k := style(l, child); l.boxes[child].kind != .Lines && !l.boxes[child].out && (k.length[.Width].part != 0 || k.length[.Height].part != 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// Limit: no letters that would stay upright.
 // https://www.w3.org/TR/css-writing-modes-4/#text-orientation
 @(private = "file")
 lines_run_down :: proc "contextless" (l: ^Layout, lines: u32) -> bool {
-	if l.has_notes {
-		return false
-	}
+	BORDERS :: bit_set[css.Lengths; u64]{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}
 	mode := style(l, lines).word[.Writing_Mode]
 	for number := l.boxes[lines].item; number != 0; number = l.items[number].next {
 		item := &l.items[number]
 		s := &l.c.styles[item.style]
 		#partial switch item.kind {
-		case .Atom: return false
+		case .Atom:
+			if is_sideways(s) { // a grid whose lines run down only is laid out like that with a size, and then stands beside others that are not
+				return false
+			}
 		case .Open:
-			if s.word[.Writing_Mode] != mode {
+			if s.word[.Writing_Mode] != mode || s.flowing & BORDERS != {} && !is_sized(l, l.boxes[lines].parent) { // no item has a style of css.flow_named
 				return false
 			}
 		case .Text:
 			if !css.has_vertical_type(s) || s.word[.Text_Orientation] == .Sideways {
 				continue
 			}
-			if s.word[.Text_Orientation] == .Upright {
-				return false
-			}
 			for at := 0; at < len(item.text); {
-				if is_wide(char_next(item.text, &at)) {
+				c := char_next(item.text, &at)
+				if is_wide(c) || s.word[.Text_Orientation] == .Upright && c > ' ' && !runs_down_itself(c) {
 					return false
 				}
 			}
 		}
 	}
 	return true
+}
+
+// Whether the letters of a box are all turned with its lines, as `text-orientation` says
+@(private = "file")
+is_sideways :: proc "contextless" (s: ^css.Style) -> bool {
+	return css.has_vertical_type(s) && s.word[.Text_Orientation] == .Sideways
+}
+
+// Whether a letter is of a script that is written in lines that run down, Mongolian or Phags-pa, so that it is turned with any.
+// https://www.w3.org/TR/css-writing-modes-4/#vertical-orientations
+@(private = "file")
+runs_down_itself :: proc "contextless" (c: rune) -> bool {
+	return c >= 0x1800 && c <= 0x18AF || c >= 0xA840 && c <= 0xA87F
 }
 
 // Our choice: only if no text stands in the container by itself. https://www.w3.org/TR/css-flexbox-1/#flex-direction-property

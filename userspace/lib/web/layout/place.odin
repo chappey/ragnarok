@@ -20,7 +20,7 @@ box_of :: proc "contextless" (l: ^Layout, id: Id) -> (box: u32, steps: int) {
 	at := start
 	for {
 		steps += 1
-		if b := &l.boxes[at]; b.node == id && b.style == l.d.nodes[id].user && b.kind != .Lines {
+		if b := &l.boxes[at]; b.node == id && (b.style == l.d.nodes[id].user || b.plain != 0 && b.plain == l.d.nodes[id].user) && b.kind != .Lines {
 			l.last_found = at
 			return at, steps
 		}

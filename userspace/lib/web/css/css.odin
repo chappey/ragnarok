@@ -293,6 +293,7 @@ Style :: struct {
 	z_auto:      bool,
 	ruby:        Ruby_Role, // what `display` says of that, which itself is .Inline then, or .Block for a ruby that is a block
 	in_ruby:     bool, // what it has in it is in the lines of a ruby, so nothing there is a block
+	flowing:    bit_set[Lengths; u64], // sizes and edges that were said for the way that it runs: see flow_named
 	was_inline: bool, // it would be in a line if it was not positioned, did not float and was in no flex container or grid
 	quotes:      u8, // its place in Sheets.quotes, or 0
 	max_lines:   u8, // for `clamps`: the lines that it shows, or 0 if only its height says so
