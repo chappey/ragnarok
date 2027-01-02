@@ -2,6 +2,7 @@ package page
 
 import "lib:draw"
 import "lib:dsa"
+import "lib:draw/svg"
 import "lib:web/css"
 import "lib:web/html"
 import "lib:web/layout"
@@ -11,7 +12,7 @@ import "lib:web/layout"
 Picture :: struct {
 	using surface: draw.Surface,
 	whole:         [2]int, // width and height
-	loose:         bool, // it has no size of its own, only this shape
+	loose:         svg.Loose, // what a drawing does not say about that
 }
 
 Picture_Ask :: struct {
@@ -518,37 +519,49 @@ pick_open :: proc "contextless" (p: ^Page, s: ^css.Style, pick: ^css.Pick, size:
 	return {}, true, true
 }
 
+@(private = "file")
+GROUND_LEAST :: 1.0 / 64 // our choice: what is smaller counts as nothing, and all else fills a pixel at least
+@(private = "file")
+DRAWN_MOST   :: 4 << 20 // our choice: pixels that a drawing is asked for in
+
 // A picture that begins at `r`, as often as it has to be there to fill the clip. With a `tint` only its shape counts.
 @(private)
 tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, pick: css.Pick, size: html.Span, place: [2]css.Len, repeat: css.Word, tint := u32(0)) {
 	pick := pick
 	room := [2]f32{f32(r.w), f32(r.h)}
-	own := room
+	own: [2]f32
+	ratio := f32(0)
 	fades: [css.FADES_MOST]css.Fade
 	fade_count := 0
 	if pick.fade.count > 0 {
 		if fade_count = css.fades_read(&p.c, pick.fade, &fades); fade_count == 0 {
 			return
 		}
-		own = fades_size(p, fades[:fade_count], room, s.zoom)
+		own = fades_size(p, fades[:fade_count], s.zoom)
+		ratio = own.x / own.y if own.x > 0 && own.y > 0 else 0
 	} else if from, whole, ok := url_picture(p, &pick); ok {
 		own = whole * s.zoom
-		if from.loose { // https://www.w3.org/TR/css-images-3/#default-sizing
-			fit := min(room.x / own.x, room.y / own.y)
-			own *= fit if fit > 0 || size.count == 0 else 1 // no room says nothing about its ratio, which a size can need
+		ratio = own.x / own.y
+		if from.loose.width || from.loose.height {
+			ratio = from.loose.ratio
+			own = {0 if from.loose.width else own.x, 0 if from.loose.height else own.y}
 		}
 	} else if pick.paint.count == 0 {
 		return
 	}
-	wanted := css.ground_size(&p.c, s, size, room, own)
-	one := [2]int{int(min(wanted.x, 20_000) + 0.5), int(min(wanted.y, 20_000) + 0.5)}
-	if one.x < 1 || one.y < 1 {
+	wanted := css.ground_size(&p.c, s, size, room, own, ratio)
+	if wanted.x < GROUND_LEAST || wanted.y < GROUND_LEAST {
 		return
 	}
+	one := [2]int{max(int(min(wanted.x, 20_000) + 0.5), 1), max(int(min(wanted.y, 20_000) + 0.5), 1)}
 	from: Picture
 	is_paint, ok: bool
 	if fade_count == 0 {
-		if from, is_paint, ok = pick_open(p, s, &pick, one); !ok {
+		drawn := one
+		for ratio > 0 && drawn.x * drawn.y > DRAWN_MOST { // it is scaled up from fewer pixels then
+			drawn = {max(drawn.x / 2, 1), max(drawn.y / 2, 1)}
+		}
+		if from, is_paint, ok = pick_open(p, s, &pick, drawn); !ok {
 			return
 		}
 	}
@@ -702,7 +715,7 @@ picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 		at := r
 		if rare := css.rare_of(&p.c, s); rare.fit.count > 0 || rare.fit_at.count > 0 {
 			if own, known := node_picture(p, {node = node}); known && own.whole.x > 0 {
-				from, size := css.object_place(&p.c, s, {f32(r.w), f32(r.h)}, [2]f32{f32(own.whole.x), f32(own.whole.y)} * p.c.zoom * s.zoom, own.loose)
+				from, size := css.object_place(&p.c, s, {f32(r.w), f32(r.h)}, [2]f32{f32(own.whole.x), f32(own.whole.y)} * p.c.zoom * s.zoom, svg.is_shape(own.loose))
 				at = {r.x + int(from.x), r.y + int(from.y), clamp(int(size.x + 0.5), 1, 20_000), clamp(int(size.y + 0.5), 1, 20_000)}
 				ask.size = {at.w, at.h}
 			}

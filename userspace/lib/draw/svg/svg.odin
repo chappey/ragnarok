@@ -71,11 +71,23 @@ error_text :: proc "contextless" (error: Error) -> string {
 	return ""
 }
 
+// What a drawing leaves open about its size. https://www.w3.org/TR/css-images-3/#natural-dimensions
+Loose :: struct {
+	width, height: bool, // it does not say that one
+	ratio:         f32, // how wide it is for its height, or 0 if it does not say that either
+}
+
+// Whether it says nothing about its size, only about its shape
+is_shape :: proc "contextless" (l: Loose) -> bool {
+	return l.width && l.height && l.ratio > 0
+}
+
 // What is known of a drawing before it is drawn. It is large, so it needs memory of its own.
 Drawing :: struct {
 	text:           string,
 	width, height:  f64, // in pixels, as it says itself
-	loose:          bool, // it says nothing about its size, only about its shape
+	loose:          Loose,
+	is_flat:        bool, // its `viewBox` has no area, so nothing of it is drawn
 	box:            [4]f64, // x, y, width and height in its own coordinates
 	fit:            Fit,
 	gradients:      [GRADIENTS_MOST]Gradient,
@@ -95,6 +107,7 @@ Drawing :: struct {
 	// The caller can set these after `open`
 	color:          u32, // 0xAARRGGBB, for currentColor. https://www.w3.org/TR/SVG2/painting.html#SpecifyingPaint
 	fonts:          [Family]^font.Font, // without them text is left out
+	scale:          f64, // pixels for one of its own if it says nothing about its size, or 0 to fit it in
 }
 
 Family :: enum u8 {
@@ -200,7 +213,7 @@ is_svg :: proc "contextless" (start: []u8) -> bool {
 // Reads what has to be known first. `text` has to stay.
 open :: proc "contextless" (d: ^Drawing, text: string) -> Error {
 	d.text, d.gradient_count, d.stop_count = text, 0, 0
-	d.id_count, d.rule_count, d.has_clips, d.has_patterns, d.color, d.fonts = 0, 0, false, false, 0xFF000000, {}
+	d.id_count, d.rule_count, d.has_clips, d.has_patterns, d.color, d.fonts, d.scale = 0, 0, false, false, 0xFF000000, {}, 1
 	if xml.begins(text, "\xEF\xBB\xBF") {
 		d.text = text[3:]
 	}
@@ -250,10 +263,30 @@ size_read :: proc "contextless" (d: ^Drawing, attributes: string) {
 		width = width if has_width else 300
 		height = height if has_height else 150
 	}
-	d.loose = has_box && !has_width && !has_height
+	d.loose = {width = !has_width, height = !has_height}
+	if has_box {
+		d.loose.ratio = f32(box[2] / box[3])
+	} else if has_width && has_height {
+		d.loose.ratio = f32(width / height)
+	}
+	d.is_flat = !has_box && box_is_flat(attributes)
 	d.width, d.height = clamp(width, 1, SIDE_NATURAL), clamp(height, 1, SIDE_NATURAL)
 	d.box = box if has_box else {0, 0, d.width, d.height}
 	d.fit = fit_read(attributes)
+}
+
+// The part of its own coordinates that a picture of this size shows. Without a `viewBox`, a side that it leaves open is as long as the
+// picture is. https://www.w3.org/TR/css-images-3/#default-sizing
+@(private = "file")
+box_seen :: proc "contextless" (d: ^Drawing, width, height: f64) -> [4]f64 {
+	l := d.loose
+	switch {
+	case l.ratio > 0 || width <= 0 || height <= 0: return d.box
+	case !l.width:    return {0, 0, d.width, d.width * height / width}
+	case !l.height:   return {0, 0, d.height * width / height, d.height}
+	case d.scale > 0: return {0, 0, width / d.scale, height / d.scale}
+	}
+	return d.box
 }
 
 // How much may be done for one picture
@@ -359,7 +392,7 @@ drawing says about that. `check` is called now and then meanwhile. If a picture 
 left for all of them.
 */
 render :: proc "contextless" (d: ^Drawing, to: draw.Surface, width, height: int, memory: []u8, top := 0, cover := false, check: Check = nil, user_ptr: rawptr = nil, work: ^int = nil) -> Error {
-	if to.width < 1 || to.height < 1 {
+	if to.width < 1 || to.height < 1 || d.is_flat {
 		return .None
 	}
 	a := dsa.Arena{memory = memory}
@@ -378,8 +411,9 @@ render :: proc "contextless" (d: ^Drawing, to: draw.Surface, width, height: int,
 	if cover {
 		fit.slice, fit.stretch = true, false
 	}
-	r.states[0] = state_first(d, draw.mat2d_concat(fit_matrix(d.box, f64(width), f64(height), fit), draw.mat2d_translate(0, -f64(top))), to.clip, r.masks)
-	r.view, r.states[0].view = d.box.zw, d.box.zw
+	box := d.box if cover else box_seen(d, f64(width), f64(height))
+	r.states[0] = state_first(d, draw.mat2d_concat(fit_matrix(box, f64(width), f64(height), fit), draw.mat2d_translate(0, -f64(top))), to.clip, r.masks)
+	r.view, r.states[0].view = box.zw, box.zw
 	tree_draw(r, 0, 1, 0, nil)
 	return .Too_Complex if r.is_cut || r.work <= 0 else .None
 }

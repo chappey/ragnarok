@@ -2,6 +2,7 @@ package browse
 
 import "base:intrinsics"
 import "lib:encoding/charset"
+import "lib:draw/svg"
 import "lib:ipc"
 import "lib:net/url"
 import "lib:web/viewer"
@@ -84,7 +85,7 @@ Resource :: struct {
 	tried:       bool, // its bytes were looked at
 	broken:      bool,
 	vector:      bool, // an SVG: it is drawn in each size that it is seen in, see vectors.odin
-	loose:       bool, // which has no size of its own
+	loose:       svg.Loose, // what it does not say about its size
 	moves:       bool, // a GIF that may have more than one frame, see moving.odin
 	using place: Place, // of its pixels
 }

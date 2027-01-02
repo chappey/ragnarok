@@ -35,6 +35,7 @@ file_open :: proc "contextless" (files: ^ipc.Files, path := "") -> (d: ^Drawing,
 	count, disk = ipc.fs_load(files, text)
 	if disk == .None {
 		error = open(d, string(text[:count]))
+		d.scale = 0 // it is shown as a whole
 	}
 	d.memory_bytes = size_of(Drawing) + size
 	if disk != .None || error != .None {

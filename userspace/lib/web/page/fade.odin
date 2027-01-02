@@ -1,22 +1,23 @@
 package page
 
 import "lib:draw"
+import "lib:draw/svg"
 import "lib:web/css"
 
 // Several pictures at once, each with its part of all. https://www.w3.org/TR/css-images-4/#cross-fade-function
 
-// As large as those with a size of their own are on average, or as the room if none has one
+// As large as those with a size of their own are on average, or nothing if none has one
 @(private)
-fades_size :: proc "contextless" (p: ^Page, fades: []css.Fade, room: [2]f32, zoom: f32) -> [2]f32 {
+fades_size :: proc "contextless" (p: ^Page, fades: []css.Fade, zoom: f32) -> [2]f32 {
 	sum: [2]f32
 	parts := f32(0)
 	for &one in fades {
-		if from, own, ok := url_picture(p, &one.pick); ok && !from.loose {
+		if from, own, ok := url_picture(p, &one.pick); ok && !svg.is_shape(from.loose) {
 			sum += own * one.part
 			parts += one.part
 		}
 	}
-	return sum * zoom / parts if parts > 0 else room
+	return sum * zoom / parts if parts > 0 else {}
 }
 
 // Adds them up aside, a band of rows at a time, with 16 bits for each part of a color

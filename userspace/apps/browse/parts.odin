@@ -581,7 +581,7 @@ picture_state :: proc "contextless" (img: html.Ref, asks: bool) -> (p: dom.Pictu
 	switch {
 	case r.state == .Failed:              p.state = .Broken
 	case r.state != .Done || !r.tried:    p.state = .Waits
-	case r.whole.x == 0 && !r.loose:      p.state = .Broken
+	case r.whole.x == 0:                  p.state = .Broken
 	case:
 		p.state = .There
 		p.width, p.height = int(f32(r.whole.x) / density + 0.5), int(f32(r.whole.y) / density + 0.5)

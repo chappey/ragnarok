@@ -206,35 +206,46 @@ ground_boxes :: proc "contextless" (c: ^Sheets, s: ^Style) -> (origin, clip: Wor
 	return word_find(text_of(c, r.ground_origin)) if r.ground_origin.count > 0 else .Padding_Box, word_find(text_of(c, r.ground_clip)) if r.ground_clip.count > 0 else .Border_Box
 }
 
-// How large a picture is behind a box of the size `room`. `own` is its own size, or 0 if it has none.
-// https://www.w3.org/TR/css-backgrounds-3/#the-background-size
-ground_size :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, room, own: [2]f32) -> (size: [2]f32) {
-	size = own if own.x > 0 && own.y > 0 else room
-	if text.count == 0 {
-		return
-	}
-	ratio := size
-	pieces: [PIECES_MOST]Piece
-	sizes := sizes_of(c, s)
-	count, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces)
-	if !ok {
-		return
-	}
-	if word := pieces[0].d.word; pieces[0].d.kind == .Word && (word == .Contain || word == .Cover) {
-		x, y := room.x / ratio.x, room.y / ratio.y
-		return ratio * (min(x, y) if word == .Contain else max(x, y))
+// How large a picture is behind a box of the size `room`. `own` is its own size, where 0 is a side that it does not have, and
+// `ratio` how wide it is for its height, or 0. https://www.w3.org/TR/css-backgrounds-3/#the-background-size
+ground_size :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, room, own: [2]f32, ratio: f32) -> (size: [2]f32) {
+	fitted :: proc "contextless" (room: [2]f32, ratio: f32, covers: bool) -> [2]f32 {
+		if ratio <= 0 {
+			return room
+		}
+		tall := room.x / ratio
+		return {room.x, tall} if (tall >= room.y) == covers else {room.y * ratio, room.y}
 	}
 	is_auto := [2]bool{true, true}
-	for &piece, i in pieces[:min(count, 2)] {
-		if piece.d.kind == .Length || piece.d.kind == .Percent || piece.d.kind == .Number {
-			l := length_make(c, &piece.d, &sizes)
-			size[i], is_auto[i] = max(l.px + f32(l.part) * room[i] / 10000, 0), false
+	pieces: [PIECES_MOST]Piece
+	sizes := sizes_of(c, s)
+	if text.count > 0 {
+		if count, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces); ok {
+			if word := pieces[0].d.word; pieces[0].d.kind == .Word && (word == .Contain || word == .Cover) {
+				return fitted(room, ratio, word == .Cover)
+			}
+			for &piece, i in pieces[:min(count, 2)] {
+				if piece.d.kind == .Length || piece.d.kind == .Percent || piece.d.kind == .Number {
+					l := length_make(c, &piece.d, &sizes)
+					size[i], is_auto[i] = max(l.px + f32(l.part) * room[i] / 10000, 0), false
+				}
+			}
 		}
 	}
-	if is_auto.x && !is_auto.y {
-		size.x = size.y * ratio.x / ratio.y
-	} else if is_auto.y && !is_auto.x {
-		size.y = size.x * ratio.y / ratio.x
+	if is_auto.x && is_auto.y { // https://www.w3.org/TR/css-images-3/#default-sizing
+		if own == {} {
+			return fitted(room, ratio, false)
+		}
+		for i in 0 ..< 2 {
+			if own[i] > 0 {
+				size[i], is_auto[i] = own[i], false
+			}
+		}
+	}
+	if is_auto.x {
+		size.x = size.y * ratio if ratio > 0 else own.x if own.x > 0 else room.x
+	} else if is_auto.y {
+		size.y = size.x / ratio if ratio > 0 else own.y if own.y > 0 else room.y
 	}
 	return
 }

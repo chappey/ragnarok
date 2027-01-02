@@ -8,6 +8,7 @@ package page
 
 import "lib:dsa"
 import "lib:encoding/charset"
+import "lib:draw/svg"
 import "lib:web/css"
 import "lib:draw/font"
 import "lib:draw"
@@ -313,7 +314,7 @@ picture_size :: proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, l
 	}
 	s := node_picture(p, {node = node}) or_return
 	zoom := p.c.zoom * p.styles[p.d.nodes[node].user].zoom
-	return f32(s.whole.x) * zoom, f32(s.whole.y) * zoom, s.loose, s.whole.x > 0 && s.whole.y > 0
+	return f32(s.whole.x) * zoom, f32(s.whole.y) * zoom, svg.is_shape(s.loose), s.whole.x > 0 && s.whole.y > 0
 }
 
 // -- What is where --

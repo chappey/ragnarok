@@ -26,6 +26,7 @@ Vector :: struct {
 	name:        u64, // hash of what it shows
 	color:       u32,
 	drawn:       [2]int, // the size it was made for
+	zoom:        f32, // of the page then
 	using place: Place,
 }
 
@@ -106,6 +107,7 @@ vector_picture :: proc "contextless" (k: Key, size: [2]int) -> (s: draw.Surface,
 	if svg.open(d, string(resource_bytes(resource_of(k)))) != .None {
 		return
 	}
+	d.scale = f64(g_page.c.zoom)
 	return vector_draw(d, rest, name, size, 0)
 }
 
@@ -143,7 +145,7 @@ inline_picture :: proc "contextless" (ask: page.Picture_Ask) -> (s: draw.Surface
 @(private = "file")
 vector_find :: proc "contextless" (name: u64, size: [2]int, color: u32) -> (s: draw.Surface, ok: bool) {
 	for &v in g_vectors {
-		if v.name == name && v.drawn == size && v.color == color && v.size.x > 0 {
+		if v.name == name && v.drawn == size && v.color == color && v.zoom == g_page.c.zoom && v.size.x > 0 {
 			g_stamp += 1
 			v.stamp, v.seen = g_stamp, g_sight
 			return draw.surface(g_pixels[v.at:], v.size.x, v.size.x, v.size.y), true
@@ -162,6 +164,7 @@ vector_draw :: proc "contextless" (d: ^svg.Drawing, room: []u8, name: u64, size:
 	for used.x > SIDE_MOST || used.y > 4 * SIDE_MOST || used.x * used.y > ONE_MOST { // scaled up from fewer pixels then
 		used = {max(used.x / 2, 1), max(used.y / 2, 1)}
 	}
+	d.scale *= f64(used.x) / f64(size.x)
 	rows := used.y
 	for svg.render_bytes(d, used.x, rows) + used.x * rows * size_of(u32) > len(room) {
 		if rows == 1 {
@@ -181,7 +184,7 @@ vector_draw :: proc "contextless" (d: ^svg.Drawing, room: []u8, name: u64, size:
 	}
 	oldest.seen = g_sight
 	pixels_take(oldest, used) or_return
-	oldest.name, oldest.color, oldest.drawn = name, color, size
+	oldest.name, oldest.color, oldest.drawn, oldest.zoom = name, color, size, g_page.c.zoom
 	all := g_pixels[oldest.at:][:used.x * used.y]
 	work := 2 * svg.work_most(used.x, used.y)
 	white := ([^]u32)(raw_data(room))

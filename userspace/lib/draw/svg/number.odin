@@ -136,6 +136,21 @@ box_read :: proc "contextless" (attributes: string) -> (box: [4]f64, ok: bool) {
 	return box, box[2] > 1e-9 && box[3] > 1e-9
 }
 
+// Whether it is a right one without any area. https://www.w3.org/TR/SVG2/coords.html#ViewBoxAttribute
+@(private)
+box_is_flat :: proc "contextless" (attributes: string) -> bool {
+	text := xml.attribute(attributes, "viewBox") or_else ""
+	r := Reader{text = text}
+	box: [4]f64
+	for &one in box {
+		ok: bool
+		if one, ok = number_next(&r); !ok {
+			return false
+		}
+	}
+	return box[2] >= 0 && box[3] >= 0 && (box[2] == 0 || box[3] == 0)
+}
+
 // https://www.w3.org/TR/SVG2/coords.html#PreserveAspectRatioAttribute
 @(private)
 fit_read :: proc "contextless" (attributes: string) -> (fit: Fit) {
