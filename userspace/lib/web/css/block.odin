@@ -1051,6 +1051,7 @@ out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
 	spaced, first := false, true // white space came, and nothing or a bracket is in front
 	depth := around
 	anchors: u64 // a bit for each depth that is in the ( ) of anchor() or anchor-size()
+	gradients, turns: u64 // the same for gradients, and for those of them whose colors stand at angles
 	for {
 		t := next(&r)
 		slash := t.kind == .Delim && t.char == '/' && depth == 0
@@ -1075,6 +1076,8 @@ out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
 			out_number(b, t.number)
 			if t.number == 0 && (depth == 0 && has_lengths(e) || anchors >> uint(depth) & 1 != 0) {
 				out(b, "px")
+			} else if t.number == 0 && gradients >> uint(depth) & 1 != 0 {
+				out(b, "deg" if turns >> uint(depth) & 1 != 0 else "px")
 			}
 		case .Percent:
 			out_number(b, t.number)
@@ -1104,7 +1107,7 @@ out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
 			}
 		case .Function:
 			name := text_of(c, t.text)
-			if html.same(name, "rgb") || html.same(name, "rgba") || html.same(name, "hsl") || html.same(name, "hsla") {
+			if html.same(name, "rgb") || html.same(name, "rgba") || html.same(name, "hsl") || html.same(name, "hsla") || html.same(name, "hwb") {
 				inside := r.at
 				if tint, ok := tint_function(&r, name, nil); ok && !tint.modern {
 					out_color(b, color_of(tint))
@@ -1117,13 +1120,26 @@ out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
 					out_tokens(b, e, int(inner.at), int(inner.at + inner.count), depth)
 					continue
 				}
-				if depth == 0 && out_sorted(b, e, &r) {
+				in_gradient := gradients >> uint(depth) & 1 != 0
+				if (depth == 0 || in_gradient) && out_sorted(b, e, &r, in_gradient) {
 					continue
 				}
 			}
 			out_lower(b, source)
 			depth += 1
 			first = true
+			if gradient_is(name) {
+				gradients |= 1 << uint(depth)
+				if html.same(name, "conic-gradient") || html.same(name, "repeating-conic-gradient") {
+					turns |= 1 << uint(depth)
+				}
+				inside := r.at
+				if head, ok := head_read(&r, name); ok {
+					out_head(b, e, &head, depth)
+				} else {
+					r.at = inside
+				}
+			}
 			if function := math_find(name); function == .Anchor || function == .Anchor_Size {
 				anchors |= 1 << uint(depth)
 				if place, name_, ok := anchor_turned(&r); ok { // the name comes first
@@ -1140,9 +1156,51 @@ out_tokens :: proc "contextless" (b: ^Block, e: ^Entry, from, to, around: int) {
 		case .Close:
 			out(b, source)
 			anchors &~= 1 << uint(depth)
+			gradients &~= 1 << uint(depth)
+			turns &~= 1 << uint(depth)
 			depth -= 1
 		case: out(b, source)
 		}
+	}
+}
+
+// What a gradient has in front of its colors, with the comma behind it
+@(private = "file")
+out_head :: proc "contextless" (b: ^Block, e: ^Entry, h: ^Head, depth: int) {
+	from := b.out_count
+	part :: proc "contextless" (b: ^Block, from: int, text: string) {
+		out(b, " " if b.out_count > from else "")
+		out(b, text)
+	}
+	amount :: proc "contextless" (b: ^Block, e: ^Entry, text: Span, unit: string, depth: int) {
+		r := Reader{b.c, int(text.at), int(text.at + text.count)}
+		if t := next_solid(&r); t.kind == .Number { // it is 0
+			out(b, "0")
+			out(b, unit)
+			return
+		}
+		out_tokens(b, e, int(text.at), int(text.at + text.count), depth)
+	}
+	for word in h.words {
+		if word != "" {
+			part(b, from, word)
+		}
+	}
+	for text in h.amounts[:h.amount_count] {
+		part(b, from, "")
+		amount(b, e, text, "px" if h.is_radial else "deg", depth)
+	}
+	for text, i in h.place[:h.place_count] {
+		part(b, from, "at " if i == 0 else "")
+		amount(b, e, text, "px", depth)
+	}
+	if h.has_space {
+		part(b, from, "in ")
+		out(b, space_names[h.how.space])
+		out(b, hue_texts[h.how.hue])
+	}
+	if b.out_count > from {
+		out(b, ", ")
 	}
 }
 
@@ -1179,11 +1237,11 @@ Term :: struct {
 	is_number: bool,
 }
 
-// Behind the ( of a calc() with an anchor in it: writes it with the parts of a sum or a product in their order, and passes over
-// it. False if it is in that order, or is none of the plain ones, and then nothing is done.
+// Behind the ( of a calc() with an anchor in it, or of a sum in a gradient: writes it with the parts of a sum or a product in
+// their order, and passes over it. False if it is in that order, or is none of the plain ones, and then nothing is done.
 // https://www.w3.org/TR/css-values-4/#sort-a-calculations-children
 @(private = "file")
-out_sorted :: proc "contextless" (b: ^Block, e: ^Entry, r: ^Reader) -> bool {
+out_sorted :: proc "contextless" (b: ^Block, e: ^Entry, r: ^Reader, in_gradient: bool) -> bool {
 	c := r.c
 	terms: [8]Term
 	count, ranks := 0, [3]int{}
@@ -1231,7 +1289,7 @@ out_sorted :: proc "contextless" (b: ^Block, e: ^Entry, r: ^Reader) -> bool {
 		}
 		break
 	}
-	if !has_anchor || count < 2 {
+	if !has_anchor && !(in_gradient && sign == '+') || count < 2 {
 		return false
 	}
 	switch sign {
