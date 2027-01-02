@@ -517,7 +517,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		return
 	}
 	if at < P_COLORS {
-		word := s.word[Words(at - P_WORDS)]
+		word := s.word[Words(at - P_WORDS)] if at != int(of_word(.Display)) else display_of(s)
 		if at == int(of_word(.White_Space)) {
 			put(t, collapse_name(word))
 			return

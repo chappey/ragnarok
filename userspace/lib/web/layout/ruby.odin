@@ -1,5 +1,6 @@
 package layout
 
+import "lib:text/utf8"
 import "lib:web/css"
 import "lib:web/html"
 
@@ -11,8 +12,7 @@ in a part knows it by Item.part, the number of the item that it begins with. A l
 the room that one needs if it is wider than its base: when all of it is in the line, note_end puts it to its base. In lines that run
 both ways, notes_order does that once more when they are in order.
 
-Our choices: what a part is goes by the names of the elements and not by `display`, an annotation has one line, the letters of a base or
-an annotation are not spread out, and `ruby-overhang: auto` is as `spaces`.
+Our choices: an annotation has one line, nothing is spread out in lines that run both ways, and `ruby-overhang: auto` is as `spaces`.
 */
 
 @(private = "file")
@@ -23,23 +23,17 @@ BASES_MOST :: 32 // our choice: beside each other, with annotations of their own
 PENS_MOST :: 32 // our choice: parts of a line whose places are known. The first ones go
 @(private = "file")
 NOTES_MOST :: 64 // our choice: in a line that runs both ways
+@(private = "file")
+GAPS_MOST :: 64 // our choice: in a base or an annotation that is spread out. One with more stays in the middle
 
 // -- The parts --
 
 @(private = "file")
-Role :: enum u8 {
-	None,
-	Ruby,
-	Bases, // <rbc>
-	Base,
-	Notes, // <rtc>
-	Note,
-}
-
-@(private = "file")
 Around :: struct {
-	item:  u32, // the Open
-	role:  Role,
+	item:  u32, // the Open, or that around the ruby if it is `bared`
+	outer: u32, // Ruby: the part that it is in, or 0
+	bared: bool, // Ruby: nobody wrote it, but there are parts of one. It goes on as long as they do
+	role:  css.Ruby_Role,
 	part:  u32, // that what comes next is in, or 0 if that begins one
 	bases: [BASES_MOST]u32, // Ruby: those that the next annotations are for
 	base_count: int,
@@ -49,18 +43,14 @@ Around :: struct {
 }
 
 @(private = "file")
-role_of :: proc "contextless" (l: ^Layout, item: ^Item) -> Role {
-	if item.node == 0 {
-		return .None
-	}
-	#partial switch l.d.nodes[item.node].tag {
-	case .Ruby: return .Ruby
-	case .Rb:   return .Base
-	case .Rt:   return .Note
-	case .Rtc:  return .Notes
-	case .Unknown: return .Bases if html.same(html.name_of(l.d, item.node), "rbc") else .None
-	}
-	return .None
+role_of :: #force_inline proc "contextless" (l: ^Layout, item: ^Item) -> css.Ruby_Role {
+	return l.c.styles[item.style].ruby if item.kind == .Open else .None
+}
+
+// Whether something has to be in a ruby
+@(private = "file")
+is_ruby_part :: #force_inline proc "contextless" (role: css.Ruby_Role) -> bool {
+	return role != .None && role != .Ruby
 }
 
 // Finds the parts of the rubies in a Lines. https://www.w3.org/TR/css-ruby-1/#box-fixup https://www.w3.org/TR/css-ruby-1/#pairing
@@ -75,6 +65,10 @@ ruby_make :: proc "contextless" (l: ^Layout, box: u32) {
 		in_it := &open[depth - 1] if depth > 0 else nil
 		if item.kind == .Close {
 			item.part = l.items[above].part
+			if in_it != nil && in_it.bared && in_it.item == above {
+				depth -= 1
+				in_it = &open[depth - 1] if depth > 0 else nil
+			}
 			if in_it != nil && in_it.item == above {
 				depth -= 1
 				if in_it.role == .Notes && in_it.bare && in_it.note_count == 1 && depth > 0 { // https://www.w3.org/TR/css-ruby-1/#span
@@ -84,20 +78,31 @@ ruby_make :: proc "contextless" (l: ^Layout, box: u32) {
 					open[depth - 1].part = 0
 				}
 			}
+			if in_it != nil && in_it.role == .Ruby && role_of(l, &l.items[above]) == .Bases {
+				in_it.noted = true
+			}
 			above = item.above
 			continue
 		}
-		role := role_of(l, item) if item.kind == .Open else .None
-		if item.kind == .Open && role == .None && in_it != nil && is_generated(l, item) { // `display` would say what it is
-			if in_it.role == .Notes {
-				role = .Note
-			} else if in_it.role == .Ruby && above != in_it.item && role_of(l, &l.items[above]) == .Bases {
-				role = .Base
-			}
+		role := role_of(l, item)
+		if in_it != nil && in_it.bared && in_it.item == above && !is_ruby_part(role) && item.kind != .Out && item.kind != .Float &&
+		   !(item.kind == .Text && is_blank(item.text) && is_ruby_part(role_of(l, &l.items[item.next]))) {
+			depth -= 1
+			in_it = &open[depth - 1] if depth > 0 else nil
+		}
+		if is_ruby_part(role) && depth < len(open) && !(in_it != nil && (in_it.role == .Ruby && (role == .Base || above == in_it.item) || in_it.role == .Notes && role == .Note)) {
+			outer := part_of(l, open[:depth], number)
+			outer = outer if outer != number else item.outer // it may be in an annotation or a base without an element
+			item.base, item.notes, item.outer = 0, false, 0
+			open[depth] = {item = above, role = .Ruby, outer = outer, bared = true}
+			depth += 1
+			in_it = &open[depth - 1]
 		}
 		made := Around{item = number, role = role, bare = true}
 		switch role {
-		case .Ruby: item.part = part_of(l, open[:depth], number)
+		case .Ruby:
+			item.part = part_of(l, open[:depth], number)
+			made.outer = item.part
 		case .Base:
 			if in_it == nil || in_it.role != .Ruby {
 				role = .None
@@ -110,7 +115,8 @@ ruby_make :: proc "contextless" (l: ^Layout, box: u32) {
 				role = .None
 				break
 			}
-			item.part, in_it.part = l.items[in_it.item].part, 0
+			item.part, in_it.part = in_it.outer, 0
+			in_it.noted = true // each one begins anew
 			above = number
 			continue
 		case .Notes:
@@ -118,18 +124,17 @@ ruby_make :: proc "contextless" (l: ^Layout, box: u32) {
 				role = .None
 				break
 			}
-			item.part, in_it.part = l.items[in_it.item].part, 0
+			item.part, in_it.part = in_it.outer, 0
 			in_it.noted, in_it.note_count = true, 0
 		case .Note:
-			parent := l.d.nodes[item.node].parent if item.node != 0 else 0
 			if in_it != nil && in_it.role == .Notes {
 				in_it.bare = false
 				note_add(l, open[:depth], number)
-			} else if in_it != nil && in_it.role == .Ruby && l.d.nodes[parent].tag == .Ruby {
+			} else if in_it != nil && in_it.role == .Ruby {
 				note_add(l, open[:depth], number)
-			} else { // it has a ruby of its own, with an empty base
-				outer := part_of(l, open[:depth], number)
-				item.part, item.outer, item.notes, item.base = number, outer if outer != number else l.items[in_it.item].part, true, 0
+			} else {
+				role = .None
+				break
 			}
 			made.part = number
 			b.noted = true
@@ -148,16 +153,6 @@ ruby_make :: proc "contextless" (l: ^Layout, box: u32) {
 	}
 }
 
-// Whether an inline element is a ::before or an ::after, and not a ::first-letter
-@(private = "file")
-is_generated :: proc "contextless" (l: ^Layout, item: ^Item) -> bool {
-	if item.node != 0 || item.next == 0 {
-		return false
-	}
-	next := &l.items[item.next]
-	return next.kind == .Close || l.d.nodes[next.node].kind == .Element
-}
-
 @(private = "file")
 base_add :: proc "contextless" (l: ^Layout, ruby: ^Around, number: u32) {
 	if ruby.noted {
@@ -168,7 +163,7 @@ base_add :: proc "contextless" (l: ^Layout, ruby: ^Around, number: u32) {
 		ruby.base_count += 1
 	}
 	item := &l.items[number]
-	item.part, item.outer, item.base = number, l.items[ruby.item].part, ruby.bases[0]
+	item.part, item.outer, item.base = number, ruby.outer, ruby.bases[0]
 	ruby.part = number
 }
 
@@ -177,7 +172,7 @@ note_add :: proc "contextless" (l: ^Layout, open: []Around, number: u32) {
 	notes := &open[len(open) - 1]
 	ruby := &open[len(open) - 2] if notes.role == .Notes && len(open) > 1 else notes
 	item := &l.items[number]
-	item.part, item.outer, item.notes = number, l.items[ruby.item].part, true
+	item.part, item.outer, item.notes = number, ruby.outer, true
 	item.base = ruby.bases[notes.note_count] if notes.note_count < ruby.base_count else 0
 	notes.note_count += 1
 	notes.part = number if notes.role == .Notes else 0
@@ -195,7 +190,7 @@ part_of :: proc "contextless" (l: ^Layout, open: []Around, number: u32) -> u32 {
 	if in_it.part != 0 {
 		return in_it.part
 	}
-	outer := l.items[in_it.item].part
+	outer := in_it.outer if in_it.role == .Ruby else l.items[in_it.item].part
 	#partial switch item.kind {
 	case .Float, .Out, .Chance: return outer
 	}
@@ -203,7 +198,8 @@ part_of :: proc "contextless" (l: ^Layout, open: []Around, number: u32) -> u32 {
 		note_add(l, open, number)
 		return number
 	}
-	if item.kind == .Text && is_blank(item.text) { // https://www.w3.org/TR/css-ruby-1/#white-space: no annotation is for it
+	next := &l.items[item.next]
+	if item.kind == .Text && is_blank(item.text) && (item.next == 0 || next.kind == .Close || is_ruby_part(role_of(l, next))) { // https://www.w3.org/TR/css-ruby-1/#white-space: no annotation is for it
 		item.outer = outer
 		return number
 	}
@@ -221,23 +217,67 @@ is_blank :: proc "contextless" (text: string) -> bool {
 	return true
 }
 
+@(private = "file")
+role_at :: proc "contextless" (l: ^Layout, id: Id) -> css.Ruby_Role {
+	user := l.d.nodes[id].user
+	return l.c.styles[user].ruby if user != 0 else .None
+}
+
+// What stands beside a node, without what shows nothing
+@(private = "file")
+node_beside :: proc "contextless" (l: ^Layout, id: Id, back: bool) -> (at: Id) {
+	at = l.d.nodes[id].before if back else l.d.nodes[id].next
+	for steps := 0; at != 0 && steps < 8; steps += 1 {
+		n := &l.d.nodes[at]
+		#partial switch n.kind {
+		case .Element:
+			if n.user != 0 && l.c.styles[n.user].word[.Display] != .None {
+				return
+			}
+		case .Text:
+			if !is_blank(html.text_of(l.d, n.text)) {
+				return
+			}
+		}
+		at = n.before if back else n.next
+	}
+	return
+}
+
+// Whether a blank text stands between parts of a ruby, so that it is in one even if nobody wrote that
+@(private)
+is_between_parts :: proc "contextless" (l: ^Layout, id: Id) -> bool {
+	if l.d.nodes[id].kind != .Text || !is_blank(html.text_of(l.d, l.d.nodes[id].text)) { // generated content has the node of its element
+		return false
+	}
+	return is_ruby_part(role_at(l, node_beside(l, id, true))) && is_ruby_part(role_at(l, node_beside(l, id, false)))
+}
+
 // Whether a text in a ruby is only there to make the page easier to read: at its ends, and beside annotations.
 // https://www.w3.org/TR/css-ruby-1/#white-space
 @(private)
-is_ruby_blank :: proc "contextless" (d: ^html.Document, id: Id, s: ^css.Style) -> bool {
-	is_end :: proc "contextless" (d: ^html.Document, id: Id) -> bool {
-		return id == 0 || d.nodes[id].tag == .Rt || d.nodes[id].tag == .Rtc || d.nodes[id].tag == .Rp
-	}
-	n := &d.nodes[id]
-	parent := d.nodes[n.parent].tag
-	if parent != .Ruby && parent != .Rtc || n.before == 0 && n.next == 0 {
+is_ruby_blank :: proc "contextless" (l: ^Layout, id: Id, s: ^css.Style) -> bool {
+	n := &l.d.nodes[id]
+	parent := role_at(l, n.parent)
+	if parent != .Ruby && parent != .Notes && !l.has_notes || n.before == 0 && n.next == 0 {
 		return false
 	}
-	white := s.word[.White_Space]
-	if white != .Normal && white != .Nowrap || !is_end(d, n.before) && !is_end(d, n.next) {
+	if white := s.word[.White_Space]; white != .Normal && white != .Nowrap {
 		return false
 	}
-	return is_blank(html.text_of(d, n.text))
+	before, after := node_beside(l, id, true), node_beside(l, id, false)
+	if before != 0 && after != 0 {
+		first, second := role_at(l, before), role_at(l, after)
+		if parent != .Ruby && parent != .Notes && !(is_ruby_part(first) && is_ruby_part(second)) {
+			return false
+		}
+		if second != .Note && second != .Notes && (parent != .Notes || first != .Note) { // between bases, or behind the annotations of some
+			return false
+		}
+	} else if parent != .Ruby && parent != .Notes {
+		return false
+	}
+	return is_blank(html.text_of(l.d, n.text))
 }
 
 // -- Where they are in a line --
@@ -253,6 +293,8 @@ Pens :: struct {
 	noted: f32, // where the last annotation that is at its place ends
 	blank: Pen, // the spaces at the end of the last text, in the part `head`
 	bare:  bool, // there is only an annotation without a base in the line: as it stands over nothing, the line still begins behind it
+	spreads: [PENS_MOST]Spread,
+	spread_count: int,
 	owes:  bool, // the line could be broken behind the base, so it can be broken behind the annotation
 }
 
@@ -261,6 +303,15 @@ Pen :: struct {
 	head: u32,
 	from, to: f32,
 	room: f32, // how wide the spaces are right before it, outside of its ruby
+}
+
+// A base or an annotation that has more room than it needs, and stands in the middle of that until the line is done
+@(private = "file")
+Spread :: struct {
+	note:  u32,
+	based: bool, // it is the base of that
+	spare: f32,
+	before: f32, // how much of that is in front of it
 }
 
 @(private = "file")
@@ -281,7 +332,7 @@ Fit :: struct {
 
 @(private)
 pens_clear :: #force_inline proc "contextless" (p: ^Pens) {
-	p.count, p.depth, p.noted, p.blank, p.bare, p.owes = 0, 0, 0, {}, false, false
+	p.count, p.depth, p.noted, p.blank, p.bare, p.owes, p.spread_count = 0, 0, 0, {}, false, false, 0
 }
 
 // Whether a part is another one or is in that
@@ -332,6 +383,50 @@ is_under :: proc "contextless" (l: ^Layout, part, note: u32, noted: bool) -> boo
 	return false
 }
 
+// Whether something is in a base beside that of an annotation
+@(private = "file")
+is_beside :: proc "contextless" (l: ^Layout, part, note: u32) -> bool {
+	base := l.items[note].base
+	if base == 0 {
+		return false
+	}
+	at := part
+	for steps := 0; at != 0 && !l.items[at].notes && steps < RUBY_DEPTH * 2; steps += 1 {
+		if l.items[at].base == l.items[base].base {
+			return true
+		}
+		at = l.items[at].outer
+	}
+	return false
+}
+
+// Whether an annotation says the same as its base, so that there is no need to see it.
+// https://www.w3.org/TR/css-ruby-1/#autohide
+@(private = "file")
+is_same_as_base :: proc "contextless" (l: ^Layout, note: u32) -> bool {
+	// The next text of a part from an item on
+	next_text :: proc "contextless" (l: ^Layout, number, part: u32) -> u32 {
+		for at := number; at != 0 && is_part_in(l, l.items[at].part, part); at = l.items[at].next {
+			if l.items[at].kind == .Atom {
+				return 0
+			}
+			if l.items[at].kind == .Text && l.items[at].text != "" {
+				return at
+			}
+		}
+		return 0
+	}
+	n := &l.items[note]
+	if n.base == 0 || n.spans || l.c.styles[n.style].ruby != .Note {
+		return false
+	}
+	one, other := next_text(l, note, note), next_text(l, n.base, n.base)
+	if one == 0 || other == 0 || l.items[one].text != l.items[other].text {
+		return false
+	}
+	return next_text(l, l.items[one].next, note) == 0 && next_text(l, l.items[other].next, n.base) == 0
+}
+
 // An item is in the line, from one place to another.
 @(private)
 pens_grow :: proc "contextless" (l: ^Layout, p: ^Pens, item: ^Item, from, to: f32) {
@@ -339,8 +434,26 @@ pens_grow :: proc "contextless" (l: ^Layout, p: ^Pens, item: ^Item, from, to: f3
 	defer p.blank = blank
 	if p.depth == 0 && item.kind == .Text {
 		s := &l.c.styles[item.style]
-		at := blanks_begin(item.text, true)
-		wide := l.measure(l.user_ptr, s, item.text[at:]) if at < len(item.text) else 0
+		at, part := len(item.text), f32(0)
+		for at > 0 && part == 0 {
+			c, last := char_last(item.text[:at])
+			wide, is_whole := empty_part(l, s, c, true)
+			if !is_whole {
+				part = wide
+				break
+			}
+			at = last
+		}
+		wide := part
+		for i := at; i < len(item.text); {
+			next := i
+			if char_next(item.text, &next) == '\t' { // the line says how wide it is
+				wide = to - from - l.measure(l.user_ptr, s, item.text[:at]) + part
+				break
+			}
+			wide += l.measure(l.user_ptr, s, item.text[i:next])
+			i = next
+		}
 		blank = {item.part, max(to - wide, from), to, 0}
 	}
 	at := item.part
@@ -400,9 +513,29 @@ note_begin :: proc "contextless" (p: ^Pens, note: u32, x, word: f32, first: bool
 	}
 }
 
+// How much of a sign is empty at the side of a ruby that it stands before or behind, and whether all of it is.
+// https://www.w3.org/TR/css-ruby-1/#ruby-overhang https://www.w3.org/TR/css-text-4/#text-spacing-classes
+@(private = "file")
+empty_part :: proc "contextless" (l: ^Layout, s: ^css.Style, c: rune, before: bool) -> (wide: f32, is_whole: bool) {
+	switch c {
+	case '\t': return tab_wide(l, s, s, 0), true // our choice: as if it began where a tab ends
+	case '\n', 0x3000: is_whole = true
+	case 0x30FB, 0xB7: return s.size / 4, false
+	case 0x3001, 0x3002, 0xFF0C, 0xFF0E: return s.size / 2 if before else 0, false
+	case 0x3008 ..= 0x3011, 0x3014 ..= 0x301B, 0x301D ..= 0x301F, 0xFF08, 0xFF09, 0xFF3B, 0xFF3D, 0xFF5B, 0xFF5D, 0xFF5F, 0xFF60:
+		return s.size / 2 if is_opening(c) != before else 0, false
+	case: is_whole = is_space(c)
+	}
+	if is_whole && c != '\n' {
+		text, size := utf8.encode_rune(c)
+		wide = l.measure(l.user_ptr, s, string(text[:size]))
+	}
+	return
+}
+
 // How wide the spaces are that a line goes on with behind an annotation, right behind its ruby
 @(private = "file")
-blank_behind :: proc "contextless" (l: ^Layout, note, next: u32) -> f32 {
+blank_behind :: proc "contextless" (l: ^Layout, note, next: u32) -> (wide: f32) {
 	for number := next; number != 0; number = l.items[number].next {
 		item := &l.items[number]
 		#partial switch item.kind {
@@ -417,15 +550,19 @@ blank_behind :: proc "contextless" (l: ^Layout, note, next: u32) -> f32 {
 			if item.part != l.items[note].outer {
 				return 0
 			}
-			end := 0
-			for end < len(item.text) && item.text[end] != '\t' {
-				size, _ := blank_at(item.text, end)
-				if size == 0 {
-					break
+			for at := 0; at < len(item.text); {
+				more, is_whole := empty_part(l, &l.c.styles[item.style], char_next(item.text, &at), false)
+				wide += more
+				if !is_whole {
+					return
 				}
-				end += size
 			}
-			return l.measure(l.user_ptr, &l.c.styles[item.style], item.text[:end])
+			for after := item.next; l.items[after].kind == .Close || after == 0; after = l.items[after].next {
+				if after == 0 { // these are gone at the end of the line
+					return wide if wrap_of(&l.c.styles[item.style]).keeps else 0
+				}
+			}
+			return
 		case: return 0
 		}
 	}
@@ -436,7 +573,6 @@ blank_behind :: proc "contextless" (l: ^Layout, note, next: u32) -> f32 {
 // https://www.w3.org/TR/css-ruby-1/#ruby-layout https://www.w3.org/TR/css-ruby-1/#ruby-overhang
 @(private)
 note_fit :: proc "contextless" (l: ^Layout, p: ^Pens, note, next: u32, x, wide: f32, turned: bool) -> (fit: Fit) {
-	n := &l.items[note]
 	left, right: f32
 	fit.from, fit.to, left, _ = base_place(l, p, note, x)
 	if turned { // our choice: nor over spaces there
@@ -444,16 +580,22 @@ note_fit :: proc "contextless" (l: ^Layout, p: ^Pens, note, next: u32, x, wide: 
 	} else if wide > fit.to - fit.from && abs(fit.to - x) < 0.01 {
 		right = blank_behind(l, note, next)
 	}
-	fit_find(&l.c.styles[n.style], &fit, wide, left, right, false)
+	fit_find(align_of(l, note, wide > fit.to - fit.from), &fit, wide, left, right, false)
 	return
 }
 
 @(private = "file")
-fit_find :: proc "contextless" (s: ^css.Style, fit: ^Fit, wide, left, right: f32, back: bool) {
+align_of :: proc "contextless" (l: ^Layout, note: u32, based: bool) -> css.Word {
+	n := &l.items[note]
+	return l.c.styles[l.items[n.base].style if based && n.base != 0 else n.style].word[.Ruby_Align]
+}
+
+@(private = "file")
+fit_find :: proc "contextless" (align: css.Word, fit: ^Fit, wide, left, right: f32, back: bool) {
 	fit.wide = wide
 	more := wide - (fit.to - fit.from)
 	before := more / 2 // or how far in it begins, if it is less than 0
-	if s.word[.Ruby_Align] == .Start {
+	if align == .Start {
 		before = more if back else 0
 	}
 	if more <= 0 {
@@ -553,12 +695,19 @@ note_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fit: Fit, x: 
 			own_top, own_bottom = max(own_top, over), min(own_bottom, below)
 		} else if is_under(l, frag.part, note, false) { // the marks at it stand on the other side of the annotation
 			top, bottom = max(top, frag.y), min(bottom, frag.y - frag.h)
+		} else if is_beside(l, frag.part, note) { // those of one level are as high as each other
+			top, bottom = max(top, frag.y), min(bottom, frag.y - frag.h)
 		} else if is_under(l, frag.part, note, true) {
 			over, below := marked_reach(l, &frag)
 			top, bottom = max(top, over), min(bottom, below)
 		}
 	}
-	if own_top > own_bottom {
+	if own_top >= own_bottom {
+		if n.kind == .Open { // its line is at least as high as its letters would be
+			raise, _ := raised(l, line, box, note)
+			over, below := l.metrics(l.user_ptr, &l.c.styles[n.style])
+			own_top, own_bottom = max(own_top, raise + over), min(own_bottom, raise - below)
+		}
 		by := bottom - own_top if side == .Under else top - own_bottom
 		for &frag in frags {
 			if is_part_in(l, frag.part, note) {
@@ -586,9 +735,153 @@ note_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fit: Fit, x: 
 			marks_grow(l, line, s, frag.text, frag.y + frag.marked, frag.y - frag.h - frag.marked, apart)
 		}
 	}
+	if is_same_as_base(l, note) {
+		for &frag in frags {
+			if frag.kind == .Text && is_part_in(l, frag.part, note) {
+				frag.text = ""
+			}
+		}
+	}
 	note_shift(l, line, note, fit, x)
+	spread_note(l, line.pens, note, fit)
 	note_leave(line.pens, fit)
 	line.x, line.blanks = x + fit.before + fit.after, {}
+}
+
+// Remembers that a base or an annotation has room to be spread out in.
+@(private = "file")
+spread_note :: proc "contextless" (l: ^Layout, p: ^Pens, note: u32, fit: Fit) {
+	more := fit.wide - (fit.to - fit.from)
+	based := more > 0
+	spare := fit.before + fit.after if based else -more
+	if align := align_of(l, note, based); spare < 0.01 || align != .Space_Around && align != .Space_Between || based && l.items[note].base == 0 {
+		return
+	}
+	if based {
+		for &one in p.spreads[:p.spread_count] {
+			if one.based && l.items[one.note].base == l.items[note].base && l.items[one.note].spans == l.items[note].spans {
+				one.spare += spare
+				one.before += fit.before
+				return
+			}
+		}
+	}
+	if p.spread_count < len(p.spreads) {
+		p.spreads[p.spread_count] = {note, based, spare, fit.before if based else spare / 2}
+		p.spread_count += 1
+	}
+}
+
+// Shares the room of bases and annotations among their letters, once all of the line is in its place: at spaces, and beside letters that
+// stand alone. https://www.w3.org/TR/css-ruby-1/#ruby-align-property
+@(private)
+spreads_put :: proc "contextless" (l: ^Layout, line: ^Line) {
+	NEAR :: 0.01
+	is_alone :: proc "contextless" (c: rune) -> bool {
+		return is_space(c) || c == 0x3000 || is_east(c)
+	}
+	is_in :: proc "contextless" (l: ^Layout, one: Spread, part: u32) -> bool {
+		return is_under(l, part, one.note, false) if one.based else is_part_in(l, part, one.note)
+	}
+	for one in line.spreads[:line.spread_count] {
+		within := l.items[one.note].outer if one.based else one.note
+		gaps: [GAPS_MOST]f32 // where they are
+		count := 0
+		last := rune(0) // the letter before
+		is_full := false
+		for &frag in l.frags[line.first:l.frag_count] {
+			if frag.kind == .Back || !is_in(l, one, frag.part) || note_of(l, frag.part, within) != 0 {
+				continue
+			}
+			if frag.kind != .Text || frag.text == "\t" {
+				last = 0
+				continue
+			}
+			for at := 0; at < len(frag.text); {
+				from := at
+				c := char_next(frag.text, &at)
+				if hangs(c) || is_unseen(c) {
+					continue
+				}
+				if last != 0 && (is_alone(c) || is_alone(last)) {
+					if count == len(gaps) {
+						is_full = true
+						break
+					}
+					gaps[count] = frag.x + (l.measure(l.user_ptr, &l.c.styles[frag.style], frag.text[:from]) if from > 0 else 0)
+					count += 1
+				}
+				last = c
+			}
+		}
+		if count == 0 || is_full || l.frag_count + count > len(l.frags) {
+			continue
+		}
+		align := align_of(l, one.note, one.based)
+		each := one.spare / f32(count + 1 if align == .Space_Around else count)
+		start := (each if align == .Space_Around else 0) / 2 - one.before
+		before :: proc "contextless" (gaps: []f32, x: f32) -> (count: int) {
+			for gap in gaps {
+				count += int(gap <= x)
+			}
+			return
+		}
+		own := l.items[one.note].base if one.based else one.note
+		for &frag in l.frags[line.first:l.frag_count] { // other annotations stay at the middle of their bases
+			note := note_of(l, frag.part, within)
+			if note == 0 || is_part_in(l, frag.part, one.note) && one.based || frag.kind == .Back && frag.w < 0 || !(is_under(l, frag.part, one.note, true) if one.based else is_part_in(l, frag.part, one.note)) {
+				continue
+			}
+			from, to := f32(1e9), f32(-1e9)
+			for other in l.frags[line.first:l.frag_count] {
+				if other.kind != .Back && is_under(l, other.part, note, false) {
+					from, to = min(from, other.x), max(to, other.x + other.w)
+				}
+			}
+			if from <= to {
+				by := start + each * f32(before(gaps[:count], from + NEAR) + before(gaps[:count], to - NEAR)) / 2
+				frag.x += by
+				if frag.box != 0 {
+					l.boxes[frag.box].x += by
+				}
+			}
+		}
+		for i := line.first; i < l.frag_count; i += 1 {
+			frag := &l.frags[i]
+			if !is_in(l, one, frag.part) || note_of(l, frag.part, within) != 0 || frag.kind == .Back && (frag.above == own || frag.w < 0) {
+				continue
+			}
+			x, right := frag.x, frag.x + frag.w
+			left := before(gaps[:count], x + NEAR)
+			frag.x = x + start + each * f32(left)
+			if frag.kind == .Back {
+				frag.w = right + start + each * f32(before(gaps[:count], right - NEAR)) - frag.x
+				continue
+			}
+			if frag.box != 0 {
+				l.boxes[frag.box].x += frag.x - x
+				continue
+			}
+			if left == count || gaps[left] >= right - NEAR || frag.text == "" {
+				continue
+			}
+			// What is behind the first gap in it is a frag of its own, which is next
+			cut := 0
+			s := &l.c.styles[frag.style]
+			for cut < len(frag.text) && x + (l.measure(l.user_ptr, s, frag.text[:cut]) if cut > 0 else 0) < gaps[left] - NEAR {
+				char_next(frag.text, &cut)
+			}
+			if cut == 0 || cut >= len(frag.text) {
+				continue
+			}
+			rest := frag^
+			rest.text, rest.x, rest.w, rest.gap = frag.text[cut:], gaps[left], right - gaps[left], 255
+			frag.text, frag.w = frag.text[:cut], gaps[left] - x
+			l.frag_count += 1
+			copy(l.frags[i + 2:l.frag_count], l.frags[i + 1:l.frag_count - 1])
+			l.frags[i + 1] = rest
+		}
+	}
 }
 
 // Puts the annotations of a line that runs both ways to their bases, once all in it is in order.
@@ -643,7 +936,7 @@ notes_order :: proc "contextless" (l: ^Layout, box: u32, line: ^Line) {
 			fit.from, fit.to = from, from
 		}
 		s := &l.c.styles[l.items[note].style]
-		fit_find(s, &fit, wide, 0, 0, from_right(s))
+		fit_find(align_of(l, note, wide > fit.to - fit.from), &fit, wide, 0, 0, from_right(s))
 		note_shift(l, line, note, fit, from)
 		line.x += fit.before + fit.after - wide
 	}

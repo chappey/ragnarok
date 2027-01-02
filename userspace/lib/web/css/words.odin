@@ -1,9 +1,9 @@
 package css
 
 // All words that a property here can have as its value, in the order of their bytes.
-Word :: enum u8 {
+Word :: enum u16 {
 	None_Such,
-	Webkit_Box, Webkit_Fill_Available, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Allow_Keywords, Alternate, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
+	Webkit_Box, Webkit_Fill_Available, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Allow_Keywords, Alternate, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Ruby, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
 	Break_All, Break_Spaces, Break_Word, Capitalize, Center, Circle, Clip, Clone, Close_Quote, Collapse, Column,
 	Column_Dense, Column_Fill_Reverse, Column_Both_Reverse, Column_Track_Reverse, Column_Over_Row, Column_Reverse, Condensed, Contain, Content, Content_Box, Contents, Cover, Currentcolor, Dashed, Decimal,
 	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, Ellipsis, Embed, End, Expanded, Extra_Condensed, Extra_Expanded, Fill_Box, Fit_Content,
@@ -13,7 +13,7 @@ Word :: enum u8 {
 	Lower_Alpha, Lower_Greek, Lower_Latin, Lower_Roman, Lowercase, Ltr, Max_Content, Medium, Middle, Min_Content, Mixed,
 	No_Autospace, No_Close_Quote, No_Open_Quote, No_Repeat, None, Normal, Nowrap, Numeric_Only, Oblique, Oblique_Only, Open_Quote, Outset, Outside, Over, Overlap_Join, Overline,
 	Padding_Box, Page, Petite_Caps, Plaintext, Pre, Pre_Line, Pre_Wrap, Preserve_3d, Pretty, Recto, Region, Relative, Repeat, Repeat_X, Repeat_Y, Revert, Revert_Layer, Ridge, Right, Round, Row,
-	Row_Fill_Reverse, Row_Both_Reverse, Row_Track_Reverse, Row_Over_Column, Row_Reverse, Rtl, Safe, Safe_Center, Safe_End, Safe_Flex_Start, Scroll, Self_End, Self_Start, Semi_Condensed, Semi_Expanded, Separate, Sideways, Sideways_Lr, Sideways_Rl, Slice, Small, Small_Caps, Smaller, Solid, Space,
+	Row_Fill_Reverse, Row_Both_Reverse, Row_Track_Reverse, Row_Over_Column, Row_Reverse, Rtl, Ruby, Ruby_Base, Ruby_Base_Container, Ruby_Text, Ruby_Text_Container, Safe, Safe_Center, Safe_End, Safe_Flex_Start, Scroll, Self_End, Self_Start, Semi_Condensed, Semi_Expanded, Separate, Sideways, Sideways_Lr, Sideways_Rl, Slice, Small, Small_Caps, Smaller, Solid, Space,
 	Space_Around, Space_Between, Space_Evenly, Spaces, Square, Stable, Start, Static, Sticky, Stretch, Strict, Stroke_Box, Sub, Super, Table,
 	Table_Caption, Table_Cell, Table_Column, Table_Column_Group, Table_Footer_Group, Table_Header_Group, Table_Row,
 	Table_Row_Group, Text_Bottom, Text_Top, Thick, Thin, Titling_Caps, Top, Transparent, Ultra_Condensed, Ultra_Expanded, Under, Underline, Unicase, Unsafe_Center, Unsafe_End, Unset, Upper_Alpha,
@@ -32,7 +32,7 @@ word_names := [Word]string {
 	.Absolute = "absolute", .All = "all", .Always = "always", .Anywhere = "anywhere", .Around = "around", .Auto = "auto",
 	.Avoid = "avoid", .Avoid_Column = "avoid-column", .Avoid_Page = "avoid-page", .Avoid_Region = "avoid-region", .Balance_All = "balance-all",
 	.Clone = "clone", .Page = "page", .Recto = "recto", .Region = "region", .Slice = "slice", .Verso = "verso",
-	.Balance = "balance", .Baseline = "baseline", .Between = "between", .Bidi_Override = "bidi-override", .Blink = "blink", .Block = "block", .Block_Axis = "block-axis", .Block_End = "block-end", .Block_Start = "block-start", .Bold = "bold",
+	.Balance = "balance", .Baseline = "baseline", .Between = "between", .Bidi_Override = "bidi-override", .Blink = "blink", .Block = "block", .Block_Ruby = "block ruby", .Block_Axis = "block-axis", .Block_End = "block-end", .Block_Start = "block-start", .Bold = "bold",
 	.Bolder = "bolder", .Border_Box = "border-box", .Both = "both", .Bottom = "bottom", .Break_All = "break-all",
 	.Break_Spaces = "break-spaces", .Break_Word = "break-word", .Capitalize = "capitalize", .Center = "center",
 	.Circle = "circle", .Clip = "clip", .Close_Quote = "close-quote", .Collapse = "collapse", .Column = "column",
@@ -61,7 +61,8 @@ word_names := [Word]string {
 	.Repeat = "repeat", .Repeat_X = "repeat-x", .Repeat_Y = "repeat-y", .Revert = "revert",
 	.Revert_Layer = "revert-layer", .Ridge = "ridge", .Right = "right", .Round = "round", .Row = "row",
 	.Row_Fill_Reverse = "row fill-reverse", .Row_Both_Reverse = "row fill-reverse track-reverse", .Row_Track_Reverse = "row track-reverse",
-	.Row_Over_Column = "row-over-column", .Row_Reverse = "row-reverse", .Rtl = "rtl", .Safe = "safe", .Safe_Center = "safe center", .Safe_End = "safe end", .Safe_Flex_Start = "safe flex-start", .Scroll = "scroll", .Self_End = "self-end",
+	.Row_Over_Column = "row-over-column", .Row_Reverse = "row-reverse", .Rtl = "rtl", .Ruby = "ruby", .Ruby_Base = "ruby-base", .Ruby_Base_Container = "ruby-base-container", .Ruby_Text = "ruby-text",
+	.Ruby_Text_Container = "ruby-text-container", .Safe = "safe", .Safe_Center = "safe center", .Safe_End = "safe end", .Safe_Flex_Start = "safe flex-start", .Scroll = "scroll", .Self_End = "self-end",
 	.Self_Start = "self-start", .Separate = "separate", .Sideways = "sideways", .Sideways_Lr = "sideways-lr", .Sideways_Rl = "sideways-rl", .Small = "small", .Small_Caps = "small-caps",
 	.Smaller = "smaller", .Solid = "solid", .Space = "space", .Space_Around = "space-around",
 	.Space_Between = "space-between", .Space_Evenly = "space-evenly", .Spaces = "spaces", .Square = "square", .Stable = "stable", .Start = "start",

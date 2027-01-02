@@ -114,7 +114,7 @@ trimmed_wide :: proc "contextless" (l: ^Layout, s: ^css.Style, word: string, ove
 	return half if half >= over - 0.01 else 0
 }
 
-@(private = "file")
+@(private)
 char_last :: proc "contextless" (text: string) -> (c: rune, from: int) {
 	from = len(text) - 1
 	for from > 0 && text[from] & 0xC0 == 0x80 {

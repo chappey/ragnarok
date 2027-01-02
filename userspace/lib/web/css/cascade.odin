@@ -741,6 +741,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		blockify(s)
 		s.word[.Float] = .None
 	}
+	ruby_settle(s, from)
 	emphasis_settle(c, s)
 	s.look.color = s.look.color if s.look.has_color else s.color[.Color]
 	s.look.offset, s.look.size = s.under, s.size
@@ -754,7 +755,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	if s.word[.Display] == .Contents { // there is no box that could have some
 		s.look.lines, s.decoration = {}, {}
 	}
-	if takes_lines(s) && !(id != 0 && (c.d.nodes[id].tag == .Rt || c.d.nodes[id].tag == .Rtc)) { // nor under what stands over a text
+	if takes_lines(s) && s.ruby != .Note && s.ruby != .Notes { // nor under what stands over a text
 		lines_take(c, s, above)
 	}
 	s.opacity = clamp(s.opacity, 0, 1)
@@ -785,16 +786,62 @@ lines_take :: proc "contextless" (c: ^Sheets, s: ^Style, above: u32) {
 @(private)
 blockify :: proc "contextless" (s: ^Style) {
 	#partial switch s.word[.Display] {
-	case .Inline, .Inline_Block, .Inline_Flex, .Inline_Grid, .Inline_Grid_Lanes, .Inline_Table: s.was_inline = true
+	case .Inline, .Inline_Block, .Inline_Flex, .Inline_Grid, .Inline_Grid_Lanes, .Inline_Table, .Ruby, .Ruby_Base, .Ruby_Text,
+	     .Ruby_Base_Container, .Ruby_Text_Container: s.was_inline = true
 	}
 	#partial switch s.word[.Display] {
 	case .Inline, .Inline_Block, .Table_Cell, .Table_Row, .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group,
-	     .Table_Caption, .Table_Column, .Table_Column_Group: s.word[.Display] = .Block
+	     .Table_Caption, .Table_Column, .Table_Column_Group, .Ruby_Base, .Ruby_Text, .Ruby_Base_Container, .Ruby_Text_Container: s.word[.Display] = .Block
+	case .Ruby:         s.word[.Display] = .Block_Ruby
 	case .Inline_Flex:  s.word[.Display] = .Flex
 	case .Inline_Grid:  s.word[.Display] = .Grid
 	case .Inline_Grid_Lanes: s.word[.Display] = .Grid_Lanes
 	case .Inline_Table: s.word[.Display] = .Table
 	}
+}
+
+// Notes what a box is in a ruby, and lets what would be a block in one stand in its lines.
+// https://www.w3.org/TR/css-ruby-1/#anon-gen-inlinize https://www.w3.org/TR/css-display-3/#inlinify
+@(private)
+ruby_settle :: proc "contextless" (s, from: ^Style) {
+	display := &s.word[.Display]
+	within := from.ruby != .None || from.in_ruby
+	if within && s.word[.Float] == .None && s.word[.Position] != .Absolute && s.word[.Position] != .Fixed {
+		#partial switch display^ {
+		case .Block, .Flow_Root, .List_Item: display^ = .Inline_Block
+		case .Flex:       display^ = .Inline_Flex
+		case .Grid:       display^ = .Inline_Grid
+		case .Grid_Lanes: display^ = .Inline_Grid_Lanes
+		case .Table:      display^ = .Inline_Table
+		case .Block_Ruby: display^ = .Ruby
+		}
+	}
+	s.ruby = .None
+	#partial switch display^ {
+	case .Ruby, .Block_Ruby:   s.ruby = .Ruby
+	case .Ruby_Base:           s.ruby = .Base
+	case .Ruby_Text:           s.ruby = .Note
+	case .Ruby_Base_Container: s.ruby = .Bases
+	case .Ruby_Text_Container: s.ruby = .Notes
+	}
+	if s.ruby != .None {
+		display^ = .Block if display^ == .Block_Ruby else .Inline
+	}
+	s.in_ruby = within && (display^ == .Inline || display^ == .Contents)
+}
+
+// The word for `display` as the page would say it
+@(private)
+display_of :: proc "contextless" (s: ^Style) -> Word {
+	switch s.ruby {
+	case .None:
+	case .Ruby:  return .Ruby if s.word[.Display] == .Inline else .Block_Ruby
+	case .Base:  return .Ruby_Base
+	case .Note:  return .Ruby_Text
+	case .Bases: return .Ruby_Base_Container
+	case .Notes: return .Ruby_Text_Container
+	}
+	return s.word[.Display]
 }
 
 // The height of a line, as far as a length needs it
@@ -1638,6 +1685,7 @@ style_anonymous :: proc "contextless" (c: ^Sheets, above: u32, display: Word) ->
 	made := style_add(c, above) or_else 0
 	if made != 0 {
 		c.styles[made].word[.Display] = display
+		c.styles[made].ruby, c.styles[made].in_ruby = .None, false
 		lines_take(c, &c.styles[made], above)
 		for p in Lengths.Border_Top_Width ..= Lengths.Border_Left_Width {
 			c.styles[made].length[p] = {}

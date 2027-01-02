@@ -524,7 +524,8 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		#partial switch w {
 		case .None, .Block, .Inline, .Inline_Block, .Flex, .Inline_Flex, .List_Item, .Table, .Inline_Table, .Table_Row, .Table_Cell,
 		     .Table_Caption, .Table_Column, .Table_Column_Group, .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group,
-		     .Contents, .Flow_Root, .Grid, .Inline_Grid, .Grid_Lanes, .Inline_Grid_Lanes, .Webkit_Box, .Webkit_Inline_Box, .Layout: return true
+		     .Contents, .Flow_Root, .Grid, .Inline_Grid, .Grid_Lanes, .Inline_Grid_Lanes, .Webkit_Box, .Webkit_Inline_Box, .Layout,
+		     .Ruby, .Block_Ruby, .Ruby_Base, .Ruby_Text, .Ruby_Base_Container, .Ruby_Text_Container: return true
 		}
 	case .Position:  return w == .Static || w == .Relative || w == .Absolute || w == .Fixed || w == .Sticky
 	case .Float:     return w == .None || w == .Left || w == .Right

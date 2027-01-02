@@ -34,6 +34,13 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 		own = l.boxes[box].style
 	}
 	l.letter = own if own != 0 else outer
+	if s.ruby != .None && l.boxes[box].kind == .Block { // a block around a ruby: https://www.w3.org/TR/css-ruby-1/#block-ruby
+		if number := anonymous(l, box, .Inline); number != 0 {
+			l.c.styles[number].ruby = .Ruby
+			item_add(l, &b, {kind = .Open, style = number})
+			b.above = b.last
+		}
+	}
 	if s.before != 0 {
 		generated_add(l, &b, s.before, top)
 	}
@@ -70,6 +77,10 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 	}
 	if s.after != 0 {
 		generated_add(l, &b, s.after, top)
+	}
+	if b.above != 0 && b.lines != 0 && l.items[b.above].node == 0 {
+		item_add(l, &b, {kind = .Close, style = l.items[b.above].style})
+		b.above = 0
 	}
 	lines_close(l, &b)
 	if own != 0 {
@@ -161,7 +172,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 			number = above
 		}
 		parent := l.c.styles[number]
-		if is_ruby_blank(d, id, &parent) {
+		if is_ruby_blank(l, id, &parent) {
 			return false
 		}
 		text_add(l, b, id, html.text_of(d, n.text), &parent, number)
@@ -183,6 +194,9 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 		return true
 	}
 	if n.tag == .Br && n.space == .None {
+		if s.in_ruby { // https://www.w3.org/TR/css-ruby-1/#line-breaks
+			return false
+		}
 		item_add(l, b, {kind = .Break, node = id, style = n.user})
 		l.letter = 0
 		return false
@@ -213,11 +227,15 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 			if b.last != 0 {
 				b.above = b.last
 			}
-			if n.tag == .Rt || n.tag == .Rtc { // a line of its own begins
+			if s.ruby == .Note || s.ruby == .Notes { // a line of its own begins
 				l.has_notes, l.spaced = true, true
 			}
 			if s.before != 0 {
 				generated_add(l, b, s.before, id)
+			}
+			if s.ruby == .Note && s.word[.Visibility] == .Collapse { // https://www.w3.org/TR/css-ruby-1/#visibility-collapse
+				node_leave(l, b, id)
+				return false
 			}
 			return true
 		}
@@ -353,7 +371,7 @@ node_leave :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 	above := l.items[b.above].above
 	item_add(l, b, {kind = .Close, node = id, style = n.user, above = above})
 	b.above = above
-	if n.tag == .Rt || n.tag == .Rtc { // the one around goes on behind the base
+	if s.ruby == .Note || s.ruby == .Notes { // the one around goes on behind the base
 		l.spaced = false
 	}
 }
@@ -552,10 +570,11 @@ text_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id, text: string, s
 		}
 	}
 	change := s.word[.Text_Transform]
+	in_ruby := s.in_ruby || s.ruby != .None && s.word[.Display] == .Inline || lines && is_between_parts(l, id)
 	begins := true
 	for i := 0; i < len(text); i += 1 {
 		c := text[i]
-		if c == '\r' { // https://www.w3.org/TR/css-text-3/#white-space-processing
+		if c == '\r' || c == '\n' && in_ruby { // https://www.w3.org/TR/css-text-3/#white-space-processing https://www.w3.org/TR/css-ruby-1/#line-breaks
 			c = ' '
 		}
 		if html.is_space(c) && !(keeps && c != '\f') && !(lines && c == '\n') {

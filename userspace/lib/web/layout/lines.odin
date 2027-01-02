@@ -1398,6 +1398,10 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 			k.x, k.y = frag.x + k.margin[.Left], frag.y + k.margin[.Top]
 		}
 	}
+	if l.boxes[box].noted && !turned && dots == 0 && line.spread_count > 0 {
+		spreads_put(l, line)
+		frags = l.frags[line.first:l.frag_count]
+	}
 	ends_plain(l, frags, !is_over, from_right)
 	b := &l.boxes[box]
 	if b.baseline < 0 {

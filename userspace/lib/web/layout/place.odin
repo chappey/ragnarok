@@ -171,7 +171,7 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 		dx, dy: f32
 		own: f32 // the baseline of its own text: what is in an element inside of it can be higher or lower
 		has_own := false
-		in_note := l.d.nodes[p.id].tag == .Rtc // else what is over the text of an element is not in its box
+		in_note := l.d.nodes[p.id].user != 0 && l.c.styles[l.d.nodes[p.id].user].ruby == .Notes // else what is over the text of an element is not in its box
 		for p.frag < b.frag_count {
 			f := &l.frags[b.frag_first + p.frag]
 			p.steps += 1

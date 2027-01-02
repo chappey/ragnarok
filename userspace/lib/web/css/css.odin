@@ -254,6 +254,16 @@ LIGATURES_NONE :: ~Ligatures{}
 LEAN_USUAL :: 14
 
 // How one element looks
+// What an element is for annotations. https://www.w3.org/TR/css-ruby-1/#ruby-display
+Ruby_Role :: enum u8 {
+	None,
+	Ruby,
+	Bases, // ruby-base-container
+	Base,
+	Notes, // ruby-text-container
+	Note, // ruby-text
+}
+
 Style :: struct {
 	length:      [Lengths]Len,
 	color:       [Colors]u32, // 0xAARRGGBB
@@ -281,6 +291,8 @@ Style :: struct {
 	grow, shrink, opacity: f32,
 	order, z:    i16,
 	z_auto:      bool,
+	ruby:        Ruby_Role, // what `display` says of that, which itself is .Inline then, or .Block for a ruby that is a block
+	in_ruby:     bool, // what it has in it is in the lines of a ruby, so nothing there is a block
 	was_inline: bool, // it would be in a line if it was not positioned, did not float and was in no flex container or grid
 	quotes:      u8, // its place in Sheets.quotes, or 0
 	max_lines:   u8, // for `clamps`: the lines that it shows, or 0 if only its height says so

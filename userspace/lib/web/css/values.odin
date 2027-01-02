@@ -816,6 +816,7 @@ display_join :: proc "contextless" (first, second: string) -> Word {
 	case .Grid:       return .Inline_Grid if in_line else .Grid
 	case .Grid_Lanes: return .Inline_Grid_Lanes if in_line else .Grid_Lanes
 	case .Table:      return .Inline_Table if in_line else .Table
+	case .Ruby:       return .Ruby if in_line else .Block_Ruby
 	case .List_Item:  return .None_Such if in_line else .List_Item
 	}
 	return .None_Such

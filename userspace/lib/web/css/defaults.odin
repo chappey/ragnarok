@@ -45,7 +45,11 @@ pre code, pre kbd, pre samp, pre tt { font-size: 1em }
 listing, plaintext, pre, xmp { white-space: pre }
 big { font-size: larger }
 small, sub, sup { font-size: smaller }
-rt, rtc { font-size: 50%; text-emphasis: none }
+ruby { display: ruby }
+rb { display: ruby-base }
+rt { display: ruby-text }
+rtc { display: ruby-text-container }
+rt, rtc { font-size: 50%; text-emphasis: none; text-indent: 0 }
 rtc > rt { font-size: inherit }
 sub { vertical-align: sub }
 sup { vertical-align: super }
