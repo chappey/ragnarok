@@ -85,7 +85,9 @@ C_PIXELS :: 4 // UNDEFINED if there are none
 @(private = "file")
 C_MASKS  :: 5
 @(private = "file")
-C_STATES :: 6 // for each state the two inks, if they are no colors, and the font as it was written
+C_WIDE   :: 6 // the light of pixels with colors that `space` does not have, or UNDEFINED
+@(private = "file")
+C_STATES :: 7 // for each state the two inks, if they are no colors, and the font as it was written
 @(private = "file")
 STATE_SLOTS :: 3
 @(private = "file")
@@ -101,6 +103,21 @@ Head :: struct {
 	is_stale:      bool, // the size of the element was set, so it begins anew
 	is_tainted:    bool,
 	space:         canvas.Space, // of its pixels. Always sRGB for an element, as the page shows them as they are
+	type:          Color_Type,
+}
+
+// https://html.spec.whatwg.org/multipage/canvas.html#canvascolortype
+// All is drawn with 8 bits. With float16, what `putImageData` puts also keeps the colors outside of the color space, until something is drawn.
+@(private)
+Color_Type :: enum u8 {Unorm8, Float16}
+@(private = "file", rodata)
+COLOR_TYPE_NAMES := [Color_Type]string{.Unorm8 = "unorm8", .Float16 = "float16"}
+
+// Linear light in the color space of the canvas, not cut off. If it is not set, the pixel itself has the color.
+@(private = "file")
+Wide :: struct {
+	light:  [3]f32,
+	is_set: b32,
 }
 
 @(private)
@@ -208,6 +225,17 @@ pixels_of :: #force_inline proc "contextless" (h: ^js.Host) -> []u32 {
 	return ([^]u32)(b.bytes)[:b.length / 4]
 }
 
+// nil if there are none
+@(private = "file")
+wide_of :: proc "contextless" (h: ^js.Host) -> []Wide {
+	v := slot(h, C_WIDE)^
+	if v == js.UNDEFINED {
+		return nil
+	}
+	b := buffer_of(v)
+	return ([^]Wide)(b.bytes)[:int(b.length) / size_of(Wide)]
+}
+
 @(private = "file")
 state_of :: #force_inline proc "contextless" (head: ^Head) -> ^State {
 	return &head.states[head.depth]
@@ -260,6 +288,7 @@ pixels_begin :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 	if size.x * size.y == 0 {
 		size = 0
 	}
+	slot(h, C_WIDE)^ = js.UNDEFINED
 	if slot(h, C_PIXELS)^ != js.UNDEFINED && size == {head.width, head.height} {
 		intrinsics.mem_zero(raw_data(pixels_of(h)), size.x * size.y * 4)
 	} else {
@@ -293,14 +322,18 @@ canvas_context :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	if d.canvas.key == js.UNDEFINED {
 		d.canvas.key = js.hidden_name(vm) or_return
 	}
-	h := context_make(d, this, .Context_2D, .Srgb) or_return
+	type := color_type_option(vm, js.arg(args, 1)) or_return
+	if h := context_of(d, id); h != nil { // a script may have run
+		return js.object_value(h), true
+	}
+	h := context_make(d, this, .Context_2D, .Srgb, type) or_return
 	holder, _ := js.as_host(this)
 	js.hidden_set(vm, holder, d.canvas.key, js.object_value(h)) or_return
 	return js.object_value(h), true
 }
 
 @(private)
-context_make :: proc "contextless" (d: ^Dom, holder: Value, which: Interface, space: canvas.Space) -> (h: ^js.Host, ok: bool) {
+context_make :: proc "contextless" (d: ^Dom, holder: Value, which: Interface, space: canvas.Space, type: Color_Type) -> (h: ^js.Host, ok: bool) {
 	vm := &d.vm
 	values: [C_COUNT]Value
 	for &v in values {
@@ -311,7 +344,7 @@ context_make :: proc "contextless" (d: ^Dom, holder: Value, which: Interface, sp
 	values[C_HEAD] = js.object_value(head)
 	h = record_new(d, which, .Canvas, &RECORD_CLASS, ..values[:]) or_return
 	js.keep(vm, js.object_value(h))
-	head_of(h).space = space
+	head_of(h).space, head_of(h).type = space, type
 	path_room(d, h) or_return
 	pixels_begin(d, h) or_return
 	return h, true
@@ -622,9 +655,13 @@ clip_ready :: proc "contextless" (h: ^js.Host) {
 	}
 }
 
+// Comes before all that changes pixels. `keeps_wide` if the caller sees to those itself, or changes none.
 @(private = "file")
-drawn :: proc "contextless" (d: ^Dom, h: ^js.Host, points: int) {
+drawn :: proc "contextless" (d: ^Dom, h: ^js.Host, points: int, keeps_wide := false) {
 	head := head_of(h)
+	if !keeps_wide {
+		slot(h, C_WIDE)^ = js.UNDEFINED
+	}
 	spend(d, points + head.width * head.height / 256)
 	d.canvas.is_new = true
 }
@@ -748,7 +785,7 @@ context_clip :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	}
 	tools_ready(d, head.width, head.height) or_return
 	area := head.width * head.height
-	drawn(d, h, p.point_count)
+	drawn(d, h, p.point_count, true)
 	if p.op_count == 0 {
 		state_of(head).clip.rect = {}
 		return js.UNDEFINED, true
@@ -1516,6 +1553,16 @@ space_option :: proc "contextless" (vm: ^VM, options: Value, usual: canvas.Space
 	return enum_read(vm, v, &canvas.SPACE_NAMES, usual)
 }
 
+// The member `colorType` of CanvasRenderingContext2DSettings
+@(private)
+color_type_option :: proc "contextless" (vm: ^VM, options: Value) -> (type: Color_Type, ok: bool) {
+	if !js.is_object(options) {
+		return .Unorm8, true
+	}
+	v := option_get(vm, options, "colorType") or_return
+	return enum_read(vm, v, &COLOR_TYPE_NAMES, Color_Type.Unorm8)
+}
+
 // A value of an enumeration of Web IDL, by its names
 @(private)
 enum_read :: proc "contextless" (vm: ^VM, v: Value, names: ^[$E]string, usual: E) -> (which: E, ok: bool) {
@@ -1614,9 +1661,16 @@ context_get_pixels :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	c: canvas.Converter
 	canvas.converter_open(&c, canvas.space_primaries(head.space), .Srgb, space)
 	from := pixels_of(h)
+	wide := wide_of(h) if !c.is_same else nil // in its own color space all of them are cut off, as the pixels are
 	for row in max(y, 0) ..< min(y + high, head.height) {
 		for column in max(x, 0) ..< min(x + w, head.width) {
-			color := canvas.convert_pixel(&c, from[row * head.width + column])
+			at := row * head.width + column
+			color := from[at]
+			if wide != nil && wide[at].is_set {
+				color = color & 0xFF000000 | canvas.light_write(&c, c.turn * wide[at].light)
+			} else {
+				color = canvas.convert_pixel(&c, color)
+			}
 			to := bytes[((row - y) * w + column - x) * 4:][:4]
 			to[0], to[1], to[2], to[3] = u8(color >> 16), u8(color >> 8), u8(color), u8(color >> 24)
 		}
@@ -1652,14 +1706,26 @@ context_put_pixels :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	if seen.w <= 0 || seen.h <= 0 {
 		return js.UNDEFINED, true
 	}
-	drawn(d, h, seen.w * seen.h / 16)
 	converter: canvas.Converter
 	canvas.converter_open(&converter, canvas.space_primaries(canvas.Space(int_of(from, 3))), .Srgb, head.space)
-	to := pixels_of(h)
+	if head.type == .Float16 && !converter.is_same && slot(h, C_WIDE)^ == js.UNDEFINED {
+		b := js.vm_new_buffer(vm, head.width * head.height * size_of(Wide)) or_return
+		slot(h, C_WIDE)^ = js.object_value(b)
+	}
+	drawn(d, h, seen.w * seen.h / 16, true)
+	to, wide := pixels_of(h), wide_of(h)
 	for row in seen.y ..< seen.y + seen.h {
 		for column in seen.x ..< seen.x + seen.w {
 			c := bytes[((row - y) * w + column - x) * 4:][:4]
-			to[row * head.width + column] = canvas.convert_pixel(&converter, u32(c[3]) << 24 | u32(c[0]) << 16 | u32(c[1]) << 8 | u32(c[2]))
+			at := row * head.width + column
+			color := u32(c[3]) << 24 | u32(c[0]) << 16 | u32(c[1]) << 8 | u32(c[2])
+			to[at] = canvas.convert_pixel(&converter, color)
+			if wide != nil {
+				wide[at] = {}
+				if !converter.is_same {
+					wide[at] = {canvas.light_read(&converter, canvas.color_parts(color)), true}
+				}
+			}
 		}
 	}
 	return js.UNDEFINED, true

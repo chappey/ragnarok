@@ -76,12 +76,13 @@ offscreen_context :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 	case "bitmaprenderer", "webgl", "webgl2", "webgpu": return js.NULL, true
 	case: return js.UNDEFINED, js.throw_type(vm, "There is no such context")
 	}
-	space := canvas.Space.Srgb
+	space, type := canvas.Space.Srgb, Color_Type.Unorm8
 	if options := js.arg(args, 1); js.is_object(options) {
 		space = space_option(vm, options, .Srgb) or_return
+		type = color_type_option(vm, options) or_return
 	}
 	if slot(h, OFF_CONTEXT)^ == js.UNDEFINED {
-		made := context_make(d, this, .Offscreen_Context, space) or_return
+		made := context_make(d, this, .Offscreen_Context, space, type) or_return
 		slot(h, OFF_CONTEXT)^ = js.object_value(made)
 	}
 	return slot(h, OFF_CONTEXT)^, true

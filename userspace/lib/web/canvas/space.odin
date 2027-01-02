@@ -79,12 +79,22 @@ convert :: proc "contextless" (c: ^Converter, v: [3]f32) -> (color: u32) {
 	if c.is_same {
 		return u32(v.r * 255 + 0.5) << 16 | u32(v.g * 255 + 0.5) << 8 | u32(v.b * 255 + 0.5)
 	}
+	return light_write(c, light_read(c, v))
+}
+
+// The light of a color in the space of the canvas, where it can be below 0 or above 1. Only if not `is_same`, as the next one.
+light_read :: proc "contextless" (c: ^Converter, v: [3]f32) -> [3]f32 {
+	v := v
 	for &one in v {
-		at := one * CURVE_STEPS
+		at := clamp(one, 0, 1) * CURVE_STEPS
 		i := min(int(at), CURVE_STEPS - 1)
 		one = c.curve[i] + (c.curve[i + 1] - c.curve[i]) * (at - f32(i))
 	}
-	v = c.turn * v
+	return c.turn * v
+}
+
+// Light as 0x00RRGGBB. What is outside is cut off.
+light_write :: proc "contextless" (c: ^Converter, v: [3]f32) -> (color: u32) {
 	for light in v {
 		low, high := 0, len(c.bounds) // the last bound that is not above the light
 		for high - low > 1 {
@@ -100,12 +110,17 @@ convert :: proc "contextless" (c: ^Converter, v: [3]f32) -> (color: u32) {
 	return
 }
 
-// The same for 0xAARRGGBB, which keeps its alpha
+// Red, green and blue of 0xAARRGGBB, from 0 to 1
+color_parts :: #force_inline proc "contextless" (color: u32) -> [3]f32 {
+	return {f32(color >> 16 & 255), f32(color >> 8 & 255), f32(color & 255)} / 255
+}
+
+// `convert` for 0xAARRGGBB, which keeps its alpha
 convert_pixel :: #force_inline proc "contextless" (c: ^Converter, color: u32) -> u32 {
 	if c.is_same {
 		return color
 	}
-	return color & 0xFF000000 | convert(c, {f32(color >> 16 & 255), f32(color >> 8 & 255), f32(color & 255)} / 255)
+	return color & 0xFF000000 | convert(c, color_parts(color))
 }
 
 // A single color of CSS for a canvas, without tables
