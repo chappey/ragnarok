@@ -184,6 +184,23 @@ is_spanner :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	return false
 }
 
+// The element with the columns that an element spans, or 0 if it spans none. `steps`: what it has cost
+// https://www.w3.org/TR/css-multicol-1/#column-span
+columns_around :: proc "contextless" (l: ^Layout, id: Id) -> (around: Id, steps: int) {
+	box: u32
+	box, steps = box_of(l, id)
+	if box == 0 || !l.boxes[box].spans {
+		return
+	}
+	for at := l.boxes[box].parent; at != 0; at = l.boxes[at].parent {
+		steps += 1
+		if is_multicol(l, at) {
+			return l.boxes[at].node, steps
+		}
+	}
+	return
+}
+
 // Whether a box begins with a spanner, with nothing of it above that
 @(private)
 begins_spanned :: proc "contextless" (l: ^Layout, box: u32) -> bool {

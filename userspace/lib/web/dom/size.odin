@@ -146,14 +146,24 @@ offset_parent :: proc "contextless" (d: ^Dom, id: Id) -> Id {
 	if s == nil || id == doc.html || id == doc.body || s.word[.Position] == .Fixed || s.word[.Display] == .None {
 		return 0
 	}
+	columns := Id(0) // what is between a box that spans columns and the one that has them does not hold it
 	for up := doc.nodes[id].parent; up != 0; up = doc.nodes[up].parent {
 		spend(d, 1)
+		if columns != 0 && up != columns && up != doc.body {
+			continue
+		}
 		above := page.style_of(d.view, up)
 		if up == doc.body || above != nil && above.word[.Position] != .Static {
 			return up
 		}
 		if tag := doc.nodes[up].tag; s.word[.Position] == .Static && (tag == .Td || tag == .Th || tag == .Table) {
 			return up
+		}
+		columns = 0
+		if above != nil && above.word[.Column_Span] == .All {
+			steps: int
+			columns, steps = layout.columns_around(&d.view.l, up)
+			spend(d, steps >> 3)
 		}
 	}
 	return 0
